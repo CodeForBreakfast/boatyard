@@ -225,7 +225,7 @@ Work you discover mid-effort, such as a follow-up a worker raises or a dependenc
 
 Then push the home-project bead onto a seat born in that project.
 
-**A bug is filed and mustered, never fixed in place.** That holds however small the fix looks and whoever mentions the bug, the human in your berth included. File it in its home project. Where your effort's outcome needs the fix, wire it in and staff it as above. Where it does not, have it mustered as an effort of its own, as your host asks. Where your host names no way, load `boatyard:muster`, which starts a separate steward for it.
+**A bug goes where your host's instructions say,** whoever mentions it.
 
 ## How each repo takes delivery
 
