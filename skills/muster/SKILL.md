@@ -105,9 +105,9 @@ For a graph that is not trivial, give **one** throwaway subagent an adversarial 
 Who becomes the steward depends on the role your seat already holds. Decide it from that role, and don't ask the person.
 
 - **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. No second steward starts. A seat that already stewards an effort is the exception, below.
-- **A seat that already stewards an effort starts a separate steward,** such as to muster a bug its own effort does not need.
+- **A seat that already stewards an effort starts a separate steward** for the effort it musters.
 - **A seat with a standing role hands the start back** when another seat asked it to muster, as *Hand the start back* says. A standing role is one such as answering in a project's channel. The asking seat starts the steward on its own host, so the work runs where it was asked for.
-- **A seat with a standing role acting on its own judgement starts a separate steward** where it runs. A person asking it directly counts as its own judgement.
+- **A seat with a standing role starts a separate steward** where it runs, when a person asks it to muster or its host's instructions send it to muster.
 
 You create none of the effort's commy topics and no line in the project's `boatyard` index. The steward opens its topics and registers the effort in the index when it binds, and it names its own berth.
 
