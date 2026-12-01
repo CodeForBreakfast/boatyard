@@ -14,9 +14,10 @@
 # The command runs as a seat in a dev shell would, with a folder of the seat's
 # own first on its PATH. A stand-in systemctl there reports the user manager's
 # environment, whose PATH is the one the run started with, and
-# BERTH_SESSION_PATH names it.
+# BERTH_SESSION_PATH names it. The user manager also holds the assignment in
+# BERTH_SESSION_ASSIGNMENT, which the run's own environment does not.
 #
-# Needs: bash, coreutils, flock, herdr-core, berth.
+# Needs: bash, coreutils, flock, herdr-core, jq, berth.
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: with-herdr-app-yard <command>..." >&2; exit 2; }
@@ -31,9 +32,12 @@ export XDG_DATA_HOME=$HOME/data
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export SHELL=${BASH:-bash}
 
-export BERTH_SESSION_PATH=$PATH
+export BERTH_SESSION_PATH=$PATH BERTH_SESSION_ASSIGNMENT=SESSION_ONLY=from-the-user-manager
 mkdir "$HOME/seat"
-printf '#!%s\necho %q\n' "$(command -v bash)" "PATH=$PATH" >"$HOME/seat/systemctl"
+printf '#!%s\necho %q\n' "$(command -v bash)" \
+  "$(jq -cn --arg path "$PATH" --arg name "${BERTH_SESSION_ASSIGNMENT%%=*}" \
+    --arg value "${BERTH_SESSION_ASSIGNMENT#*=}" '{PATH: $path, ($name): $value}')" \
+  >"$HOME/seat/systemctl"
 chmod +x "$HOME/seat/systemctl"
 PATH=$HOME/seat:$PATH
 

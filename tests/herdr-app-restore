@@ -181,6 +181,8 @@ check "and nothing else is typed into it" passed "$(grep '^passed' "$work/seat.l
 check "the seat is under the same berth with its agent session" s-1 "$(session_of "$seat")"
 check "it has the environment it started with, and none of the restored shell's setup" "" \
   "$(diff <(environment "$work/seat.log" 1) <(environment "$work/seat.log" 2))"
+check "it has what the user manager's environment holds" true \
+  "$(grep -qxF "$BERTH_SESSION_ASSIGNMENT" "$work/seat.log.env.2" && echo true || echo false)"
 
 eventually test "$(passed "$work/fresh.log")" = 2
 check "a seat whose session has no transcript starts its command fresh" \
