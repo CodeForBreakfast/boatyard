@@ -126,6 +126,15 @@ done
 # was served with. BERTH_SESSION_PATH names it, where a run sets it.
 [ -z "${BERTH_SESSION_PATH:-}" ] ||
   check "a pane opened by hand has the user session's PATH" "$BERTH_SESSION_PATH" "$(recorded "$work/by-hand" PATH)"
+# Each berth and pane also gets what the user manager's environment holds.
+# BERTH_SESSION_ASSIGNMENT names something only the user manager holds, where
+# a run sets it.
+if [ -n "${BERTH_SESSION_ASSIGNMENT:-}" ]; then
+  for record in independent worker tender by-hand; do
+    check "the $record command has the user manager's ${BERTH_SESSION_ASSIGNMENT%%=*}" \
+      "${BERTH_SESSION_ASSIGNMENT#*=}" "$(recorded "$work/$record" "${BERTH_SESSION_ASSIGNMENT%%=*}")"
+  done
+fi
 shell=$(recorded "$work/by-hand" SHELL)
 check "a pane opened by hand has a SHELL it can run" true "$([ -x "$shell" ] && echo true || echo false)"
 

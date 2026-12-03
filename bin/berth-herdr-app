@@ -9,7 +9,8 @@
 # the label live on the terminal as hc labels.
 #
 # Needs: bash, coreutils, flock, grep, herdr-core, jq, and getent on Linux. It
-# asks the host's own systemctl for the user session's PATH, where it has one.
+# asks the host's own systemctl for the user session's environment, where it
+# has one.
 set -euo pipefail
 
 yard=${BERTH_YARD:-${HC_SESSION:-default}}
@@ -41,18 +42,17 @@ login_shell() {
   printf '%s\n' "$shell"
 }
 
-# A seat's PATH may put a shell of its own first, and a NixOS login shell keeps
-# whatever PATH it is given once the user manager has set up the session. So a
-# terminal takes PATH from the user manager, and from the caller only where no
-# user manager answers.
-session_path() {
-  local path
-  path=$(systemctl --user show-environment 2>/dev/null | grep '^PATH=' | cut -d= -f2-) || path=""
-  printf '%s\n' "${path:-$PATH}"
+# The user manager's environment is the user's session, each name and value
+# ending in a null. It prints nothing where no user manager answers.
+manager_environment() {
+  systemctl --user show-environment --output=json 2>/dev/null |
+    jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' 2>/dev/null || true
 }
 
-# The user's session, and nothing of the caller's seat.
-session_variables=(HOME USER LOGNAME LANG LANGUAGE TZ SSH_AUTH_SOCK
+# The variables of the user's session that a caller can carry, and nothing of
+# the caller's seat. A terminal takes them from the caller only where the user
+# manager does not set them.
+session_variables=(PATH HOME USER LOGNAME LANG LANGUAGE TZ SSH_AUTH_SOCK
   XDG_RUNTIME_DIR XDG_STATE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
   XDG_CONFIG_DIRS XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
   XDG_SESSION_TYPE XDG_SESSION_ID XDG_SEAT XDG_VTNR
@@ -63,13 +63,23 @@ session_variables=(HOME USER LOGNAME LANG LANGUAGE TZ SSH_AUTH_SOCK
 # environment. So hc and herdr-core get the user's session and login shell, and
 # never the caller's seat. Inside a terminal, hc would otherwise also reach the
 # terminal's own core and take the terminal as its caller, overriding the yard.
-# The session's PATH may name other builds of hc and herdr-core, so the adapter
-# finds its own on its own PATH.
+# A seat's PATH may put a shell of its own first, and a NixOS login shell keeps
+# whatever PATH it is given once the user manager has set up the session, so
+# the user manager's PATH wins over the caller's. The session's PATH may name
+# other builds of hc and herdr-core, so the adapter finds its own on its own
+# PATH.
 session_environment() {
-  local name
-  session=("PATH=$(session_path)")
+  local entry name
+  local -A held=()
+  session=()
+  while IFS= read -r -d '' entry; do
+    name=${entry%%=*}
+    [[ $name =~ ^(SHELL|HC_SESSION)$ ]] && continue
+    session+=("$entry")
+    held[$name]=1
+  done < <(manager_environment)
   for name in "${session_variables[@]}" "${!LC_@}"; do
-    [ -z "${!name+set}" ] || session+=("$name=${!name}")
+    [ -n "${held[$name]+set}" ] || [ -z "${!name+set}" ] || session+=("$name=${!name}")
   done
   session+=("SHELL=$(login_shell)" "HC_SESSION=$yard")
 }
