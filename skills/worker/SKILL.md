@@ -76,6 +76,8 @@ As soon as you have oriented:
    ```
 
    With direct delivery, release each once it is pushed, as *Finish* says, and then close it. Where one pull request delivers them, each waits on its merge.
+
+   **A change bead is not one of those beads.** The steward files one while you work, for a change it asks of you, and names it in a relay in your topic. Your bead depends on it, and so does the next gate of your delivery. Claim it and set your topic on it as soon as the relay reaches you, with the two commands above. Once the change is pushed, release it as *Finish* says and close it. Never make it wait on the outcome step or on your pull request's gate, because that would hold it open until after the merge it has to come before.
 3. **Subscribe to your working topic, and only that**: `subscribe <channel>/<topic>`. Don't subscribe to the whole channel, because its other traffic is noise to you. Mentions of you always arrive without a subscription. This subscription is what lets the steward's relayed answers wake you while you sleep.
 4. **Post to the working topic.** Give a one-paragraph **assessment** of what you found, your **plan**, and a **checkpoint by `<time>`**, which is when you will next post. The steward watches for your death around that time, so it must be a real commitment. **Run `date` and quote local time.** Your context carries the date but not the clock, so a time you infer is usually wrong.
 
@@ -114,7 +116,7 @@ When a command stops at an approval prompt instead, you are already waiting. Sta
 ## Stay in lane
 
 - **Only your bead, only your repo.** Don't wander into adjacent work, other beads or other repos, even to read them.
-- **Do only work that has a bead.** Asked in conversation to do more, by the steward or by anyone else, ask in your working topic for the bead before you start, or for the steward to file one. Then take it as *Finish* says.
+- **Do only work that has a bead.** Asked in conversation to do more, by the steward or by anyone else, ask in your working topic for the bead before you start, or for the steward to file one. Take a change bead relayed into your topic as *Claim* says, and a bead with a brief of its own as *Finish* says.
 - **A bug outside what your bead delivers is not yours to fix.** Tell the steward in your working topic, and your host's instructions say what becomes of it.
 - **Scope grows upward, not sideways.** If the work turns out bigger than the bead, or you spot related work, tell the steward in the working topic. Don't widen your own scope, and don't go around the steward to the human.
 - **A `cd` outlives the command you ran it for.** Your shell's directory persists between tool calls, so a `cd` changes state even inside a read-only lookup, and every later relative path lands in the tree it moved you to. Set `WT=<your worktree>` once and address every edit and every search under `$WT`. Where a command must run elsewhere, put it in a subshell, `(cd <dir> && <command>)`, which cannot leak.
