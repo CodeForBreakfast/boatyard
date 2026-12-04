@@ -19,7 +19,7 @@ Coordination runs over commy: see its `using-commy` skill for channels, topics a
 Muster work of **any size**: one small bead in this project, a handful of local beads, or an effort with slices in several trackers. The steps below are the same in every case, and the ones that don't apply collapse. For small or single-project work, expect three of them to collapse:
 
 - **No coordination across projects.** When nothing is foreign, skip *Shape other projects' slices over commy*.
-- **A trivial graph.** The top bead may be the one bead, or an outcome bead that depends on a few, with few or no other dependency edges. That graph is complete, not deficient.
+- **A trivial graph.** The top bead may be the one bead. It may also depend directly on a few beads that are each an outcome of the effort in its own right. That graph is complete, not deficient. A graph is trivial because the work is small, not because nobody worked out the outcomes, so a top bead with many beads directly beneath it needs the intermediate outcomes the bar asks for.
 - **A quick readiness gate.** `bd dep cycles` is empty, bdi lists the bead as ready, and each piece of code work reaches its evidence, as *The readiness gate* says. Skip the adversarial review, because it has nothing to find, unless your seat will take the effort over itself.
 
 ## The one principle everything hangs off
@@ -48,6 +48,8 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
 ## File and audit the work as outcomes
 
 File new work as outcome beads that meet the bar for each bead, and wire each outcome to the outcomes it needs. Hold each existing local bead to the bar for each bead. **Split** any bead whose title or definition of done holds several outcomes, as your host's rule on splitting an outcome says. Say so as you split it so the human can interrupt, but don't wait for approval. Where a bead is thin on what a brief needs, flesh it out now.
+
+**Work out the intermediate outcomes before you wire.** Ask what has to be true for the top bead to be true, and then what each of those needs, until you reach the work. Those answers are the outcomes the work hangs off, as the bar's rule on intermediate outcomes says. Adopt a bead that already states one of them, and file one where none does. Work that arrives as a flat list gets the same treatment. Find the outcome each bead serves and hang the bead there. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, say why in the top bead.
 
 ## Shape other projects' slices over commy
 
