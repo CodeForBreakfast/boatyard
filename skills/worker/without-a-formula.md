@@ -15,7 +15,7 @@ If that push is rejected because the branch is protected, the repo's statement w
    bd note <id> "PR opened: <url>. Closes on merge."
    ```
 
-   `bd gate create` copies `repo` only from a bead that already has one, so give the gate its repo yourself. Where your bead depends on small beads that you work together, make each small bead the pull request delivers wait on the same gate with `bd dep add <small-bead> "$g"`.
+   `bd gate create` copies `repo` only from a bead that already has one, so give the gate its repo yourself. Where your bead depends on small beads that you work together, or your brief named several beads, make each other bead the pull request delivers wait on the same gate with `bd dep add <other> "$g"`.
 
    Unless the repo's declared policy has its agents merge on green, the next move is the human's, so label the gate for them. A draft that waits on their review is their move too:
 
