@@ -218,7 +218,16 @@ You bloat, and force expensive compaction, by pulling detail of the work into yo
 
 Each bead is one outcome, as the bar says. The bead graph is your plan for parallelism: independent beads run in parallel, and a bead too big for one worker's context is split into outcomes before it is handed out. Each part is held to the bar as *Track discovered work* says. Wire dependencies with `bd dep add` so that bdi's `ready` tells you, and a restarted you, what can start now.
 
-How many beads one worker takes is your staffing choice, and you make it in the brief, never by filing or merging beads. Several small beads may be best finished together by one worker, under one pull request. Where together they deliver an outcome you can describe, that outcome is a bead that meets the bar, and it depends on each of them through a dependency edge, never a parent link. Brief that bead, and the worker takes its small beads with it. Where they deliver no outcome you can name, list them all in the brief's **Bead** field, and file no bead to group them. The worker takes the first as its bead and the rest with it. Never file a bead only to group others for a seat, such as one that names a batch of beads in its title.
+How many beads one worker takes is your staffing choice, and you make it in the brief, never by filing or merging beads. One bead per seat is not the default, and neither is bundling. Weigh each brief's beads against what a seat costs. Every seat pays the same start-up whatever its brief: it orients, reads the code it changes, pours its delivery, runs the checks, and opens a pull request that waits for review.
+
+- **Beads go together** where they change the same files or passages, where they need the same reading, or where each is small next to a seat's start-up.
+- **A bead that waits only on another bead in the brief can join it,** so one seat works the chain through the same passage in order.
+- **A bead gets its own seat** where it fills one, where it needs a different repo or different skills, or where running it in parallel reaches the outcome sooner.
+- **A brief stays within what one seat can hold** in context and one reviewer can read as one pull request.
+
+The brief's **Grouping** field states the choice and the reason for it.
+
+Beads that go together are finished by one worker, under one pull request. Where together they deliver an outcome you can describe, that outcome is a bead that meets the bar, and it depends on each of them through a dependency edge, never a parent link. Brief that bead, and the worker takes its small beads with it. Where they deliver no outcome you can name, list them all in the brief's **Bead** field, and file no bead to group them. The worker takes the first as its bead and the rest with it. Never file a bead only to group others for a seat, such as one that names a batch of beads in its title.
 
 **No seat does work that has no bead.** New work goes into a bead before any seat does it, whether that seat is new or already running. Nothing is handed to a seat only in conversation, or only as a comment on its bead.
 
@@ -325,10 +334,11 @@ The foreign-born worker gates its home bead on the pull request in the same way,
 
 A worker needs its own berth, its own commy identity and its own context, and **you start it yourself** with `sign-on`. **Start the seat with no prompt, post its brief, and only then type the seat its prompt.** The brief can then name the seat's berth, so no other reader takes it, and the brief is already there when the worker first reads its topic. A seat that finds its topic empty and waits is not reliably woken when the brief lands.
 
-For each bead that is ready, or each set of ready beads you brief together:
+For each bead that is ready, or each set of beads you brief together where every bead is ready or waits only on others in the set:
 
 1. **Write the brief.** It will be the first message of the bead's working topic, `#<project>/<effort>-<bead>`, named after the first bead where the brief names several. The brief is the worker's entire orientation, so write it complete before the seat starts. It carries:
    - **Bead**: the id the worker owns. Where it takes several beads that deliver no outcome you can name, list every id. The first is its bead, and the one `sign-on` labels its berth with.
+   - **Grouping**: which beads the brief takes, and why they go together or alone, weighed as *One bead, one outcome* says.
    - **Repo**: the repo the work happens in, by its remote, such as `<owner>/<repo>`, and never by an absolute path, which holds on one host only. `sign-on` births every seat in the project's main checkout, so say whether the project takes a worktree per seat.
    - **Deliverable**: the concrete outcome, in the project's terms.
    - **Definition of done**: how the worker, and you, know it is finished.
