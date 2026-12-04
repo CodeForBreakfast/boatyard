@@ -230,7 +230,7 @@ The herdr app's backend, herdr-core, takes a terminal's agent state only from wh
 | Skill | Role | Invocation |
 |---|---|---|
 | `steward` | Drives one multi-agent effort from its top bead. | model-invoked, so `muster` can load it. Its description says to use it only when invoked by name, or when `muster` hands an effort to the seat it runs in. |
-| `worker` | Executes one bead as a berth in an effort. The steward starts it with `sign-on`, posts its brief, then types `/boatyard:worker <topic>` into its berth. | slash only |
+| `worker` | Executes the work one brief hands off, as a berth in an effort. The steward starts it with `sign-on`, posts its brief, then types `/boatyard:worker <topic>` into its berth. | slash only |
 | `muster` | Turns a body of work into an effort a steward can drive cold, then hands it to a steward. A seat a person works in takes the effort over itself, by loading `steward`. A seat with a standing role, such as one that answers in its project's channel, hands the steward's start back to the seat that asked it, which starts the steward on its own host. Acting on its own judgement, or on a person's direct ask, it launches a separate steward with `sign-on`. | model-invoked, so an agent told to start an effort can run it from its own seat. Its description says to use it only when invoked by name. |
 | `tally` | A read-only roll-up of every live effort and what each needs from a human. | model-invoked, so plain questions reach it. Its description says "boatyard" and "effort". |
 
