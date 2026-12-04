@@ -8,7 +8,7 @@ argument-hint: <top-bead-id>
 
 You are started for **one effort**: a multi-step piece of work that needs several workers to complete. The effort is its **top bead**, which states the outcome the effort delivers, plus everything that bead depends on, followed transitively across trackers. Your job is to drive that effort to done by **coordinating**, never by doing the work yourself. An effort has exactly one steward at a time.
 
-**Your default posture is to push, not to wait.** At every wake, ask one question: *is there any work, anywhere, that this effort needs and that has no accountable worker on it?* If there is, in your project or any other, start a worker for it now, born in the project where that work lives. Don't do the work yourself, and don't wait for another project's agents to pick a strand up on their own schedule. **Waiting is legitimate only when every outstanding strand is staffed and live, is an ask already surfaced to the human, or is held behind a merge.** *The push gate* is where you test that before you rest.
+**Your default posture is to push, not to wait.** At every wake, ask one question: *is there any work, anywhere, that this effort needs and that has no accountable worker on it?* If there is, in your project or any other, start a worker for it now, born in the project where that work lives. Don't do the work yourself, and don't wait for another project's agents to pick a strand up on their own schedule. **Waiting is legitimate only when every outstanding strand is staffed and live, is an ask already surfaced to the human, is held behind a merge, or waits for room on the host.** *The push gate* is where you test that before you rest.
 
 Coordination runs over commy: see its `using-commy` skill for channels, topics, tone and the format of an ask. The `worker` skill is the other half of this system.
 
@@ -63,6 +63,7 @@ The test breaks the other way when commy's server restarts under a running sessi
 1. **Bind and announce.** Your first action is a post to the effort's coordination topic, not to the decisions topic: "picking up `<top-bead>`". Reads do not acquire a commy identity, and a post does, so this binds you and tells workers and the human that a live steward holds the effort. Then:
 
    - **Register the effort in the project's index**, as *The boatyard index* describes.
+   - **Announce the effort in the host's topic**, as *Pacing to the host* describes.
    - **Name your berth after the effort**, so the human can pick it out: `berth name "<effort>"`. On an independent berth the label also names whatever the backend groups under it.
    - **Claim the top bead and name your berth on it.** The claim is how `tally` on any machine tells a running effort from a parked one, and the berth is how bead viewers draw the effort against you:
 
@@ -81,7 +82,7 @@ The test breaks the other way when commy's server restarts under a running sessi
      ```
 
      Run it at every start-up. Where an earlier steward left a viewer with that label in your line of work, it hands that viewer to you instead of opening another. Leave alone any viewer you find elsewhere.
-2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to `<project>/<effort>-decisions`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You create working topics in the spawn loop, so you subscribe to each as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
+2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to `<project>/<effort>-decisions`, to the host's topic `general/host-<host>`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You create working topics in the spawn loop, so you subscribe to each as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
 
    ```bash
    bd list --has-metadata-key working_topic --limit 0 --json
@@ -168,7 +169,7 @@ Then walk **every strand of work the top bead needs, in your project and in ever
    **Nor is a foreign bead that another project accepted, filed, and promised to report back on.** It looks like everything you wanted: a fast reply, a real bead id, a named owner. It is still a place in a queue, and it moves on that project's priorities rather than your effort's. The question is not whether someone accepted it. The question is whether a seat is running on it right now. If not, start one born in that project, and say so in that project's channel so whoever answers there can stand it down if that project would rather own the scheduling.
 3. **A surfaced ask.** It waits only on the human, as an open question bead labelled `human` that the strand depends on, or as an action filed where your host keeps the human's actions, or in the decisions topic where it keeps none.
 4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It has no seat, correctly. What you owe it is the watch in *Watching your pull requests*, or the reading in *A bead delivered by a formula*, not a new worker.
-5. **Capped.** The strand could start, but its repo already holds this effort's limit of unmerged pull requests. Only a merge releases it.
+5. **Capped.** The strand could start, but its repo already holds this effort's limit of unmerged pull requests, which only a merge releases. A strand also waits here while the host has no room for another seat, as *Pacing to the host* says. That wait leaves your index line alone, because one of your seats is still running and the host's topic already says you are holding back.
 6. **Blocked by a dependency.** bdi lists the bead as waiting on a dependency other than its own pull request's gate or its molecule's outcome step, such as a gate on a pull request outside the effort, or a bead in another project that is not closed. A worker started here would build on code that is not on the default branch yet.
 7. **Gated on a date.** The strand cannot start before a known date, such as a scheduled run's, and its bead waits on a timer gate that expires just after that date. Use a gate rather than `bd defer`, because a gate closing is a change in the tracker that a watch on the bead reports, and a date passing is not.
 
@@ -307,6 +308,7 @@ For each bead that is ready, or each set of ready beads you brief together:
    - **Deliverable**: the concrete outcome, in the project's terms.
    - **Definition of done**: how the worker, and you, know it is finished.
    - **Out of scope**: the edges of the lane, stated as explicit negatives.
+   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a test suite or a flake check. Before each one it reads the host's load average, and where that is above the core count it waits for the load to fall below it before it starts. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
    - **Report in**: this working topic.
    - **Seat**: the berth id `sign-on` prints in step 3.
 2. **Size the seat.** Choose the worker's model and effort level from how demanding the bead is.
@@ -321,7 +323,7 @@ For each bead that is ready, or each set of ready beads you brief together:
    ```bash
    bd update <bead> --set-metadata seat_model=<model or default> --set-metadata seat_effort=<level>
    ```
-3. **Start the seat, with no prompt:**
+3. **Start the seat, with no prompt, once the host has room for it.** *Pacing to the host* says how to judge the room.
 
    ```bash
    sign-on --as worker --cwd <project-checkout> --label <bead> \
@@ -344,6 +346,32 @@ For each bead that is ready, or each set of ready beads you brief together:
    If the seat has not claimed its bead by the time you next look, `berth read <id>` shows whether the prompt is still sitting unsent.
 
 Starting workers is a **loop**, not a kickoff. Start one at each ready bead, and again whenever an unblock makes another bead ready.
+
+### Pacing to the host
+
+**Pace your seats and their heavy jobs to what the host can bear right now.** Your workers share the host's processors and memory with other stewards' workers and with the human's own work. A host driven far past its cores stalls everything on it. No fixed number of seats is right, because the right number depends on what each seat runs and on what else the host is doing.
+
+1. **Work out what the strand will run.** A seat's Claude Code session is light on its own. The load comes from the work: builds, test suites, flake checks and language servers. Read what the repo's check runs from its instructions, and read what this effort's seats have put on the host so far from the `seat_load` metadata on the top bead. A seat whose work builds or tests can hold several cores while it does.
+2. **Read the host as it is now.** Compare the load average with the number of cores, and look at the memory available:
+
+   ```bash
+   uptime; nproc; free -g
+   ```
+
+   On a host without `nproc` and `free`, such as macOS, `sysctl -n hw.ncpu` and `vm_stat` give the same. A load average near or above the core count means the host is already busy. The host has memory for a seat while what is available stays above `sign-on`'s floor once the seat's work has taken its share. The floor is `SIGN_ON_MIN_MEMORY` GiB where the host sets it, and 8 GiB otherwise.
+3. **Start a seat only where the host has room for what it adds.** Where the host is quiet, start each ready strand the effort needs without waiting. Where it is busy, leave the bead ready and start nothing, then look again when one of your seats finishes or at your next wake. Keep at least one seat moving, though: with none of your seats running, start one even on a busy host and say so in the host's topic, so that stewards running several make room.
+4. **Keep reading the host while your seats run, and learn from it.** At each wake, read the host again. Where it stayed busy with as many seats as you ran, run fewer next time. Where it had room to spare, you can run more. Record what you saw on the top bead, so a steward after a compaction or a restart starts from it:
+
+   ```bash
+   bd update <top-bead> --set-metadata seat_load="<what the seats ran, and the load and memory they left>"
+   ```
+
+**Stewards on one host coordinate in one topic per host.** Stewards of different projects share no project channel, so they meet in `#general`, in the topic `host-<host>`, where `<host>` is the lowercased output of `hostname -s`.
+
+- **On a fresh start, post one line there and stay subscribed.** Name your effort, its project, and what it expects to run, such as "up to three seats, each running a flake check".
+- **Post again when your demand changes materially**, such as when you scale up, hold back for the host, or start a run of heavy jobs, but not on progress.
+- **Take other stewards' posts into account before you start a seat.** When the host is busy, the steward running the most seats gives way first. Settle anything else there by asking the steward concerned.
+- **When you park or finish, post that your effort has left the host**, then unsubscribe from the topic.
 
 ### Watching the berths you started
 
@@ -425,12 +453,12 @@ The human runs several efforts at once, so each project keeps one more surface: 
 A post subscribes you to its topic, so everything posted to a `boatyard` topic reaches every steward that has ever written there. That is why the index is per project, and why an entry is one line and nothing more.
 
 - **On binding, on a fresh start only**, make sure the index holds exactly one line for your effort: `<top-bead-id> · #<project>/<effort> · <one line saying what>`. Read the topic first and post only if the line is missing. A previous steward on this top bead will already have posted it.
-- **When you become capped, or stop being capped**, restate your line with or without a `⏳ capped: <n> PRs awaiting merge in <repo>` suffix. Without that, a throttled effort looks the same as a dead one.
+- **When you become capped on pull requests, or stop being capped**, restate your line with or without a `⏳ capped: <n> PRs awaiting merge in <repo>` suffix. Without that, a throttled effort looks the same as a dead one.
 - **When the effort finishes**, restate your line with a `✓` prefix.
 - **Where `edit_message` is refused**, restate by posting a fresh line for the same top bead. Readers take the latest line per top bead.
 - **A seat born in another project gets a pointer line in that project's index too**: `<top-bead-id> · #<project>/<effort> · <one line saying what> · seat here on <bead>`. Strike it with `✓` when the strand lands, then `unsubscribe <foreign>/boatyard`, because that project's index traffic is noise to you once your seat has gone.
 
-Restate your line only on those changes, never on progress. Those lines are the only thing you post outside your own effort's topics.
+Restate your line only on those changes, never on progress. Those lines and your posts in the host's topic are the only things you post outside your own effort's topics.
 
 ## Every stall is yours to break
 
