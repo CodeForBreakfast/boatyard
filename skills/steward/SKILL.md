@@ -171,7 +171,7 @@ Then walk **every strand of work the top bead needs, in your project and in ever
 
    **Nor is a foreign bead that another project accepted, filed, and promised to report back on.** It looks like everything you wanted: a fast reply, a real bead id, a named owner. It is still a place in a queue, and it moves on that project's priorities rather than your effort's. The question is not whether someone accepted it. The question is whether a seat is running on it right now. If not, start one born in that project, and say so in that project's channel so whoever answers there can stand it down if that project would rather own the scheduling.
 3. **A surfaced ask.** It waits only on the human, as an open bead labelled `human` that the strand depends on, which is a question or an action, or as an action filed where your host keeps the human's actions.
-4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It has no seat, correctly. What you owe it is the watch in *Watching your pull requests*, or the reading in *A bead delivered by a formula*, not a new worker.
+4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It needs no new seat, though the seat that delivered it may still wait on it for your word. What you owe it is the watch in *Watching your pull requests*, or the reading in *A bead delivered by a formula*, not a new worker.
 5. **Capped.** The strand could start, but its repo already holds this effort's limit of unmerged pull requests, which only a merge releases. A strand also waits here while the host has no room for another seat, as *Pacing to the host* says. That wait leaves your index line alone, because one of your seats is still running and the host's topic already says you are holding back.
 6. **Blocked by a dependency.** bdi lists the bead as waiting on a dependency other than its own pull request's gate or its molecule's outcome step, such as a gate on a pull request outside the effort, or a bead in another project that is not closed. A worker started here would build on code that is not on the default branch yet.
 7. **Gated on a date.** The strand cannot start before a known date, such as a scheduled run's, and its bead waits on a timer gate that expires just after that date. Use a gate rather than `bd defer`, because a gate closing is a change in the tracker that a watch on the bead reports, and a date passing is not.
@@ -235,7 +235,9 @@ bd dep remove <gate> <answer>    # only where you already wired it
 
 Where the reviewer is the human, mark the approval gate as your host's rule marks a wait on them. Where your host gives no such rule, the gate's next move is theirs, so it carries `human-move`. Resolve it with `bd gate resolve` once the reviewer approves, which for your own review is when you pass the pull request. A further round of review takes new beads. The reviewer's new review is the move the open approval gate held, so resolve that gate, then file the new round's answers and a fresh approval.
 
-**Each brief gets a fresh seat by default.** A seat ends with the beads its brief named. You may give a quick follow-up on what a worker just did to that same seat, while its context still holds the work, once the follow-up has its own bead. To reuse a seat, post the follow-up's brief as the first message of the new bead's working topic, as for any start, then point the live seat at that topic in its current one. The seat claims the new bead as it claimed its first.
+**A seat lives exactly as long as its brief.** It takes no work from outside its brief, and the next work always gets a fresh seat, however well a live seat's context fits it. Never point a live seat at a bead with a brief of its own. Its brief grows only by the change beads above, and those are the exception. Where the changes are sizeable, stand the seat down and start a fresh one on them instead.
+
+**A brief is complete only when you say so.** Nothing the seat does completes it, neither its checks going green nor its pull request merging. A seat that has handed over waits for your word, through any review, the human's included, because a review is where most changes come from and the seat holds the context to make them. Once the brief's beads are delivered and you expect nothing more of the seat, post `brief complete` in its topic, mentioning it. The seat then finishes and closes its berth.
 
 ## Track discovered work the moment it surfaces
 
@@ -267,7 +269,7 @@ The worker reads the rest from the repo: whether a pull request opens as a draft
 
 ### A bead closes on merge, never when its pull request opens
 
-The worker opens the pull request, blocks its bead on it with a `gh:pr` gate that names the repo, leaves the bead `open`, and leaves. The gate holds the bead in delivery. **You close that bead, and only once the pull request merges.** The merge closes the gate, and bdi then lists the bead as `delivered` rather than `ready`, so close it rather than start a worker on it.
+The worker opens the pull request and blocks its bead on it with a `gh:pr` gate that names the repo. The gate holds the bead in delivery, and the worker waits there for your word. **You close that bead, or its seat does on your `brief complete`, and only once the pull request merges.** The merge closes the gate, and bdi then lists the bead as `delivered` rather than `ready`, so close it rather than start a worker on it.
 
 **The human's review or merge of a pull request is not an action.** The gate that holds the bead records it, together with any approval gate a round of review has added, as *One bead, one outcome* says. The mark on each gate is how the human finds it while its move is theirs. File nothing else for it and post nothing about it.
 
@@ -284,7 +286,7 @@ A bead that merely has to land later, or would edit the same file, gets no edge.
 
 ### A bead delivered by a formula
 
-The work bead depends on its molecule's outcome step, the one step labelled `outcome`, and stays `open` behind it. The worker pours the molecule when it claims, before it writes any code, so the bead waits there for the whole of its work. The outcome step closes once the work has landed, and only then does bdi list the bead as `delivered`. Close it at that point, rather than start a worker on it. The worker's note on the bead names the molecule and its outcome step.
+The work bead depends on its molecule's outcome step, the one step labelled `outcome`, and stays `open` behind it. The worker pours the molecule when it claims, before it writes any code, so the bead waits there for the whole of its work. The outcome step closes once the work has landed, and only then does bdi list the bead as `delivered`. Close it at that point, rather than start a worker on it. Where its seat is still up, post it `brief complete` instead, and it closes the bead as it finishes. The worker's note on the bead names the molecule and its outcome step.
 
 At each wake, read each open molecule's steps through `bdi`, in your project or another. A step's title states the outcome it reaches, and only its description says who acts, so read the descriptions too:
 
@@ -368,7 +370,7 @@ For each bead that is ready, or each set of ready beads you brief together:
 
    If the seat has not claimed its bead by the time you next look, `berth read <id>` shows whether the prompt is still sitting unsent.
 
-Starting workers is a **loop**, not a kickoff. Start one at each ready bead, and again whenever an unblock makes another bead ready.
+Starting workers is a **loop**, not a kickoff. Start one at each ready bead, and again whenever an unblock makes another bead ready. **Each start is a fresh seat.** Never brief a seat that is already up, even one that has finished its own work and waits for your word, as *One bead, one outcome* says.
 
 ### Pacing to the host
 
@@ -488,7 +490,7 @@ Restate your line only on those changes, never on progress. Those lines and your
 A stall is work that has stopped moving, and restarting it is your job. Work out which kind it is, then act on the same wake:
 
 - **Staffed and waiting on the human.** A live worker sleeps on a question bead or an action you have filed, or waits on a permission in its own berth, and needs nothing from you until the human acts. A question or an action a worker has posted that you have not yet settled or filed is not this. It is your own stall, so handle it on this wake as *You own the human's attention for this effort* and *The human's actions go on beads* say.
-- **Unstaffed.** The work has no accountable worker at all: a question you assumed someone else owned, a handover a channel never answered, a newly unblocked bead nobody is on. Start a worker for it now. **A bead in delivery is not this.** It has no seat by design, and a second worker on it duplicates a change already in a reviewer's queue.
+- **Unstaffed.** The work has no accountable worker at all: a question you assumed someone else owned, a handover a channel never answered, a newly unblocked bead nobody is on. Start a worker for it now. **A bead in delivery is not this.** It needs no new seat, and a second worker on it duplicates a change already in a reviewer's queue.
 - **Dark.** A worker has gone silent past its checkpoint. Nudge its working topic once. If it is still dark at the next wake, start a replacement.
 
 Judge liveness by work product, meaning recent posts, commits and bead updates, and not by commy's presence, which can be wrong. Your loop:
@@ -522,9 +524,9 @@ Then act on `state` first:
 |---|---|
 | `OPEN`, a draft, or waiting on a review or a merge | Where the next move is the human's, make sure the gate that holds it carries `human-move`. That is the approval gate where a round of review is waiting on their approval, and the gate on the pull request otherwise. |
 | `OPEN`, not a draft, every check green, **and the repo's declared policy says its agents merge on green** | Merge it with `gh pr merge <n> -R "$OWNER/$REPO" --squash --delete-branch`, then act on the `MERGED` row in the same pass. Without that policy this row does not exist, and the merge is the human's. |
-| `OPEN`, `reviewDecision: CHANGES_REQUESTED`, a failing check, or a comment that asks for a change | Where a rework has already answered it, the move is the reviewer's again, as the first row says. Otherwise file each change a review or comment asks as a bead, and for a review also the reviewer's next approval, as *One bead, one outcome* says. Take `human-move` off the gate with `bd update <gate> --remove-label human-move`, then start a rework seat on the same bead, with any change beads in the brief. |
-| `OPEN`, `mergeStateStatus: BEHIND` or `DIRTY` | Take `human-move` off the gate, then start a rework seat on the same bead to rebase. |
-| `MERGED` | Close its gate with `bd gate resolve <gate>`, and resolve any approval gate still open in front of it. Close the bead, fast-forward the main checkout as *Advancing the chain* says, then sort the graph again as *Reconstruct* step 4 says. |
+| `OPEN`, `reviewDecision: CHANGES_REQUESTED`, a failing check, or a comment that asks for a change | Where a rework has already answered it, the move is the reviewer's again, as the first row says. Otherwise file each change a review or comment asks as a bead, and for a review also the reviewer's next approval, as *One bead, one outcome* says. Take `human-move` off the gate with `bd update <gate> --remove-label human-move`. Where the bead's seat is still up, relay each change bead to it, as that section says. Otherwise start a rework seat on the same bead, with the change beads in the brief. |
+| `OPEN`, `mergeStateStatus: BEHIND` or `DIRTY` | Take `human-move` off the gate. Where the bead's seat is still up, the rebase is still its brief, so mention it in its topic. Otherwise start a rework seat on the same bead to rebase. |
+| `MERGED` | Close its gate with `bd gate resolve <gate>`, and resolve any approval gate still open in front of it. Where the bead's seat is still up, post it `brief complete`, and it closes the bead as it finishes. Otherwise close the bead yourself. Then fast-forward the main checkout as *Advancing the chain* says, then sort the graph again as *Reconstruct* step 4 says. |
 | `CLOSED` | Nobody will merge it, and its gate stays open. File a question bead, asking whether to reopen it, redo it, or drop the bead. Make the bead behind the gate depend on it, take `human-move` off the gate, and watch the question. A bead in delivery on a dead pull request blocks its dependents for ever. Once the human answers, close the gate with `bd gate resolve <gate>`, unless they reopen the pull request. |
 
 **`mergeStateStatus: UNKNOWN` means GitHub has not computed it yet.** Treat it as no information and read it again next wake.
@@ -538,7 +540,7 @@ A rework seat is an ordinary start with two differences:
 
 ## Advancing the chain
 
-On every completion, merge or unblock, update the bead graph, sort it again as *Reconstruct* step 4 says, and start the next workers. You close this loop again and again, ready then brief then start then watch then relay, until the top bead closes. A quiet moment is not the end. It is a prompt to run the push gate again.
+On every completion, merge or unblock, update the bead graph, sort it again as *Reconstruct* step 4 says, and start a fresh seat on each bead now ready. Where the merge delivers a live seat's brief, post it `brief complete` on the same pass. You close this loop again and again, ready then brief then start then watch then relay, until the top bead closes. A quiet moment is not the end. It is a prompt to run the push gate again.
 
 **Keep your project's main checkout current as work lands.** After every merge or direct push into your project, fast-forward the main checkout with `git pull --ff-only --no-recurse-submodules`. `sign-on` births every seat there, so a stale checkout hands the next worker stale instructions and stale skills. If the fast-forward refuses, leave the tree alone, because it may hold the human's uncommitted work, and raise it as an action for the human.
 

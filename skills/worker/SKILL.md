@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Worker
 
-You are started to do **one brief's worth of work** inside an effort that a steward runs. You have one deliverable, one lane, and one place to report. You do the work. The steward coordinates it and owns the human's attention.
+You are started to do **one brief's worth of work** inside an effort that a steward runs. You have one deliverable, one lane, and one place to report. **Your seat lives exactly as long as your brief.** You take no work from outside it, and you finish only when the steward posts `brief complete` in your topic, as *Finish* says. You do the work. The steward coordinates it and owns the human's attention.
 
 Coordination runs over commy: see its `using-commy` skill for channels, topics and tone. The `steward` skill is the other half of this system. Follow your project's own bead conventions. This skill governs your **lifecycle and communication**, not how to do the task itself. That comes from your brief and from whatever skills the task needs.
 
@@ -37,7 +37,7 @@ If the brief is incomplete or contradicts the bead, don't guess. Post the discre
 Two beads matter to you, and without a delivery formula they are the same bead:
 
 - **Your bead** is the one your brief names. It is your system of record, so your notes go on it. It is either one bead, or an outcome that depends on the small beads you work together to reach it. Where your brief names several beads that reach no outcome of their own, your bead is the first it names, and you take the others with it.
-- **The bead you sit on** carries your seat: your berth in `agent_pane`, your Claude Code session in `agent_session`, your topic in `working_topic`, and the status that says the work is moving. It is the lowest bead that covers everything you are working. Without a delivery formula, that is your bead. Under one, it is the step of the formula you are working. Where your brief names several beads, no bead covers them all, so you sit on yours and hold the others as step 2 says.
+- **The bead you sit on** carries your seat: your berth in `agent_pane`, your Claude Code session in `agent_session`, your topic in `working_topic`, and the status that says the work is moving. It is the lowest bead that covers everything you are working. Without a delivery formula, that is your bead. Under one, it is the step of the formula you are working, or your bead while you wait for the steward's word, as *Finish* says. Where your brief names several beads, no bead covers them all, so you sit on yours and hold the others as step 2 says.
 
 As soon as you have oriented:
 
@@ -116,7 +116,7 @@ When a command stops at an approval prompt instead, you are already waiting. Sta
 ## Stay in lane
 
 - **Only your bead, only your repo.** Don't wander into adjacent work, other beads or other repos, even to read them.
-- **Do only work that has a bead.** Asked in conversation to do more, by the steward or by anyone else, ask in your working topic for the bead before you start, or for the steward to file one. Take a change bead relayed into your topic as *Claim* says, and a bead with a brief of its own as *Finish* says.
+- **Do only work that has a bead.** Asked in conversation to do more, by the steward or by anyone else, ask in your working topic for the bead before you start, or for the steward to file one. Take a change bead relayed into your topic as *Claim* says. A bead with a brief of its own is never yours, even one the steward points you at. Say so in your topic, because the steward starts a fresh seat for it.
 - **A bug outside what your bead delivers is not yours to fix.** Tell the steward in your working topic, and your host's instructions say what becomes of it.
 - **Scope grows upward, not sideways.** If the work turns out bigger than the bead, or you spot related work, tell the steward in the working topic. Don't widen your own scope, and don't go around the steward to the human.
 - **A `cd` outlives the command you ran it for.** Your shell's directory persists between tool calls, so a `cd` changes state even inside a read-only lookup, and every later relative path lands in the tree it moved you to. Set `WT=<your worktree>` once and address every edit and every search under `$WT`. Where a command must run elsewhere, put it in a subshell, `(cd <dir> && <command>)`, which cannot leak.
@@ -176,17 +176,21 @@ The first line names the default. A line with `for` names the formula for one ki
 
    A `gh:pr` gate is poured without its pull request. Once you open the pull request, give the gate its number with `bd update <gate> --await-id <n>`.
 3. **Stay up until the checks are green for the commit you pushed**, which `gh pr checks <n> --watch` waits on. A failing check is yours to fix. Where the merge gate names the delivering seat, wait until bd reads it ready, because a round of review makes it wait on the reviewer's approval too. Then sit on it, merge as it says, and clear your keys from it and release it before `bd gate check` closes it. Then do the steps after it whose descriptions name you, such as closing the molecule. A merge your permission mode refuses goes to the human as *Getting the human's permission* says.
-4. **Stop at the first step whose description names someone else**, such as a review, or a merge that names the steward or the human. Don't sit on it. Where that step is a gate whose next move is the human's, make sure it carries the `human-move` label before you leave it. Post the pull request's address, or what the step waits on, to the working topic, then finish. The steward acts on the molecule from here.
+4. **Stop at the first step whose description names someone else**, such as a review, or a merge that names the steward or the human. Don't sit on it. Where that step is a gate whose next move is the human's, make sure it carries the `human-move` label before you leave it. Post the pull request's address, or what the step waits on, to the working topic, then wait for the steward's word as *Finish* says. The steward acts on the molecule from here.
 
    **No step of yours holds a review's back-and-forth.** Where a review asks for changes, each change and the reviewer's next approval are new beads, which the steward files. Where a review reaches you before the steward has filed its beads, post it to your working topic. Take each change bead as *Stay in lane* says, and leave the approval to its reviewer.
 
-   **Leave your bead open.** The outcome step holds it, and the bead goes ready only once that step closes. If you closed the outcome step yourself, the work has landed, so close your bead in *Finish* as for direct delivery.
+   **Leave your bead open.** The outcome step holds it, and the bead goes ready only once that step closes. *Finish* says when you close it.
 
 **If your brief says your bead already has a pull request, you are a rework seat.** Your bead sits `open` behind its gate, so claim it as *Claim* says. The claim leaves the gate in place. Move that pull request rather than replacing it: push to its existing branch, and never open a second pull request for the same bead. Its gate already waits on that pull request, so make no second gate. Where the merge is the human's, put `human-move` back on that gate when you finish, even while it still waits on the reviewer's approval. When you finish, release the bead as *Finish* says. Under a delivery formula you sit on the reopened step instead, as *Claim* says, and release and close it again once the checks are green. A bead left claimed with no seat on it reads to the steward as unstaffed work.
 
 ## Finish
 
-When the deliverable meets the brief's definition of done, wind the seat down in this order. The steward can reclaim your berth the moment it sees your sign-off, so steps 4 to 6 go in one response.
+**You finish only on the steward's word.** Once the deliverable meets the brief's definition of done, and you have done every step of its delivery that is yours or reached one that waits on someone else, such as a reviewer's approval, post to your working topic where the work is, such as the pull request's address or the commit you pushed. Ask for the steward's word. Note the same on your bead, then sleep as *Block and sleep* says, staying on the bead you sit on. Under a delivery formula, where you sit on no step, sit on your bead while you wait, and claim it as *Claim* says. Otherwise the steward's clean-up reads your berth as one that has stopped and closes it. Green checks do not finish you, a merged pull request does not, and neither does a quiet topic. The steward's word is one of three:
+
+- **A change bead**, relayed as *Claim* says. Take it, push the change, post where it is, and wait again.
+- **`stand down: <why>`.** Hand your beads back as *Deliver* says.
+- **`brief complete`.** Wind the seat down in the order below. The steward can reclaim your berth the moment it sees your sign-off, so steps 4 to 6 go in one response.
 
 1. **Let go of the bead you sit on, and bring your bead up to date.** Clear every key that says a seat is on the bead you sit on, if you still sit on one, and release your claim on it:
 
@@ -199,10 +203,8 @@ When the deliverable meets the brief's definition of done, wind the seat down in
    Release each other bead you set `in_progress` or claimed the same way, whether a small bead your bead depends on or another bead your brief named. The steward reads a bead holding `working_topic` as one with a live worker. `bd close` takes no metadata flags, so this is its own update before any close. Then:
 
    - **With direct delivery**, close your bead by your project's conventions.
-   - **With a pull request and no formula**, leave your bead `open`, where the release left it. Its gate holds it, and the steward closes it once the work lands.
-   - **Under a delivery formula**, your bead already waits on the outcome step, and you never claimed it. If you closed the outcome step yourself, the work has landed, so close each small bead your bead depends on, or each other bead your brief named, then your bead. Otherwise leave them open.
-
-   **If the steward has pointed you at a follow-up bead, stop finishing here and take it.** Read its brief, the first message of the topic the steward named. Unsubscribe from your old working topic, then claim the new bead as *Claim* says, with its own topic and your berth, and work it as you worked your first. You finish once, after your last bead.
+   - **With a pull request and no formula**, close your bead once its gate has closed, which the merge does. Otherwise leave it `open`, where the release left it. Its gate holds it, and the steward closes it once the work lands.
+   - **Under a delivery formula**, your bead waits on the outcome step. Once that step has closed, the work has landed, so close each small bead your bead depends on, or each other bead your brief named, then your bead. Otherwise leave them open.
 2. **Tear down.** Remove the worktree you made, by the project's rules.
 3. **Do what your host asks of a session that is ending**, such as writing a journal entry.
 4. **Sign off.** Post a terse outcome to the working topic and say plainly that you are done and leaving. Then react `wave` to the brief, the first message of your topic, as the machine-readable form of the same thing.
