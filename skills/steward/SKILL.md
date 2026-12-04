@@ -446,7 +446,7 @@ A permission is the one ask that goes neither on a bead nor in the decisions top
 
 The human approves in that berth and names the action, or runs the command there themselves. An approval they give anywhere else never reaches the worker, because a permission classifier judges a command by the conversation of the seat that runs it. So don't relay an approval they give you, and don't file a question bead for it.
 
-**Where your host carries a blocked berth to the human itself, don't relay the permission,** because your relay would be a second copy of the host's ask. Where your host names no such route, tell the human in your berth which worker is blocked and how to reach its berth.
+**Where your host carries a blocked berth to the human itself, don't relay the permission,** because your relay would be a second copy of the host's ask. Where your host names no such route, post one line in the decisions topic as an action, naming the blocked worker and how to reach its berth. The permission itself still waits in that berth.
 
 ## The boatyard index
 
