@@ -37,7 +37,7 @@ This holds because a steward acquires its commy identity lazily, on its first po
      ```
 
      Run it at every start-up. Where an earlier steward left a viewer with that label in your line of work, it hands that viewer to you instead of opening another. Leave alone any viewer you find elsewhere.
-2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to the host's topic `general/host-<host>`, and to each working topic that already exists. You subscribe to each later working topic as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
+2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to the host's topic `general/host-<host>`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You subscribe to each later working topic as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
 
    ```bash
    bd list --has-metadata-key working_topic --limit 0 --json

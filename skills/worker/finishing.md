@@ -4,7 +4,7 @@ Read this when the steward posts `brief complete` or `stand down` in your topic.
 
 ## On `stand down: <why>`
 
-Record where you got to on your bead, hand back the bead you sit on, and close your seat as steps 2 to 6 below say, without claiming the deliverable is done:
+Record where you got to on your bead, hand back the bead you sit on, and close your seat, without claiming the deliverable is done:
 
 ```bash
 bd update <bead> --unset-metadata working_topic --unset-metadata agent_pane \
@@ -13,6 +13,8 @@ bd unclaim <bead>
 ```
 
 Run the same on each other bead you set `in_progress` or claimed, whether a small bead your bead depends on or another bead your brief named. The release is what hands the bead back. A bead left `in_progress` with no seat behind it reads to the steward as a live worker, so nobody ever picks it up again.
+
+Then follow steps 2, 3, 5 and 6 below, and close no bead. In place of step 4, post to your working topic where you got to and that you are standing down, then react `wave` to the brief. A stand-down ends your seat, so step 6 closes your berth.
 
 ## On `brief complete`
 

@@ -53,7 +53,7 @@ A `gh:pr` gate carries its pull request. Watch that pull request as `pull-reques
 
 Count **the pull requests still `OPEN` behind this effort's beads in delivery**, grouped by the repo on each gate. Count each pull request once, however many beads wait on it. Count from your own beads, as the `delivery` lines of step 4 of `waking.md` give them, never from a repo-wide listing, which would include the human's own pull requests and other efforts'. Drop beads outside this effort, and drop any whose pull request has closed or merged.
 
-**At two, don't start a new bead's first pull request in that repo.** Note the cap on the top bead, restate your index line as `boatyard-index.md` says, **skip that strand, and carry on down the push gate.** Other repos and other strands may still be able to start.
+**At two, don't start a new bead's first pull request in that repo.** Note the cap on the top bead, restate your index line as `boatyard-index.md` says, **skip that strand, and carry on down the push gate.** Other repos and other strands may still be able to start. Once a merge brings the count below two, restate the line again.
 
 **The cap governs new work, not rework.** A worker started on a bead that already has a pull request, for a rebase or a round of review comments, opens no new pull request and is always allowed. Without that exception, two pull requests that both need changes deadlock.
 
@@ -61,4 +61,4 @@ The cap exists because review is one human's serial attention.
 
 ## A pull request in another project
 
-The foreign-born worker gates its home bead on the pull request in the same way, in its home tracker, and reports the pull request into your working topic. Your `bd` cannot see that gate, so count the pull request against that repo's cap from the report. When it merges, post to the foreign project's channel so whoever answers there closes the bead. Never reach into another project's tracker to do it yourself.
+The foreign-born worker gates its home bead on the pull request in the same way, in its home tracker, and reports the pull request into your working topic. Your `bd` cannot see that gate, so count the pull request against that repo's cap from the report. When it merges, post to the foreign project's channel so whoever answers there closes the bead, and strike your pointer line in that project's index as `boatyard-index.md` says. Never reach into another project's tracker to do it yourself.

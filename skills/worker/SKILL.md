@@ -56,9 +56,11 @@ As soon as you have oriented:
 
    Your topic is not always the one a steward would guess, because a rework seat gets `-r2` or `-r3`. A replacement steward can learn it only from the bead.
 
-   `agent_pane` and `agent_session` are how a bead viewer draws your seat against the bead you sit on, and your berth's label is how the steward checks that the berth is still that bead's seat. **Keep them together:** when you move to another bead, clear every key from the bead you leave, claim the next as above, and name your berth after it. **Clear the keys and release your claim whenever you let a bead go**, as `finishing.md` says. Your berth id can be reused for another seat, and a bead still naming it then blanks the agent on both beads. **A `/clear` starts a new session.** If you keep the bead you sit on after one, write your new `agent_session` on it, or the viewer loses you. A bead still assigned to you refuses every other seat's claim and close, even after you close it, because a reopened bead keeps its assignee. So release a bead before you close it too:
+   `agent_pane` and `agent_session` are how a bead viewer draws your seat against the bead you sit on, and your berth's label is how the steward checks that the berth is still that bead's seat. **Keep them together:** when you move to another bead, clear every key from the bead you leave, claim the next as above, and name your berth after it. **Clear the keys and release your claim whenever you let a bead go**, with the commands below. Your berth id can be reused for another seat, and a bead still naming it then blanks the agent on both beads. **A `/clear` starts a new session.** If you keep the bead you sit on after one, write your new `agent_session` on it, or the viewer loses you. A bead still assigned to you refuses every other seat's claim and close, even after you close it, because a reopened bead keeps its assignee. So release a bead before you close it too:
 
    ```bash
+   bd update <bead> --unset-metadata agent_pane --unset-metadata agent_session \
+                    --unset-metadata working_topic
    bd unclaim <bead>
    ```
 

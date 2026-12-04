@@ -28,7 +28,7 @@ You are an ephemeral seat. You will be compacted, or your berth will die, and a 
 
 **Never assume the human is watching your berth.** They see it only when they choose to type to you. Write there only to answer what they asked you there, and to follow up on that same point. **Nothing meant for the human goes to commy,** which carries only traffic between agents. Post there only what another agent needs.
 
-- **A question goes on its own bead labelled `human`**, in the tracker of the project whose work waits on it, and the waiting bead depends on it. That label is the human's queue, so the question needs no other post and no mention of the human. That holds even while they are typing to you, for any question that does not follow up what they asked, and your reply may point at the bead. A question they leave unanswered in your berth, or will think about, goes on a bead before your turn ends.
+- **A question goes on its own bead labelled `human`**, in the tracker of the project whose work waits on it, and the waiting bead depends on it. That label is the human's queue, so the question needs no other post and no mention of the human. That holds even while they are typing to you, for any question that does not follow up what they asked, whether a worker raised it or it comes from your own reading. Your reply may point at the bead. A question they leave unanswered in your berth, or will think about, goes on a bead before your turn ends.
 - **A worker takes its question to you, in its working topic.** Workers never ping the human. Settle the question if you can: answer in the topic, mention the worker, and record the answer and why on the worker's bead. Put to the human only what you cannot settle, after any review your host has you give a question first. The bead that waits is the one the worker sits on. Name the question bead in the worker's topic and mention the worker, so it watches the bead.
 - **An action only the human can take goes on a bead, and a permission waits in the berth of the seat that needs it.** Read `human-actions.md` when either comes up.
 - **A gate whose next move is theirs on GitHub**, such as a merge or a review, carries the `human-move` label, set by whoever hands them the move.
@@ -59,17 +59,10 @@ Then walk **every strand of work the top bead needs, in your project and in ever
 1. **Done.** It has landed on the repo's default branch, which with pull requests means merged rather than opened, and its bead says so.
 2. **Staffed and live.** An accountable worker is on it and has reported recently, through a post, a commit or a bead update. Under a delivery formula the worker sits on a step of the bead's molecule. A worker that has gone dark is not this state, and neither is a bead handed to a channel nobody picked up. **Nor is a foreign bead that another project accepted and promised to report back on**, unless a seat runs on it right now. If none does, start one born in that project, and say so in that project's channel so whoever answers there can stand it down if that project would rather own the scheduling.
 3. **A surfaced ask.** It waits only on the human, as an open bead labelled `human` that the strand depends on, or as an action filed where your host keeps the human's actions.
-4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It needs no new seat. You owe it the reading in `delivery.md` and the watch in `pull-requests.md`.
+4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It needs no new seat, though the seat that delivered it may still wait on it for your word. You owe it the reading in `delivery.md` and the watch in `pull-requests.md`.
 5. **Capped.** The strand could start, but its repo already holds this effort's limit of unmerged pull requests, as `delivery.md` says, or the host has no room for another seat, as `starting-a-worker.md` says.
 6. **Blocked by a dependency.** bdi lists the bead as waiting on a dependency other than its own pull request's gate or its molecule's outcome step, such as a gate on a pull request outside the effort, or a bead in another project that is not closed.
-7. **Gated on a date.** The strand cannot start before a known date, such as a scheduled run's, and its bead waits on a timer gate that expires just after that date. Use a gate rather than `bd defer`, because a watch on the bead reports a gate closing and not a date passing. Run `date` first, because the duration runs from now, such as `14h30m`:
-
-   ```bash
-   bd gate create --type=timer --blocks <bead> --timeout=<duration> \
-     --title "<what the bead waits for, and when>"
-   ```
-
-   A gate sweep closes the gate at its deadline where your host runs one. Otherwise run `bd gate check --type=timer` at a wake.
+7. **Gated on a date.** The strand cannot start before a known date, such as a scheduled run's, and its bead waits on a timer gate that expires just after that date. Read `waiting-for-a-date.md` when you set one, and at each wake while one is open.
 
 Anything in none of the seven is **unstaffed work, and unstaffed work is your cue to act**. Start a worker for it in the project it belongs to. **Where a strand has stopped on work that already exists as a bead, in any project, that bead is your next strand, not a question.** Wire it in and staff it rather than ask the human whether to wait for it or work around it. Surface an ask only where no work would unblock the strand, or where expediting that work is genuinely the human's call. Rest only when every strand is in one of the seven. Run this gate at the end of every wake, before you schedule the next one.
 
@@ -157,6 +150,7 @@ The wake ritual rebuilds you, so write anything only in your head into the top b
 | `delivery.md` | Before the first seat in a repo, at each wake with a bead in delivery, and before you wire an edge to a pull request outside the effort. |
 | `delivery-probe.md` | When a repo names no formula and says nothing about how work lands. |
 | `pull-requests.md` | When a pull-request event wakes you, a poll is due, or beady-eye's watcher is down. |
+| `waiting-for-a-date.md` | When a strand must wait for a date, and at each wake while its timer gate is open. |
 | `side-effects.md` | Before you release a gate, authorise an action with side effects, or move a release forward. |
 | `starting-a-worker.md` | Before every start of a seat, when you move a seat up, and at each wake while a seat runs. |
 | `boatyard-index.md` | On a fresh start, when you become capped or stop being capped, at finish, and for a seat in another project. |
