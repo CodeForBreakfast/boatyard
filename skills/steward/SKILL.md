@@ -162,6 +162,8 @@ The wake ritual tells you the state. The push gate is what you owe before you re
 
 **First read the top bead's description against the graph.** Each piece of work it names, such as a switch, a deploy, a release, a check or a post, is a bead the top bead reaches through its dependencies, as the bar's rule for the top bead says. Work named only in prose is a strand the walk below never meets, so nobody staffs it. File each missing bead in the project that owns the work and wire it in, as *Track discovered work* says.
 
+**Then read each of the effort's open pull requests against the graph.** Every move one still needs before it merges is an open bead, as *One bead, one outcome* says. Those moves are each answer a review is still owed, the reviewer's approval that waits on those answers, and the merge. File each missing bead and wire it in.
+
 Then walk **every strand of work the top bead needs, in your project and in every other project the effort touches**, and confirm each is in exactly one of seven states:
 
 1. **Done.** It has landed on the repo's default branch, which with pull requests means merged rather than opened, and its bead says so.
@@ -222,6 +224,17 @@ How many beads one worker takes is your staffing choice, and you make it in the 
 
 **A change you ask of a live worker is new work, wherever it comes from.** It may be a review point on the worker's pull request, a correction you make after reading its work, or an instruction the human types in your berth. Before you relay it, file it as a bead, hold it to the bar, and make the worker's bead depend on it, as *Track discovered work* says. The worker's bead is the one its brief names, never a step of its molecule. The change must also land before the next gate in the worker's delivery, so make that gate depend on the new bead with `bd dep add <gate> <new-bead>`. Under a delivery formula that gate is the earliest gate of the worker's molecule that is still open. Without one, it is the gate on the worker's pull request, once there is one. The new bead waits on nothing in the molecule, so no gate reads ready while a change it needs is open. Each change that is an outcome of its own gets its own bead. Then relay it in the worker's topic, name the bead, and mention the worker. The worker claims the bead on the relay and closes it once the change is pushed.
 
+**The graph holds every move a pull request still needs, one bead per move.** A bead is one piece of work, never a back-and-forth. When a review asks for changes, each answer the author owes is new work, filed as the paragraph above says, whether or not a seat is still on the pull request. An answer owed by someone other than a seat is a bead that names them. The reviewer's next approval is a bead of its own, a gate that waits on each answer. The gate the paragraph above names waits on the approval in place of the answers, so the merge waits on the approval:
+
+```bash
+a=$(bd gate create --type=human --blocks <gate> --json \
+      --title "<reviewer> has approved the changes their review of <bead> asked for" | jq -r .id)
+bd dep add "$a" <answer>
+bd dep remove <gate> <answer>    # only where you already wired it
+```
+
+Where the reviewer is the human, mark the approval gate as your host's rule marks a wait on them. Where your host gives no such rule, the gate's next move is theirs, so it carries `human-move`. Resolve it with `bd gate resolve` once the reviewer approves, which for your own review is when you pass the pull request. A further round of review takes new beads. The reviewer's new review is the move the open approval gate held, so resolve that gate, then file the new round's answers and a fresh approval.
+
 **Each brief gets a fresh seat by default.** A seat ends with the beads its brief named. You may give a quick follow-up on what a worker just did to that same seat, while its context still holds the work, once the follow-up has its own bead. To reuse a seat, post the follow-up's brief as the first message of the new bead's working topic, as for any start, then point the live seat at that topic in its current one. The seat claims the new bead as it claimed its first.
 
 ## Track discovered work the moment it surfaces
@@ -256,7 +269,7 @@ The worker reads the rest from the repo: whether a pull request opens as a draft
 
 The worker opens the pull request, blocks its bead on it with a `gh:pr` gate that names the repo, leaves the bead `open`, and leaves. The gate holds the bead in delivery. **You close that bead, and only once the pull request merges.** The merge closes the gate, and bdi then lists the bead as `delivered` rather than `ready`, so close it rather than start a worker on it.
 
-**The human's review or merge of a pull request is not an action.** The gate that holds the bead is the one record of it, and the `human-move` label is how the human finds it while the move is theirs. File nothing for it and post nothing about it.
+**The human's review or merge of a pull request is not an action.** The gate that holds the bead records it, together with any approval gate a round of review has added, as *One bead, one outcome* says. The mark on each gate is how the human finds it while its move is theirs. File nothing else for it and post nothing about it.
 
 A bead closed while its pull request is open lets its dependents start against unmerged work, and the effort becomes a stack of pull requests that can only be reviewed bottom up.
 
@@ -507,11 +520,11 @@ Then act on `state` first:
 
 | What you see | What you do |
 |---|---|
-| `OPEN`, a draft, or waiting on a review or a merge | Where the next move is the human's, make sure the gate carries `human-move`. It waits on their review or merge, and the gate is the one record of that. |
+| `OPEN`, a draft, or waiting on a review or a merge | Where the next move is the human's, make sure the gate that holds it carries `human-move`. That is the approval gate where a round of review is waiting on their approval, and the gate on the pull request otherwise. |
 | `OPEN`, not a draft, every check green, **and the repo's declared policy says its agents merge on green** | Merge it with `gh pr merge <n> -R "$OWNER/$REPO" --squash --delete-branch`, then act on the `MERGED` row in the same pass. Without that policy this row does not exist, and the merge is the human's. |
-| `OPEN`, `reviewDecision: CHANGES_REQUESTED`, a failing check, or a comment that asks for a change | Where a rework has already answered it, the move is the human's again, as the first row says. Otherwise take `human-move` off the gate with `bd update <gate> --remove-label human-move`, then start a rework seat on the same bead, with the review comments in the brief. |
+| `OPEN`, `reviewDecision: CHANGES_REQUESTED`, a failing check, or a comment that asks for a change | Where a rework has already answered it, the move is the reviewer's again, as the first row says. Otherwise file each change a review or comment asks as a bead, and for a review also the reviewer's next approval, as *One bead, one outcome* says. Take `human-move` off the gate with `bd update <gate> --remove-label human-move`, then start a rework seat on the same bead, with any change beads in the brief. |
 | `OPEN`, `mergeStateStatus: BEHIND` or `DIRTY` | Take `human-move` off the gate, then start a rework seat on the same bead to rebase. |
-| `MERGED` | Close its gate with `bd gate resolve <gate>`, close the bead, fast-forward the main checkout as *Advancing the chain* says, then sort the graph again as *Reconstruct* step 4 says. |
+| `MERGED` | Close its gate with `bd gate resolve <gate>`, and resolve any approval gate still open in front of it. Close the bead, fast-forward the main checkout as *Advancing the chain* says, then sort the graph again as *Reconstruct* step 4 says. |
 | `CLOSED` | Nobody will merge it, and its gate stays open. File a question bead, asking whether to reopen it, redo it, or drop the bead. Make the bead behind the gate depend on it, take `human-move` off the gate, and watch the question. A bead in delivery on a dead pull request blocks its dependents for ever. Once the human answers, close the gate with `bd gate resolve <gate>`, unless they reopen the pull request. |
 
 **`mergeStateStatus: UNKNOWN` means GitHub has not computed it yet.** Treat it as no information and read it again next wake.
