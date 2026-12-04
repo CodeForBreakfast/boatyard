@@ -5,7 +5,7 @@ description: Read-only roll-up of every boatyard effort across projects, and wha
 
 # Tally
 
-One screen that answers one question: **across every project, which efforts are open, and what does each need from the human right now?** This skill reads the trackers through `bdi`, and each live effort's decisions topic on commy. It never posts or writes, and it never starts a steward.
+One screen that answers one question: **across every project, which efforts are open, and what does each need from the human right now?** This skill reads the trackers through `bdi`, and the berths seated on their beads through `berth`. It never posts or writes, and it never starts a steward.
 
 ## What an effort is
 
@@ -24,7 +24,8 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    | `ready` | How many beads in the effort are ready to work. A gate and a question labelled `human` are not counted. |
    | `gates` | The open gates in the effort that are not labelled `human-move`, which wait on a merge or another outside event. |
    | `moves` | The open gates labelled `human-move` in the effort, whose next move is the human's, such as their merge of a pull request. Each comes with its id and title. |
-   | `asks` | The open questions labelled `human` in the effort, each with its id and title. |
+   | `asks` | The open beads labelled `human` in the effort, each with its id and title. Each is a question, or an action only the human can take. |
+   | `seats` | Each bead in the effort that names a berth in its `agent_pane`, with that berth's id. |
    | `restart` | The `sign-on` line that starts a steward on the top bead in its project's checkout. |
 
    A project `bdi` could not read is named on stderr, so say its efforts are missing from the tally. The parked efforts that are ready to resume are the lines with no steward and some ready work:
@@ -32,10 +33,19 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    ```bash
    <base directory>/efforts | jq -c 'select(.steward == null and .ready > 0)'
    ```
-2. **Read each live effort's decisions topic.** For an effort with a steward, `read_thread` the `#<channel>/<slug>-decisions` topic in its project's channel. The latest unresolved item is an open ask, alongside the effort's `asks`. A parked effort's new steward reads its decisions topic as it starts, so skip those.
+2. **Find the seats waiting in their berths.** A seat whose berth reads `blocked` is waiting on the human there, at a permission or at its startup gate, and only the human can clear it in that berth. A berth is still its bead's seat only while `berth list` holds its id labelled with the bead's id:
+
+   ```bash
+   <base directory>/efforts | jq -c --argjson berths "$(berth list)" '
+     {top, blocked: [.seats[] | . as $s
+       | select(any($berths[]; .id == $s.berth and .label == $s.id and .agent_state == "blocked"))]}
+     | select(.blocked != [])'
+   ```
+
+   `berth list` sees only this machine's berths, so say that a seat blocked on any other machine is missing.
 3. **Roll up, the efforts that need the human first.** Give one line per effort:
    - ⚫ **Parked with ready work.** No steward, and `ready` above zero. Give its `restart` line.
-   - 🔴 **Waiting on you.** It has an open question, a move of yours on a gate, or an unresolved decisions item.
+   - 🔴 **Waiting on you.** It has an open question or action, a move of yours on a gate, or a seat blocked in its berth.
    - 🟡 **Waiting on a merge.** No ready work, and open gates. These gates wait on someone other than the human, such as a seat's merge or a check.
    - 🟢 **Running clean.** A steward, and none of the above.
    - ⚪ **Parked with nothing ready.** No steward, and nothing to start one for yet. It waits on a date, a status of `blocked`, or work in another effort.
@@ -48,13 +58,14 @@ A compact list, most urgent first:
 ⚫ ex-8w3 · shipwright/mast-step     · parked, 3 ready: sign-on --as independent --cwd '/srv/yard/shipwright' --label 'mast-step' '/boatyard:steward ex-8w3'
 🔴 ex-4k2 · shipwright/hull-survey   · waiting on you: choose the survey window
 🔴 ex-9q7 · chandlery/stock-sync     · waiting on you: ex-9q7.4, which supplier feed to trust
+🔴 ex-5h8 · shipwright/sail-loft     · waiting on you: berth b7 is blocked, the seat on ex-5h8.3
 🔴 ex-6p2 · shipwright/deck-plan     · waiting on you: ex-6p2.2, merge the pull request for the deck plan
 🟡 ex-3m1 · shipwright/rigging-rules · waiting on 2 merges
 🟢 ex-7d5 · chandlery/price-feed     · running clean
 ⚪ ex-2c6 · chandlery/winter-refit   · parked, nothing ready
 ```
 
-Keep each to one line: the top bead's id, the project and slug, and what the effort needs. Name a question bead or a gate in `moves` by its id and title. Where an effort has several asks and moves, give the count and name one. The human reads this to decide where to spend attention, then opens the decisions topic or the question bead, or runs the restart line.
+Keep each to one line: the top bead's id, the project and slug, and what the effort needs. Name a bead in `asks` or a gate in `moves` by its id and title, and a blocked seat by its berth and the bead it sits on. Where an effort has several asks and moves, give the count and name one. The human reads this to decide where to spend attention, then opens the bead or the berth, or runs the restart line.
 
 ## Caveats
 
@@ -64,5 +75,5 @@ Keep each to one line: the top bead's id, the project and slug, and what the eff
 
 ## When not to use it
 
-- To check a single effort you already know, read its decisions topic and its tree in `bdi` directly.
+- To check a single effort you already know, read its tree in `bdi` directly.
 - For detail about the workers within one effort, read that effort's working topics. That is the steward's job, not this roll-up's.

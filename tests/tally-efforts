@@ -79,8 +79,8 @@ cat > "$work/beads.json" <<'EOF'
 
   {"project": "shipwright", "id": "ex-7", "status": "open", "issue_type": "feature", "ready": false,
    "blocked_by": ["ch-4"], "agent": null, "labels": [], "metadata": {"effort_slug": "sail-loft"}},
-  {"project": "chandlery", "id": "ch-4", "status": "open", "issue_type": "task", "ready": false,
-   "blocked_by": ["ch-5"], "agent": null, "labels": [], "metadata": {}},
+  {"project": "chandlery", "id": "ch-4", "status": "in_progress", "issue_type": "task", "ready": false,
+   "blocked_by": ["ch-5"], "agent": {"pane": {"id": "b7"}}, "labels": [], "metadata": {}},
   {"project": "chandlery", "id": "ch-5", "status": "open", "issue_type": "task", "ready": true,
    "blocked_by": [], "agent": null, "labels": ["human"], "title": "Which canvas weight?", "metadata": {}},
 
@@ -136,6 +136,10 @@ check "a gate labelled human-move is a move of the human's" \
 check "a gate labelled human-move is not also a waiting gate" '[]' "$(effort ex-8 .gates)"
 check "a gate labelled human-move is not a question" '[]' "$(effort ex-8 .asks)"
 check "a gate labelled human-move is not ready work" '0' "$(effort ex-8 .ready)"
+
+check "a bead that names a berth is a seat, the top bead included" '[{"id":"ch-3","berth":"b2"}]' "$(effort ch-3 .seats)"
+check "a seat in another project counts towards the effort" '[{"id":"ch-4","berth":"b7"}]' "$(effort ex-7 .seats)"
+check "an effort with no berth on its beads has no seats" '[]' "$(effort ex-1 .seats)"
 
 check "a question behind a blocker in another project is an ask" \
   '[{"id":"ch-5","title":"Which canvas weight?"}]' "$(effort ex-7 .asks)"
