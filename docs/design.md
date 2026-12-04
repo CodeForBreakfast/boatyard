@@ -24,6 +24,7 @@ Later: the integrations that serve interactive panes only, such as a statusline,
 | `sign-on` | Launches Claude Code in a berth and gets it past its startup gate, or gets a seat already starting in one past it | `berth` |
 | Compaction mod | Compacts a session at rest before it runs low on context | Claude Code |
 | Resume hook | Sends a resumed steward through its whole wake ritual | Claude Code |
+| Skill reload hook | Has a compacted steward or worker read its whole skill again | Claude Code |
 | App status hook | Reports a session's agent state and session id to its herdr app terminal | Claude Code |
 | Pane header mod | Shows a berth's status text beside its pane's name in the herdr app | the herdr app |
 | Skills | `steward`, `worker`, `muster` and `tally` | `sign-on`, `berth` |
@@ -215,6 +216,13 @@ A multiplexer that restores its session resumes each seat's conversation in a ne
 - **On a resume of a marked session, the mod submits one message.** It tells the seat to run the wake ritual's reachable half, then its reconstruct half. A worker, a person's session, a fresh start and a compaction get nothing.
 - **The message waits until the session's interface has mounted.** Claude Code runs its start hooks before that, and refuses a prompt until it has. A resumed session with no interface, such as a `-p` run, gets nothing.
 
+## A compacted seat
+
+Claude Code keeps only the start of a loaded skill when it compacts a session, and tells the session not to load the skill again. The steward and worker skills are longer than what survives, so a compacted seat would run on the rules it remembers. The plugin's mod gives it the whole skill back, whatever text survived the cut.
+
+- **The mod records a seat's skill when the steward or worker skill loads.** It keeps the skill file's path in the plugin's own store under the session's id.
+- **On a compaction of a recorded session, the mod adds one line of context.** The line tells the seat to read the whole skill file again with the Read tool before it acts. The line arrives with the compaction, so it needs no new turn. Any other session gets nothing.
+
 ## Agent state under the herdr app
 
 The herdr app's backend, herdr-core, takes a terminal's agent state only from what its program reports over OSC 7501. It never reads the screen. Claude Code reports its own state, but only when the terminal answers its startup probe within two seconds. A slow start, such as a resume with a large transcript, misses the probe, and the session reports nothing for its whole life. So the plugin's mod reports for it.
@@ -268,7 +276,7 @@ Pull requests are GitHub's. The skills read, wait on and merge them with `gh` an
   - herdr treats a process named `claude` as an agent and reads its state from the screen. herdr-core takes the state Claude Code reports over OSC 7501. The suite drives the states with a stand-in process of that name, not with Claude Code, and the stand-in both draws Claude's screens and makes its reports.
 - **sign-on.** Its suite runs against a throwaway yard of each backend, set up as for the contract suite. Its stand-in for Claude Code records its session as Claude Code does in a herdr pane and the mod does in an app terminal, so the suite finds each seat it starts in `berth list` with its agent session. A seat that herdr resumed is tested under herdr alone.
 - **Choosing a backend.** The front end's usage test covers a host that runs both backends. A caller in an app terminal reaches the app's adapter, one in a herdr pane reaches herdr's, and one in both or in neither is refused.
-- **Unit tests.** The mod's compaction rule, its rule for a resumed steward and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections.
+- **Unit tests.** The mod's compaction rule, its rules for a resumed steward and a compacted seat, and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections.
 - **End to end.** One real effort runs on `steward` and `worker`.
 
 ## Open decisions
