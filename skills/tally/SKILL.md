@@ -21,7 +21,7 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    |---|---|
    | `project`, `top`, `slug` | Where the effort lives, its top bead, and its slug. `also` lists other beads sharing the slug. |
    | `steward` | The holder of the top bead's claim while its lease is live, or `null` where no live steward holds it. |
-   | `ready` | How many beads in the effort are ready to work. A gate and a question labelled `human` are not counted. |
+   | `ready` | How many beads in the effort are ready to work. A gate and a bead labelled `human` are not counted. |
    | `gates` | The open gates in the effort that are not labelled `human-move`, which wait on a merge or another outside event. |
    | `moves` | The open gates labelled `human-move` in the effort, whose next move is the human's, such as their merge of a pull request. Each comes with its id and title. |
    | `asks` | The open beads labelled `human` in the effort, each with its id and title. Each is a question, or an action only the human can take. |
@@ -33,16 +33,18 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    ```bash
    <base directory>/efforts | jq -c 'select(.steward == null and .ready > 0)'
    ```
-2. **Find the seats waiting in their berths.** A seat whose berth reads `blocked` is waiting on the human there, at a permission or at its startup gate, and only the human can clear it in that berth. A berth is still its bead's seat only while `berth list` holds its id labelled with the bead's id:
+2. **Find the seats waiting in their berths.** A seat whose berth reads `blocked` is waiting on the human there, at a permission or at a startup gate its steward could not pass. Only the human can clear it, in that berth. A berth is still its bead's seat only while a yard holds its id with the right label. A worker's berth is labelled with the bead it sits on, and a steward's with the effort's slug:
 
    ```bash
-   <base directory>/efforts | jq -c --argjson berths "$(berth list)" '
-     {top, blocked: [.seats[] | . as $s
-       | select(any($berths[]; .id == $s.berth and .label == $s.id and .agent_state == "blocked"))]}
+   berths=$(for yard in $(berth yards); do berth list "$yard"; done | jq -s 'add // []')
+   <base directory>/efforts | jq -c --argjson berths "$berths" '
+     . as $e | {top, blocked: [.seats[] | . as $s
+       | select(any($berths[]; .id == $s.berth and .agent_state == "blocked"
+           and (.label == $s.id or ($s.id == $e.top and .label == $e.slug))))]}
      | select(.blocked != [])'
    ```
 
-   `berth list` sees only this machine's berths, so say that a seat blocked on any other machine is missing.
+   Only this machine's yards answer, so say that a seat blocked on any other machine is missing.
 3. **Roll up, the efforts that need the human first.** Give one line per effort:
    - ⚫ **Parked with ready work.** No steward, and `ready` above zero. Give its `restart` line.
    - 🔴 **Waiting on you.** It has an open question or action, a move of yours on a gate, or a seat blocked in its berth.
