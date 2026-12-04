@@ -13,7 +13,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 - **The Claude Code plugin** carries four skills and a mod that compacts sessions at rest and wakes a resumed steward:
   - `muster` turns a body of work into an effort a steward can drive.
   - `steward` drives one effort.
-  - `worker` does one bead's worth of work inside an effort.
+  - `worker` does one brief's worth of work inside an effort.
   - `tally` reports every effort that is running and what each one needs from you.
 
 [`docs/design.md`](docs/design.md) is the full design.

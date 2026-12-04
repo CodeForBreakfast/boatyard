@@ -111,7 +111,7 @@ The test breaks the other way when commy's server restarts under a running sessi
    - **`waiting`** lines are every other bead, with its status and the dependencies it still waits on. An `in_progress` bead has a seat, or had one. A bead parked by status, `blocked` or `deferred`, appears here too.
    - **`unread`** names a tracker bdi could not read. A bead whose blocker sits there is reported as `held-by-unread`, never as ready. Read again next wake, as step 5 says.
 
-   **A ready bead belongs to a live seat when a bead that names that seat depends on it.** A seat briefed on an outcome that depends on several small beads sits on that outcome and works the small beads one at a time, so start no worker on any of them. A seat briefed on several beads that reach no outcome takes the first as its bead. Under a delivery formula each of the others waits on the outcome step. Without one the seat claims each of the others and sets its working topic on it, and each such bead belongs to the live seat whose topic it carries.
+   **A ready bead belongs to a live seat when a bead that names that seat depends on it.** A seat briefed on an outcome that depends on several small beads sits on that outcome and works the small beads one at a time, so start no worker on any of them. A seat briefed on several beads that reach no outcome takes the first as its bead and holds the others out of `ready`. Under a delivery formula each of them waits on the outcome step. Without one the seat claims each of them and sets its working topic on it, and a bead that carries a live seat's topic is that seat's.
 5. **Review the graph for errors.** bdi reports every edge in the effort's tree that leads nowhere. Read the top bead's tree from your project's directory. bdi also reads each blocker in another project, where bdi's config states that project's prefix:
 
    ```bash
@@ -143,7 +143,7 @@ The test breaks the other way when commy's server restarts under a running sessi
 
       **A live seat that is `at-rest` with nothing to wait on has stopped.** A seat comes back like this once the multiplexer has restored it and its startup gate is passed. Its bead depends on no open `human` bead, and its latest post in its working topic waits on nothing. Wake it with a post in that topic that mentions it and tells it to carry on with its bead from where it got to. Then confirm it woke, as *Every stall is yours to break* says.
 
-      **Otherwise the seat died, and nothing will wake it.** Hand the bead back to the graph as *Watching the berths you started* says. A dependency on a question bead keeps it out of bdi's `ready` until the human answers, and an open pull-request gate keeps it out until the merge. Then start a fresh worker on it in the next `-r` topic, with any answer quoted from the question bead in its brief. Where the bead is a step of a delivery molecule, brief the worker on the work bead that waits on that molecule, and it sits on the step again. A bead whose seat died waiting on a permission, an action or your answer is ready at once, and its fresh worker asks again.
+      **Otherwise the seat died, and nothing will wake it.** Hand the bead back to the graph as *Watching the berths you started* says. A dependency on a question bead keeps it out of bdi's `ready` until the human answers, and an open pull-request gate keeps it out until the merge. Then start a fresh worker on it in the next `-r` topic, with any answer quoted from the question bead in its brief. Where the dead seat's brief named several beads, the new brief names them all again. Where the bead is a step of a delivery molecule, brief the worker on the work bead that waits on that molecule, and it sits on the step again. A bead whose seat died waiting on a permission, an action or your answer is ready at once, and its fresh worker asks again.
    2. **Otherwise an open `gh:pr` gate or an open outcome step of a delivery molecule means the bead is in delivery**, as *A bead closes on merge* and *A bead delivered by a formula* say. No seat is on the bead itself, so never relay to it and never start a worker on it. Poll its pull request, or read its molecule, whose steps show any seat still working it.
 
    The beads in delivery are the `delivery` lines of step 4, each with its pull request and its gate. Under a delivery formula, the line names the work bead that waits on its molecule's outcome step.
@@ -213,7 +213,7 @@ How many beads one worker takes is your staffing choice, and you make it in the 
 
 That holds when the human types an instruction in your berth that adds to or changes a worker's work. It is new work, not a message to forward. File a bead for it, or edit the existing bead's description, and wire it into the graph and hold it to the bar, as *Track discovered work* says, before you point the worker at that bead.
 
-**Each bead gets a fresh seat by default.** A seat ends with its bead. You may give a quick follow-up on what a worker just did to that same seat, while its context still holds the work, once the follow-up has its own bead. To reuse a seat, post the follow-up's brief as the first message of the new bead's working topic, as for any start, then point the live seat at that topic in its current one. The seat claims the new bead as it claimed its first.
+**Each brief gets a fresh seat by default.** A seat ends with the beads its brief named. You may give a quick follow-up on what a worker just did to that same seat, while its context still holds the work, once the follow-up has its own bead. To reuse a seat, post the follow-up's brief as the first message of the new bead's working topic, as for any start, then point the live seat at that topic in its current one. The seat claims the new bead as it claimed its first.
 
 ## Track discovered work the moment it surfaces
 
@@ -284,7 +284,7 @@ A `gh:pr` gate carries its pull request. Watch that pull request as *Watching yo
 
 ### The cap: two unmerged pull requests per repo
 
-Count **this effort's beads in delivery whose pull request is still `OPEN`**, grouped by the repo on each gate. Count from your own beads, as the listing in *Reconstruct* gives them, never from a repo-wide listing, which would include the human's own pull requests and other efforts'. Drop beads outside this effort, and drop any whose pull request has closed or merged.
+Count **the pull requests still `OPEN` behind this effort's beads in delivery**, grouped by the repo on each gate. Count each pull request once, however many beads wait on it. Count from your own beads, as the listing in *Reconstruct* gives them, never from a repo-wide listing, which would include the human's own pull requests and other efforts'. Drop beads outside this effort, and drop any whose pull request has closed or merged.
 
 **At two, don't start a new bead's first pull request in that repo.** Note the cap on the top bead, **skip that strand, and carry on down the gate.** Other repos and other strands may still be able to start.
 
@@ -299,9 +299,9 @@ The foreign-born worker gates its home bead on the pull request in the same way,
 
 A worker needs its own berth, its own commy identity and its own context, and **you start it yourself** with `sign-on`. **Start the seat with no prompt, post its brief, and only then type the seat its prompt.** The brief can then name the seat's berth, so no other reader takes it, and the brief is already there when the worker first reads its topic. A seat that finds its topic empty and waits is not reliably woken when the brief lands.
 
-For each bead that is ready:
+For each bead that is ready, or each set of ready beads you brief together:
 
-1. **Write the brief.** It will be the first message of the bead's working topic, `#<project>/<effort>-<bead>`. The brief is the worker's entire orientation, so write it complete before the seat starts. It carries:
+1. **Write the brief.** It will be the first message of the bead's working topic, `#<project>/<effort>-<bead>`, named after the first bead where the brief names several. The brief is the worker's entire orientation, so write it complete before the seat starts. It carries:
    - **Bead**: the id the worker owns. Where it takes several beads that deliver no outcome you can name, list every id. The first is its bead, and the one `sign-on` labels its berth with.
    - **Repo**: the repo the work happens in, by its remote, such as `<owner>/<repo>`, and never by an absolute path, which holds on one host only. `sign-on` births every seat in the project's main checkout, so say whether the project takes a worktree per seat.
    - **Deliverable**: the concrete outcome, in the project's terms.
@@ -356,18 +356,18 @@ Starting workers is a **loop**, not a kickoff. Start one at each ready bead, and
     'any(.[]; .id == $id and .label == $bead and .agent_state != null)'
   ```
 
-  When that prints `false`, and whenever you close a berth yourself, clear the bead in the same step. A bead left `in_progress` is also released from its dead seat's claim, because a claimed bead with no seat reads as a live worker and refuses every other seat's claim and close:
+  When that prints `false`, and whenever you close a berth yourself, clear the bead in the same step. A seat briefed on several beads without a delivery formula also claimed each of the others and set its topic on it. Before you clear the bead, list those by the topic it carries, and release each of them as below:
+
+  ```bash
+  bd list --metadata-field working_topic=<channel>/<topic> --status open,in_progress --limit 0 --json | jq -r '.[].id'
+  ```
+
+  A bead left `in_progress` is also released from its dead seat's claim, because a claimed bead with no seat reads as a live worker and refuses every other seat's claim and close:
 
   ```bash
   bd update <bead> --unset-metadata agent_pane --unset-metadata agent_session \
                  --unset-metadata working_topic
   bd unclaim <bead> --if-assignee "<worker>"    # only a bead left in_progress
-  ```
-
-  A seat briefed on several beads also claimed each of the others and set its topic on it. Release each of those the same way:
-
-  ```bash
-  bd list --metadata-field working_topic=<channel>/<topic> --status open,in_progress --limit 0 --json | jq -r '.[].id'
   ```
 
   `<worker>` is the dead seat's own name, the sender of its posts in its working topic. `bd unclaim` releases only an `in_progress` bead, and leaves it `open`. Where another seat now holds the bead, it changes nothing and names the holder, so leave that claim alone.

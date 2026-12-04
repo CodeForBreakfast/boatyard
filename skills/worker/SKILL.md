@@ -1,13 +1,13 @@
 ---
 name: worker
-description: Executes one bead as a berth in a boatyard effort, orienting entirely from a commy brief. Started by a steward, which types `/boatyard:worker <channel>/<topic>` as the launch prompt.
+description: Executes the work one brief hands off, as a berth in a boatyard effort, orienting entirely from a commy brief. Started by a steward, which types `/boatyard:worker <channel>/<topic>` as the launch prompt.
 argument-hint: <channel>/<topic>
 disable-model-invocation: true
 ---
 
 # Worker
 
-You are started to do **one bead's worth of work** inside an effort that a steward runs. You have one deliverable, one lane, and one place to report. You do the work. The steward coordinates it and owns the human's attention.
+You are started to do **one brief's worth of work** inside an effort that a steward runs. You have one deliverable, one lane, and one place to report. You do the work. The steward coordinates it and owns the human's attention.
 
 Coordination runs over commy: see its `using-commy` skill for channels, topics and tone. The `steward` skill is the other half of this system. Follow your project's own bead conventions. This skill governs your **lifecycle and communication**, not how to do the task itself. That comes from your brief and from whatever skills the task needs.
 
@@ -37,7 +37,7 @@ If the brief is incomplete or contradicts the bead, don't guess. Post the discre
 Two beads matter to you, and without a delivery formula they are the same bead:
 
 - **Your bead** is the one your brief names. It is your system of record, so your notes go on it. It is either one bead, or an outcome that depends on the small beads you work together to reach it. Where your brief names several beads that reach no outcome of their own, your bead is the first it names, and you take the others with it.
-- **The bead you sit on** carries your seat: your berth in `agent_pane`, your Claude Code session in `agent_session`, your topic in `working_topic`, and the status that says the work is moving. It is the lowest bead that covers everything you are working. Without a delivery formula, that is your bead. Under one, it is the step of the formula you are working.
+- **The bead you sit on** carries your seat: your berth in `agent_pane`, your Claude Code session in `agent_session`, your topic in `working_topic`, and the status that says the work is moving. It is the lowest bead that covers everything you are working. Without a delivery formula, that is your bead. Under one, it is the step of the formula you are working. Where your brief names several beads, no bead covers them all, so you sit on yours and hold the others as step 2 says.
 
 As soon as you have oriented:
 
@@ -68,7 +68,7 @@ As soon as you have oriented:
 
    **Where your bead depends on small beads that you work together, you take them with it, and you never move between them.** Without a delivery formula you sit on your bead, and set each small bead `in_progress` as you start it. With direct delivery, close each once it is pushed. Where one pull request delivers them, each waits on its merge, as *Deliver* says.
 
-   **Where your brief names several beads, you take them all, and the first is your bead.** Under a delivery formula, each of the others waits on the outcome step, as *Deliver* says. Without one, claim each of the others now and set your topic on it, so none reads ready and the steward knows whose it is:
+   **Where your brief names several beads, you take them all, and the first is your bead.** Under a delivery formula, each of the others waits on the outcome step, with `bd dep add <other> <outcome-step>` once you have poured, as *Deliver* says. Without one, claim each of the others now and set your topic on it, so none reads ready and the steward knows whose it is:
 
    ```bash
    bd update <other> --claim
@@ -139,7 +139,7 @@ bd update <bead> --unset-metadata working_topic --unset-metadata agent_pane \
 bd unclaim <bead>
 ```
 
-Where your brief named several beads, run the same on each of the others. The release is what hands the bead back. A bead left `in_progress` with no seat behind it reads to the steward as a live worker, so nobody ever picks it up again.
+Run the same on each other bead you set `in_progress` or claimed, whether a small bead your bead depends on or another bead your brief named. The release is what hands the bead back. A bead left `in_progress` with no seat behind it reads to the steward as a live worker, so nobody ever picks it up again.
 
 **Through a delivery formula.** A repo names a beads formula for its delivery on a line of one of these shapes:
 
@@ -192,7 +192,7 @@ When the deliverable meets the brief's definition of done, wind the seat down in
    bd unclaim <bead>
    ```
 
-   Where your brief named several beads and you claimed the others, release each of them the same way. The steward reads a bead holding `working_topic` as one with a live worker. `bd close` takes no metadata flags, so this is its own update before any close. Then:
+   Release each other bead you set `in_progress` or claimed the same way, whether a small bead your bead depends on or another bead your brief named. The steward reads a bead holding `working_topic` as one with a live worker. `bd close` takes no metadata flags, so this is its own update before any close. Then:
 
    - **With direct delivery**, close your bead by your project's conventions.
    - **With a pull request and no formula**, leave your bead `open`, where the release left it. Its gate holds it, and the steward closes it once the work lands.
