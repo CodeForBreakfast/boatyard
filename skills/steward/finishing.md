@@ -19,11 +19,11 @@ e=$(bd create --silent --title "Check the evidence that <top-bead> is true" --de
 bd dep add <top-bead> "$e"
 ```
 
-Start a worker on that bead, and brief it to close the bead with what it saw, then close the top bead. bd refuses to close a bead claimed by anyone else, so release your claim with `bd unclaim <top-bead>` before you start that worker. Its berth lands on the evidence bead, so yours stays on the top bead. Where only the human can see the evidence, closing the top bead is their action. Release the claim, file the action as the skill's *The decisions topic carries the human's actions* says, and stay up watching it and the top bead until the top bead closes.
+Start a worker on that bead, and brief it to close the bead with what it saw, then close the top bead. bd refuses to close a bead claimed by anyone else, so release your claim with `bd unclaim <top-bead>` before you start that worker. Its berth lands on the evidence bead, so yours stays on the top bead. Where only the human can see the evidence, checking it is their action. Release the claim, and file the action as the skill's *The human's actions go on beads* says, asking them to answer it with what they saw. Stay up watching it. Once they answer it, close the top bead with what they said.
 
 When the top bead has closed:
 
-1. Post a short wrap-up to the coordination topic. Name each bead the effort left with no owner, as `<project>:<id>` with its title, and say that nobody owns it. The human then decides whether it becomes an effort.
+1. Note on the top bead each bead the effort left with no owner, as `<project>:<id>` with its title, and say that nobody owns it. Each stays open in its own tracker, where it waits like any other unowned bead. Then post a one-line wrap-up to the coordination topic.
 2. Make sure every effort bead reflects reality.
 3. Strike your line in `#<project>/boatyard` with `✓`. Post in the host's topic that your effort has left the host, then unsubscribe from it.
 4. Clear your berth and session from the top bead with `bd update <top-bead> --unset-metadata agent_pane --unset-metadata agent_session`, if it still names you. Hand on the watch of any wait on the human that is still open, such as one on a bead with no owner, as step 5 of `parking.md` says. Then `unwatch` every bead that beady-eye's `watching` still lists.
