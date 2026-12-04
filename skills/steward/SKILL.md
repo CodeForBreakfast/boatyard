@@ -146,7 +146,7 @@ The test breaks the other way when commy's server restarts under a running sessi
       **A live seat that is `at-rest` with nothing to wait on has stopped.** A seat comes back like this once the multiplexer has restored it and its startup gate is passed. Its bead depends on no open `human` bead, and its latest post in its working topic waits on nothing. Wake it with a post in that topic that mentions it and tells it to carry on with its bead from where it got to. Then confirm it woke, as *Every stall is yours to break* says.
 
       **Otherwise the seat died, and nothing will wake it.** Hand the bead back to the graph as *Watching the berths you started* says. A dependency on a question bead keeps it out of bdi's `ready` until the human answers, and an open pull-request gate keeps it out until the merge. Then start a fresh worker on it in the next `-r` topic, with any answer quoted from the question bead in its brief. Where the dead seat's brief named several beads, the new brief names them all again. Where the bead is a step of a delivery molecule, brief the worker on the work bead that waits on that molecule, and it sits on the step again. A bead whose seat died waiting on a permission, an action or your answer is ready at once, and its fresh worker asks again.
-   2. **Otherwise an open `gh:pr` gate or an open outcome step of a delivery molecule means the bead is in delivery**, as *A bead closes on merge* and *A bead delivered by a formula* say. No seat is on the bead itself, so never relay to it and never start a worker on it. Poll its pull request, or read its molecule, whose steps show any seat still working it.
+   2. **Otherwise an open `gh:pr` gate or an open outcome step of a delivery molecule means the bead is in delivery**, as *A bead closes on merge* and *A bead delivered by a formula* say. No seat is on the bead itself, so never relay to it. Where it waits on a molecule, read the molecule's steps before anything else, as *A bead delivered by a formula* says. They show any seat still working it, and a ready step that names the seat with no seat on it needs one. Where it has no molecule, start no worker on it and poll its pull request.
 
    The beads in delivery are the `delivery` lines of step 4, each with its pull request and its gate. Under a delivery formula, the line names the work bead that waits on its molecule's outcome step.
 
@@ -235,7 +235,7 @@ Some repos take a commit on the default branch. Others take a pull request. That
 
 **The brief does not carry the mode.** A worker is born in the repo with that repo's instructions loaded, so it reads how work lands there just as you do. A copy in the brief is a second one to go stale.
 
-**A repo that names a delivery formula carries its mode in the formula.** A repo's `CLAUDE.md`, or the `CLAUDE.local.md` beside it, may name a beads formula on a line that starts `Delivery formula`. The worker pours that formula for its bead, makes its bead depend on the poured molecule's step labelled `outcome`, and follows the steps. Each step's title states an outcome, and its description says how the work lands and who acts, including whose the merge is. So for such a repo you read neither its prose nor GitHub, and you act on the molecule as *A bead delivered by a formula* says. The rest of this section is for a repo that names no formula.
+**A repo that names a delivery formula carries its mode in the formula.** A repo's `CLAUDE.md`, or the `CLAUDE.local.md` beside it, may name a beads formula on a line that starts `Delivery formula`. The worker pours that formula for its bead, makes its bead depend on the poured molecule's step labelled `outcome`, and follows the steps. Each step's title states an outcome, and its description says how the work lands and who acts, including whose the merge is and who takes it when that actor cannot, which is the formula's fallback. So for such a repo you read neither its prose nor GitHub, and you act on the molecule as *A bead delivered by a formula* says. No merge default in this skill applies to it. The rest of this section is for a repo that names no formula.
 
 **Read the project's own statement first.** A repo's `CLAUDE.md`, or the `CLAUDE.local.md` beside it, may say how work lands there. That statement decides the mode, and no probe overrules it, because a private repo on a free plan can hold no branch protection at all, so a project that delivers by policy looks direct to every probe.
 
@@ -278,9 +278,11 @@ bdi reads only your own project unless told otherwise, so for a molecule in anot
 Act on each open step that is ready by the actor its title and description name. A gate is a step like any other, and it is ready once nothing before it is open:
 
 - **A step that names you is yours.** Do it, such as merging a pull request whose checks are green, and close it when it is done.
-- **A step that names the seat or the delivering seat belongs to the worker while its seat is up.** The seat sits on the step it is working, which shows `in_progress` with its berth. It merges, settles the gate and closes the outcome step itself, so leave those steps alone. If that seat has signed off or died with such a step still open, start a seat on the work bead to finish it.
+- **A step that names the seat or the delivering seat belongs to the worker while its seat is up.** The seat sits on the step it is working, which shows `in_progress` with its berth. It merges, settles the gate and closes the outcome step itself, so leave those steps alone. If that seat has signed off or died with such a step still open, start a seat on the work bead to finish it, even where only the merge is left.
 - **A step that names the human is theirs.** Where the step is a gate, the gate is the one record of it, so file nothing and post nothing. Make sure it carries `human-move`, and add the label with `bd update <gate> --add-label human-move` where it is missing. Where that gate is in another project's tracker, ask in that project's channel for the label. A step that is not a gate is an action of theirs, so file it as *The human's actions go on beads* says.
 - **A step that names the worker needs a seat**, such as a rework after review. Start one on the work bead as *Rework on a bead that already has a pull request* says.
+
+**Where the formula gives the merge to a seat, the human merges only where the formula's fallback hands it to them.** The merge step's description gives that fallback, such as a refusal the seat cannot clear. The seat that meets it hands the merge over as the step says, and the step then names the human. Until then, never label that gate `human-move` and never ask the human to merge.
 
 A `gh:pr` gate carries its pull request. Watch that pull request as *Watching your pull requests* says. `bd gate check` closes the gate once the pull request merges.
 
@@ -492,6 +494,8 @@ gh pr view "$N" -R "$OWNER/$REPO" \
 
 Go from bead to pull request, never from repo to pull requests. A repo-wide listing cannot tell you which pull request belongs to which bead, and `gh pr view` also answers for a merged one, which is the answer that moves your effort.
 
+**Under a delivery formula, read the molecule's steps before any row of the table below.** The molecule decides who reviews and who merges, and its fallback decides when the merge passes to the human, as *A bead delivered by a formula* says. So the row that waits on the human and the merge-on-green row do not apply to it. The other rows still do, except that the move goes back to whoever the molecule's next step names. On `MERGED`, close the gate but not the bead: the bead closes once its outcome step has.
+
 Then act on `state` first:
 
 | What you see | What you do |
@@ -502,8 +506,6 @@ Then act on `state` first:
 | `OPEN`, `mergeStateStatus: BEHIND` or `DIRTY` | Take `human-move` off the gate, then start a rework seat on the same bead to rebase. |
 | `MERGED` | Close its gate with `bd gate resolve <gate>`, close the bead, fast-forward the main checkout as *Advancing the chain* says, then sort the graph again as *Reconstruct* step 4 says. |
 | `CLOSED` | Nobody will merge it, and its gate stays open. File a question bead, asking whether to reopen it, redo it, or drop the bead. Make the bead behind the gate depend on it, take `human-move` off the gate, and watch the question. A bead in delivery on a dead pull request blocks its dependents for ever. Once the human answers, close the gate with `bd gate resolve <gate>`, unless they reopen the pull request. |
-
-**Under a delivery formula, the molecule decides who reviews and who merges.** The row that waits on the human and the merge-on-green row give way to the molecule's ready steps, as *A bead delivered by a formula* says. On `MERGED`, close the gate but not the bead: the bead closes once its outcome step has.
 
 **`mergeStateStatus: UNKNOWN` means GitHub has not computed it yet.** Treat it as no information and read it again next wake.
 
