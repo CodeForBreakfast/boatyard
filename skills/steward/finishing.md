@@ -10,7 +10,7 @@ for b in <project>:<id> ...; do
 done
 ```
 
-Settle each bead it prints. Where the effort's outcome needs it, wire it in as *Track discovered work* says and push it onto a seat, so the top bead waits on it. Otherwise nobody owns it, and your wrap-up names it.
+Settle each bead it prints. Where the effort's outcome needs it, wire it in as `new-work.md` says and push it onto a seat, so the top bead waits on it. Otherwise nobody owns it, and your wrap-up names it.
 
 **The effort ends when the top bead closes, and you never close it on your own say-so.** Whoever closes it has seen the evidence that its outcome is true. Once every open bead the effort filed is settled, and nothing the top bead depends on is still open, start no worker on the top bead. File a bead to check that evidence instead, and make the top bead depend on it:
 
@@ -19,7 +19,7 @@ e=$(bd create --silent --title "Check the evidence that <top-bead> is true" --de
 bd dep add <top-bead> "$e"
 ```
 
-Start a worker on that bead, and brief it to close the bead with what it saw, then close the top bead. bd refuses to close a bead claimed by anyone else, so release your claim with `bd unclaim <top-bead>` before you start that worker. Its berth lands on the evidence bead, so yours stays on the top bead. Where only the human can see the evidence, checking it is their action. Release the claim, and file the action as the skill's *The human's actions go on beads* says, asking them to answer it with what they saw. Stay up watching it. Once they answer it, close the top bead with what they said.
+Start a worker on that bead, and brief it to close the bead with what it saw, then close the top bead. bd refuses to close a bead claimed by anyone else, so release your claim with `bd unclaim <top-bead>` before you start that worker. Its berth lands on the evidence bead, so yours stays on the top bead. Where only the human can see the evidence, checking it is their action. Release the claim, and file the action as `human-actions.md` says, asking them to answer it with what they saw. Stay up watching it. Once they answer it, close the top bead with what they said.
 
 When the top bead has closed:
 
