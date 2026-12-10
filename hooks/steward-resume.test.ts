@@ -35,15 +35,24 @@ async function start($: EngineInterface, world: { mounted: boolean }, source: 's
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 }
 
-const loadSkill = (skill: string) => ({ skill, text: `the ${skill} skill`, pluginName: 'boatyard', source: 'plugin' })
+const SKILLS = '/plugins/boatyard/skills'
 
-test('a steward resumed in a new process is sent through its whole wake ritual', async ($, on) => {
+const loadSkill = (skill: string) => ({
+  skill,
+  text: `the ${skill} skill`,
+  pluginName: 'boatyard',
+  source: 'plugin',
+  path: `${SKILLS}/${skill.replace('boatyard:', '')}/SKILL.md`,
+})
+
+test('a steward resumed in a new process is sent to read its wake ritual at its full path', async ($, on) => {
   const seat = session(on)
   await $.skill.prompt(loadSkill('boatyard:steward'))
 
   await start($, seat, 'resume')
   expect(seat.prompts.length).toBe(1)
   expect(seat.prompts[0]).toContain('Reachable')
+  expect(seat.prompts[0]).toContain(`Read ${SKILLS}/steward/waking.md with the Read tool before you act`)
 })
 
 test('a resumed worker is left alone', async ($, on) => {
