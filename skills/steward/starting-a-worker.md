@@ -82,6 +82,23 @@ When steering an undersized worker has stopped working, post `stand down: restar
 
 **Don't hand the bead to that project's channel and wait.** Whoever answers there may file the bead, but filing is not working it, so an implementation request parked in a channel fails push-gate state 2 as soon as no seat is on it. The moment a strand is real work, it is a seat you start.
 
+## A seat on another host
+
+**Where the seat has to run on a host that `sign-on` cannot reach from yours,** such as the only host with a checkout of the strand's project, send its start to an agent on that host by the route your host's instructions name. Starting a seat is an agent's work, so it is never the human's action while such a route exists.
+
+1. **Ask the agent there to start the seat with no prompt,** with the `sign-on` line from step 3, its `--cwd` the project's checkout on that host. Ask it to give you back the berth id `sign-on` prints.
+2. **Post the brief with that id in Seat, and subscribe to its topic,** as step 4 says.
+3. **Ask the agent there to type the seat its prompt,** with the lines from step 5.
+
+`berth` acts only on its own host, so you cannot read, label or close that seat's berth yourself. Follow the seat through its posts and the bead it sits on, and ask the agent there for anything only its berth can tell you.
+
+**Only where your host names no such route, file the start as an action for the human,** as `human-actions.md` says, and make the bead wait on it. Post the brief first, with **Seat** naming the host instead of a berth, because the berth does not exist yet. The action gives the host, the project's checkout there, and the line that starts the seat with its prompt:
+
+```bash
+sign-on --as worker --cwd <project-checkout> --label <bead> \
+  --model <model> --effort <level> "/boatyard:worker #<project>/<effort>-<bead>"
+```
+
 ## Pacing to the host
 
 **Pace your seats and their heavy jobs to what the host can bear right now.** Your workers share the host's processors and memory with other stewards' workers and with the human's own work. A host driven far past its cores stalls everything on it. No fixed number of seats is right, because the right number depends on what each seat runs and on what else the host is doing.
