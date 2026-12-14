@@ -79,7 +79,7 @@ Then run the bar's test: a fresh steward holding only the top bead and the graph
 
 A blocker you raise with the human while preparing goes on a question bead that the held bead depends on.
 
-Each wait needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts from your seat, because you handed the start back, sent it to an agent on another host, or left it to the human, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed.
+Each wait needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed.
 
 ## The readiness gate
 
@@ -128,7 +128,7 @@ sign-on --as independent --cwd <its checkout of this project> --label <effort> \
   "/boatyard:steward <top-bead>"
 ```
 
-The asking seat fills in its own checkout of the project, because a path holds on one host only. Say in the reply that where the asking seat cannot run the line, it sends the start to an agent that can, by the route its host names, and gives the line to the human only where its host names no route. You start no steward yourself, and you do not wait for the asking seat to start it.
+The asking seat fills in its own checkout of the project, because a path holds on one host only. You start no steward yourself, and you do not wait for the asking seat to start it.
 
 ### Start a separate steward
 
@@ -141,11 +141,7 @@ sign-on --as independent --cwd <this project's checkout> --label <effort> \
 
 The steward's berth is independent of yours, so closing your seat leaves the steward running. `sign-on` prints the new berth's id. It births the seat in the project's main checkout, where the top bead's tracker and instructions are.
 
-If `sign-on` fails, report its message. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
-
-**Where `sign-on` cannot start the steward where it has to run, send the start to an agent that can.** That is the case where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, and the case where the project's checkout lives on another host. Where your host's instructions name a route to an agent on a host that can run it, send the start by that route, with the top bead, the project it lives in, and the line above for the agent to run in its own checkout of the project. That agent starts the steward, and it is the seat you handed the start to when you sign off. You do not wait for it. Starting a seat is an agent's work, so it is never the human's action while such a route exists.
-
-Only where your host names no such route, give the human the line `/boatyard:steward <top-bead>` to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place either, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line.
+If `sign-on` fails, report its message. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the line `/boatyard:steward <top-bead>` to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
 
 **You do not close your own seat.** A seat with a standing role that musters an effort, whether it started the steward or handed the start back, has to outlive the preparation. Sign off, and whatever role you had before carries on.
 
