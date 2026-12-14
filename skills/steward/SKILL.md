@@ -94,7 +94,7 @@ Each bead is one outcome, as the bar says. The bead graph is your plan for paral
 
 ## Starting a worker
 
-**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** A seat on a host `sign-on` cannot reach from yours goes to an agent on that host by the route your host names, and to the human only where it names none. Read `starting-a-worker.md` before each start, rework seats, strands in other projects and seats on other hosts included.
+**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** Read `starting-a-worker.md` before each start, rework seats and strands in other projects included.
 
 Starting workers is a **loop**, not a kickoff: start one whenever a bead goes ready. Never brief a seat that is already up, even one waiting for your word. **Seats are a real cost** against the account's usage limits, so start what the critical path needs, not a worker for every ready bead by reflex.
 
