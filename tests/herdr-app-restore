@@ -94,6 +94,12 @@ eventually test "$(starts "$work/seat.log")" = 1
 berth send-key "$seat" Enter
 eventually has_session "$seat"
 
+# herdr-core brings back a kept terminal's program itself only when the
+# program signs a report with the terminal's OSC 7577 token, and the adapter
+# restores its own berths.
+check "a seat holds no token to report a resume to herdr-core with" "" \
+  "$(grep '^OSC7577_TOKEN=' "$work/seat.log.env.1")"
+
 # A seat signed on bare and left idle has a session with no transcript.
 fresh=$(berth open --as independent --cwd "$work" --label fresh -- \
   env SESSION=s-2 "$work/claude" "$work/fresh.log" --model m)
