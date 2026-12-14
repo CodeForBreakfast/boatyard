@@ -178,12 +178,14 @@ terminal_agent_state() { # <terminal>
 # shell is named by its path. That environment is whatever started the core,
 # which may be a herdr pane or a Claude Code session. herdr's pane variables
 # would then make the berth look like that pane, and Claude Code keeps no
-# transcript for a session it takes to be another's child. serve and list take
-# their yard as an argument, so the command names the yard as it is when the
-# berth is started.
+# transcript for a session it takes to be another's child. herdr-core would
+# bring a berth's program back beside the adapter's own restore if the program
+# reported a resume, which needs the terminal's OSC 7577 token. serve and list
+# take their yard as an argument, so the command names the yard as it is when
+# the berth is started.
 berth_command() {
   # shellcheck disable=SC2016 # the berth's own shell expands it
-  berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION
+  berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION OSC7577_TOKEN
     export BERTH_BACKEND=herdr-app BERTH_YARD=$1 BERTH_ID=$HC_TERMINAL_ID
     shift; "$@"; exec "${SHELL:-sh}"' berth "$yard")
 }
@@ -245,7 +247,7 @@ shell_settled() { # <id>
 # herdr-core gives each terminal. hc exec reports the core's environment, along
 # with its own working directory and the variables a shell sets for itself,
 # which the berth's shell sets afresh.
-terminal_variables=(HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE TERM COLORTERM TERM_PROGRAM)
+terminal_variables=(HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE TERM COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION)
 
 core_environment() {
   local entry
