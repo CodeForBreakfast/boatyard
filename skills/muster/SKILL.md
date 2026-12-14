@@ -79,7 +79,7 @@ Then run the bar's test: a fresh steward holding only the top bead and the graph
 
 A blocker you raise with the human while preparing goes on a question bead that the held bead depends on.
 
-Each wait needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed.
+Each wait needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed. The go-ahead your host may require is a wait too, and *Wait for the go-ahead* says who watches it.
 
 ## The readiness gate
 
@@ -100,9 +100,11 @@ For a graph that is not trivial, give **one** throwaway subagent an adversarial 
 
 **When your seat will take the effort over itself, the review always runs, even on a trivial graph.** A fresh steward is what proves the graph can be driven cold, and a seat that has held the whole conversation is not fresh. So add one more line to the subagent's brief: rebuild the effort from the top bead alone, and report every fact the effort needs that the beads do not hold.
 
-**There is no confirmation checkpoint.** Flow through the building, splitting, wiring and foreign shaping, and say what you do as you do it: beads created, splits made, edges added, slices confirmed. The human interrupts if something looks wrong. Don't stop to wait for approval.
+**There is no confirmation checkpoint while you build.** Flow through the building, splitting, wiring and foreign shaping, and say what you do as you do it: beads created, splits made, edges added, slices confirmed. The human interrupts if something looks wrong. Don't stop to wait for approval.
 
 ## Start the steward
+
+**Where your host requires the human's go-ahead before work starts, check that you have it.** A person who asked this seat to muster in its own berth, or who says yes there, has given it, so carry on as below. Otherwise wait for the go-ahead as *Wait for the go-ahead* says, and start no steward until it comes. Where your host has no such rule, carry on as below.
 
 Who becomes the steward depends on the role your seat already holds. Decide it from that role, and don't ask the person.
 
@@ -112,6 +114,15 @@ Who becomes the steward depends on the role your seat already holds. Decide it f
 - **A seat with a standing role starts a separate steward** where it runs, when a person asks it to muster or its host's instructions send it to muster.
 
 You create none of the effort's commy topics and no line in the project's `boatyard` index. The steward opens its topics and registers the effort in the index when it binds, and it names its own berth.
+
+### Wait for the go-ahead
+
+Ask once, after the readiness gate. The human's yes covers the whole effort.
+
+1. **File the go-ahead as a question bead** labelled `human`, worded as your host words a question for the human. It asks whether the effort may start. Make the top bead depend on it.
+2. **Start no steward, and hand back no line to run now.** Where another seat asked you to muster, reply where it asked with the top bead, the project it lives in and the question bead. Give it the line from *Hand the start back* to run once the question closes with a yes.
+3. **Watch the question with beady-eye while your seat runs.** Where your seat stops before the question closes, hand the watch to whoever your host names.
+4. **The seat that asked for the work starts the steward** when the question closes with a yes. It learns of the yes through its own watch on the question bead, and it starts the steward on its own host. Where you asked for the work yourself, that seat is yours, and you start a separate steward as *Start a separate steward* says. A question that closes without a yes starts no steward.
 
 ### Take the effort over
 
@@ -143,14 +154,14 @@ The steward's berth is independent of yours, so closing your seat leaves the ste
 
 If `sign-on` fails, report its message. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the line `/boatyard:steward <top-bead>` to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
 
-**You do not close your own seat.** A seat with a standing role that musters an effort, whether it started the steward or handed the start back, has to outlive the preparation. Sign off, and whatever role you had before carries on.
+**You do not close your own seat.** A seat with a standing role that musters an effort, whether it started the steward, handed the start back or waits for the go-ahead, has to outlive the preparation. Sign off, and whatever role you had before carries on.
 
 ## Sign off
 
 Handing the effort to a steward ends the preparation. A seat that started a separate steward, or handed its start back, does not stay to watch it or to rework the graph, because the steward owns the effort from the moment it runs.
 
 1. **Record the preparation** as your host asks of finished work, such as a journal entry: the effort, the top bead, the beads including foreign ones, the splits and edges you made, and the steward's berth or the seat you handed its start to.
-2. **Say plainly that preparation is finished.** Name the top bead and the steward's berth, or the seat you handed the start to. A seat that takes the effort over then loads the steward skill. A seat that already stewards an effort goes back to it. Any other seat stops.
+2. **Say plainly that preparation is finished.** Name the top bead and the steward's berth, the seat you handed the start to, or the go-ahead question the start waits on. A seat that takes the effort over then loads the steward skill. A seat that already stewards an effort goes back to it. Any other seat stops.
 
 If you could not start the steward and handed the human its line instead, still record and sign off. The graph is the preparation's deliverable, and only the start is left to the human.
 
