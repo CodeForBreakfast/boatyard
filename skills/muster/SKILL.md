@@ -140,7 +140,7 @@ Sign off first, as *Sign off* says, because the preparation ends here. Then load
 Reply to the asking seat where it asked, with the top bead, the project it lives in, and the line that starts its steward:
 
 ```bash
-sign-on --as independent --cwd <its checkout of this project> --label <effort> \
+sign-on --as independent --role steward --cwd <its checkout of this project> --label <effort> \
   "/boatyard:steward <top-bead>"
 ```
 
@@ -151,7 +151,7 @@ The asking seat fills in its own checkout of the project, because a path holds o
 Start the steward with one call, from the project where the top bead lives. Your seat keeps its place in the terminal layout, so the steward opens apart from it:
 
 ```bash
-sign-on --as independent --cwd <this project's checkout> --label <effort> \
+sign-on --as independent --role steward --cwd <this project's checkout> --label <effort> \
   "/boatyard:steward <top-bead>"
 ```
 

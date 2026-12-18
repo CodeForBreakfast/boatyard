@@ -57,7 +57,7 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
 A compact list, most urgent first:
 
 ```
-⚫ ex-8w3 · shipwright/mast-step     · parked, 3 ready: sign-on --as independent --cwd '/srv/yard/shipwright' --label 'mast-step' '/boatyard:steward ex-8w3'
+⚫ ex-8w3 · shipwright/mast-step     · parked, 3 ready: sign-on --as independent --role steward --cwd '/srv/yard/shipwright' --label 'mast-step' '/boatyard:steward ex-8w3'
 🔴 ex-4k2 · shipwright/hull-survey   · waiting on you: choose the survey window
 🔴 ex-9q7 · chandlery/stock-sync     · waiting on you: ex-9q7.4, which supplier feed to trust
 🔴 ex-5h8 · shipwright/sail-loft     · waiting on you: berth b7 is blocked, the seat on ex-5h8.3

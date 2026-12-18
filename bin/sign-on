@@ -21,6 +21,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage: sign-on --as independent|worker|tender --cwd <dir> [--label <text>]
+               [--role person|worker|steward|desk|scheduled]
                [--beside | --tab] [--focus] [--model <model>] [--effort <level>]
                [--add-dir <dir>] [--env <name>=<value>]... [--settings <file>]
                [--threshold <free %>] [<prompt>]
@@ -39,6 +40,9 @@ With --focus, they land on the seat as soon as it opens, before sign-on gets
 it past its startup gate.
 
 With no prompt, the seat takes no turn and waits at its prompt for a person.
+
+The seat finds its role in BOATYARD_SEAT_ROLE. With no --role, a worker is a
+worker and any other seat is one a person works in.
 
 --pass-gate gets a seat that is already starting in a berth past its startup
 gate, such as one the multiplexer resumed. With no berth named, it acts on the
@@ -118,12 +122,17 @@ if [ "${1:-}" = --pass-gate ]; then
   exit 0
 fi
 
-as="" cwd="" label="" place="" focus="" threshold="" prompt=() flags=() env=()
+as="" cwd="" label="" role="" place="" focus="" threshold="" prompt=() flags=() env=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --as) as=${2:-}; shift 2 || usage ;;
     --cwd) cwd=${2:-}; shift 2 || usage ;;
     --label) label=${2:-}; shift 2 || usage ;;
+    --role)
+      [[ ${2:-} =~ ^(person|worker|steward|desk|scheduled)$ ]] || usage
+      role=$2
+      shift 2
+      ;;
     --beside | --tab)
       [ -z "$place" ] || usage
       place=$1
@@ -155,6 +164,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$as" ] && [ -n "$cwd" ] || usage
 [ -z "$place" ] || [ "$as" = independent ] || usage
+if [ -z "$role" ]; then
+  case "$as" in
+    worker) role=worker ;;
+    *) role=person ;;
+  esac
+fi
 
 # Prints MemAvailable in KiB, or fails where the host has no /proc/meminfo.
 available_kib() {
@@ -231,12 +246,14 @@ done
 # An empty BOATYARD_COMPACT_THRESHOLD opts the seat in to the plugin's
 # compaction mod at the plugin's own threshold.
 #
+# The seat's role is always set, so a seat never inherits its caller's.
+#
 # Each seat claims and writes beads as an actor of its own. bd otherwise falls
 # back to the git user, which would make every seat the person who runs the
 # host. An --env of the same name comes later and wins.
 actor=$as-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-command=(env ${SIGN_ON_MCP_TIMEOUT:+"MCP_TIMEOUT=$SIGN_ON_MCP_TIMEOUT"} "BOATYARD_COMPACT_THRESHOLD=$threshold" "BEADS_ACTOR=$actor"
-  "${env[@]}" "$claude" "${flags[@]}" "${prompt[@]}")
+command=(env ${SIGN_ON_MCP_TIMEOUT:+"MCP_TIMEOUT=$SIGN_ON_MCP_TIMEOUT"} "BOATYARD_COMPACT_THRESHOLD=$threshold" "BOATYARD_SEAT_ROLE=$role"
+  "BEADS_ACTOR=$actor" "${env[@]}" "$claude" "${flags[@]}" "${prompt[@]}")
 id=$(berth open --as "$as" ${place:+"$place"} ${focus:+--focus} --cwd "$cwd" ${label:+--label "$label"} -- "${command[@]}")
 
 stuck() {

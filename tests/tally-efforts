@@ -119,7 +119,7 @@ check "an effort names its project and slug" '["shipwright","mast-step"]' "$(eff
 check "an effort with no steward says so" 'null' "$(effort ex-1 .steward)"
 check "ready work counts across trackers" '2' "$(effort ex-1 .ready)"
 check "the restart line names the project's checkout" \
-  "\"sign-on --as independent --cwd '/srv/yard/shipwright' --label 'mast-step' '/boatyard:steward ex-1'\"" \
+  "\"sign-on --as independent --role steward --cwd '/srv/yard/shipwright' --label 'mast-step' '/boatyard:steward ex-1'\"" \
   "$(effort ex-1 .restart)"
 
 check "a ready top bead is not ready work" '0' "$(effort ch-3 .ready)"
@@ -146,7 +146,7 @@ check "a question behind a blocker in another project is an ask" \
 
 check "a shared slug takes the parent as top" '["ch-2.1"]' "$(effort ch-2 .also)"
 check "a checkout under ~ is expanded" \
-  "\"sign-on --as independent --cwd '$HOME/chandlery' --label 'stock-sync' '/boatyard:steward ch-2'\"" \
+  "\"sign-on --as independent --role steward --cwd '$HOME/chandlery' --label 'stock-sync' '/boatyard:steward ch-2'\"" \
   "$(effort ch-2 .restart)"
 
 jq '.failed_projects = ["chandlery"]' "$work/beads.json" > "$work/failed.json"
