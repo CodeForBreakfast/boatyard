@@ -53,5 +53,5 @@ jq -c --argjson checkouts "$checkouts" '
      moves: [.closure[] | select(.issue_type == "gate" and (.labels | index("human-move"))) | {id, title}],
      asks: [.closure[] | select(.labels | index("human")) | {id, title}],
      seats: [.closure[] | select(.agent.pane.id) | {id, berth: .agent.pane.id}],
-     restart: "sign-on --as independent --cwd \($checkouts[.project] | @sh) --label \(.slug | @sh) \("/boatyard:steward \(.top)" | @sh)"}
+     restart: "sign-on --as independent --role steward --cwd \($checkouts[.project] | @sh) --label \(.slug | @sh) \("/boatyard:steward \(.top)" | @sh)"}
 ' <<<"$beads"

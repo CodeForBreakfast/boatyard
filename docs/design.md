@@ -171,6 +171,15 @@ The herdr desktop app runs its terminals in its own backend, herdr-core, and nev
    It opens the seat in its caller's own frontend. A host may set one `BERTH_BACKEND` for its whole session, and that value also reaches the panes of the other frontend. So a caller with `HC_TERMINAL_ID` gets the herdr app and a caller with `HERDR_PANE_ID` gets herdr, whatever `BERTH_BACKEND` says. A caller with both gets herdr, because herdr's panes inherit an app terminal's variables when herdr runs inside one. Where the caller's pane overrides `BERTH_BACKEND`, `sign-on` also drops the inherited `BERTH_YARD`, which named a yard of the other backend, and says on standard error what it did. A caller in no pane gets the backend `BERTH_BACKEND` names. A caller who wants a seat in the other frontend signs it on with its own pane's variable unset.
 3. It starts the configured Claude Code command in that berth, opted in to the compaction mod.
    It gives the seat a bd actor of its own, its relationship and a random suffix, in `BEADS_ACTOR`. boatyard tells seats apart by their claims, and bd otherwise claims as the git user, which makes every seat the person who runs the host. `sign-on` derives the actor and does not ask the host for one, because a host sets one environment for every seat. An `--env BEADS_ACTOR=…` on the launch wins.
+   It tells the seat its role in `BOATYARD_SEAT_ROLE`, so a hook in the seat reads the role rather than inferring it. The role is one of five:
+
+   - `person`: a seat a person works in.
+   - `worker`: a seat started to work one brief in an effort.
+   - `steward`: a seat started to drive an effort from its top bead.
+   - `desk`: a seat with a standing role, such as one that answers in its project's channel.
+   - `scheduled`: a seat that a timer or scheduler started.
+
+   A launch may name the role. Without one, a worker is a `worker` and every other seat is a `person`'s. `sign-on` always sets the variable, so a seat never inherits its caller's role. A seat with no role set is one a person works in, so a check that reads the role fails open. A host that starts a seat without `sign-on` sets `BOATYARD_SEAT_ROLE` in the seat's environment itself. The prefix on `BEADS_ACTOR` names the berth's relationship, not the seat's role, so nothing reads a role from it.
 4. It gets past the startup gate: `berth wait-text` for the gate's text, then `berth read` before every `berth send-key Enter`. It presses Enter only while the gate is on the screen and sign-on recognises nothing else there. `wait-text` cannot tell when the gate has gone, because it searches recent output, so the screen says it cleared.
    On Claude Code's trust dialog, or on a screen it does not recognise before its first Enter, sign-on sends no key. It leaves the berth open and exits non-zero, naming the berth, the seat's folder and what it saw. A person decides what a folder may run, so sign-on never answers the trust dialog.
 
@@ -184,7 +193,7 @@ The host supplies the site-specific parts as configuration:
 
 `sign-on` checks that memory before it opens a berth. Below the floor it opens nothing and exits with status 75, so a caller can tell "not now" from a failure.
 
-Each launch states its own relationship, working directory, label and prompt. A launch with no prompt leaves the seat idle at its prompt, past its gate, until a person types. An independent launch may ask to open beside its caller, or in a tab near it. It may ask for focus, so that a caller such as a desktop shortcut lands the person on the seat as soon as it opens. It may add a model, an effort level, an extra working directory, environment variables, a settings file and a compaction threshold. A steward's settings file lets it run `sign-on`, and a worker gets none.
+Each launch states its own relationship, working directory, label and prompt. A launch with no prompt leaves the seat idle at its prompt, past its gate, until a person types. An independent launch may ask to open beside its caller, or in a tab near it. It may ask for focus, so that a caller such as a desktop shortcut lands the person on the seat as soon as it opens. It may name the seat's role, and add a model, an effort level, an extra working directory, environment variables, a settings file and a compaction threshold. A steward's settings file lets it run `sign-on`, and a worker gets none.
 
 A seat is born in its repository's main checkout, never in a linked worktree. Claude Code reads its instructions, skills and trust state from the launch directory and cannot re-read them after a `cd`.
 

@@ -85,6 +85,8 @@ Compaction is off unless a session opts in. `sign-on` opts in every seat it laun
 
 Each seat needs permission to run `berth` and `sign-on`.
 
+Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
+
 ### Keeping claims alive
 
 bd leases every claim for 5 minutes. A claim whose lease lapses looks like a dead seat, and `bd reclaim` hands its bead back. boatyard ships no renewer, so the host runs one for every seat that is running, including a seat that is asleep.

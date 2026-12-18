@@ -141,7 +141,7 @@ marked() { grep -lsxzF "$mark" /proc/[0-9]*/environ; }
 
 id=$(env "$mark" SIGN_ON_CLAUDE="$(seat gated rest 2)" SIGN_ON_GATE="$gate" SIGN_ON_MCP_TIMEOUT=120000 \
   sign-on --as independent --cwd "$work/project" --label "a seat" --model a-model \
-  --effort high --add-dir "$work/extra" --env SEAT_ROLE=tester \
+  --effort high --add-dir "$work/extra" --env SEAT_NOTE=tester \
   --settings "$work/settings.json" --threshold 70 "$prompt" 2>"$work/gated.err")
 check "sign-on succeeds" 0 "$?"
 check "it prints only the berth's id" 1 "$(printf '%s\n' "$id" | wc -l)"
@@ -155,7 +155,7 @@ check "the command gets the launch's flags, then the prompt whole" \
 check "the command starts in the working directory given" "$work/project" "$(cat "$work/gated/pwd")"
 check "the command learns its BERTH_ID" "$id" "$(recorded gated BERTH_ID)"
 check "the command learns its BERTH_YARD" "$BERTH_YARD" "$(recorded gated BERTH_YARD)"
-check "the command gets the launch's environment" tester "$(recorded gated SEAT_ROLE)"
+check "the command gets the launch's environment" tester "$(recorded gated SEAT_NOTE)"
 check "the command gets the MCP start-up timeout" 120000 "$(recorded gated MCP_TIMEOUT)"
 check "the gate took two Enters and is gone from the screen" false \
   "$(contains "$(berth read "$id")" "$gate")"
@@ -221,6 +221,28 @@ BERTH_ID=$opener SIGN_ON_CLAUDE=$(seat actor_c rest 0) sign-on --as tender --cwd
 check "a seat launched with no actor in its environment gets one" tender "$(recorded actor_c BEADS_ACTOR | cut -d- -f1)"
 BERTH_ID=$opener SIGN_ON_CLAUDE=$(seat actor_d rest 0) sign-on --as worker --cwd "$work/project" --env BEADS_ACTOR=named "$prompt" >/dev/null
 check "an actor the launch names wins" named "$(recorded actor_d BEADS_ACTOR)"
+
+echo "# each seat says what role it has"
+
+# A seat started from another inherits its caller's environment, so a role the
+# caller holds must not reach the seat.
+export BOATYARD_SEAT_ROLE=steward
+BERTH_ID=$opener SIGN_ON_CLAUDE=$(seat role_worker rest 0) sign-on --as worker --cwd "$work/project" "$prompt" >/dev/null
+check "a worker is a worker" worker "$(recorded role_worker BOATYARD_SEAT_ROLE)"
+SIGN_ON_CLAUDE=$(seat role_person rest 0) sign-on --as independent --cwd "$work/project" >/dev/null
+check "an independent seat is one a person works in" person "$(recorded role_person BOATYARD_SEAT_ROLE)"
+BERTH_ID=$opener SIGN_ON_CLAUDE=$(seat role_tender rest 0) sign-on --as tender --cwd "$work/project" >/dev/null
+check "a tender is one a person works in" person "$(recorded role_tender BOATYARD_SEAT_ROLE)"
+unset BOATYARD_SEAT_ROLE
+for role in person worker steward desk scheduled; do
+  SIGN_ON_CLAUDE=$(seat "role_$role" rest 0) \
+    sign-on --as independent --role "$role" --cwd "$work/project" "$prompt" >/dev/null
+  check "a launch can name the role $role" "$role" "$(recorded "role_$role" BOATYARD_SEAT_ROLE)"
+done
+BERTH_ID=$opener SIGN_ON_CLAUDE=$(seat role_named_worker rest 0) \
+  sign-on --as worker --role steward --cwd "$work/project" "$prompt" >/dev/null
+check "a role the launch names wins over the relationship's" steward \
+  "$(recorded role_named_worker BOATYARD_SEAT_ROLE)"
 
 echo "# a caller can land on the seat"
 
@@ -500,7 +522,11 @@ fails "a seat both beside its caller and in a tab" usage \
 fails "a launch with two prompts" usage sign-on --as independent --cwd "$work/project" one two
 fails "a launch with no working directory" usage sign-on --as independent "$prompt"
 fails "an --env that is not an assignment" usage \
-  sign-on --as independent --cwd "$work/project" --env SEAT_ROLE "$prompt"
+  sign-on --as independent --cwd "$work/project" --env SEAT_NOTE "$prompt"
+fails "a role that is not one of the five" usage \
+  sign-on --as independent --role tester --cwd "$work/project" "$prompt"
+fails "a role left empty" usage \
+  sign-on --as independent --role "" --cwd "$work/project" "$prompt"
 fails "a threshold that is not a whole number" usage \
   sign-on --as independent --cwd "$work/project" --threshold 70% "$prompt"
 fails "--pass-gate with two berths" usage sign-on --pass-gate one two
