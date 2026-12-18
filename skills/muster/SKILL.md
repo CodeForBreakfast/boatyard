@@ -119,7 +119,12 @@ You create none of the effort's commy topics and no line in the project's `boaty
 
 Ask once, after the readiness gate. The human's yes covers the whole effort.
 
-1. **File the go-ahead as a question bead** labelled `human`, worded as your host words a question for the human. It asks whether the effort may start. Make the top bead depend on it.
+1. **File the go-ahead as a question bead** labelled `human` and `go-ahead`, worded as your host words a question for the human. It asks whether the effort may start. The `go-ahead` label tells it from any other question the top bead waits on, and it stays on the bead once the question closes. Make the top bead depend on it:
+
+   ```bash
+   q=$(bd create --silent --labels human,go-ahead --title "<the question>")
+   bd dep add <top-bead> "$q"
+   ```
 2. **Start no steward, and hand back no line to run now.** Where another seat asked you to muster, reply where it asked with the top bead, the project it lives in and the question bead. Give it the line from *Hand the start back* to run once the question closes with a yes.
 3. **Watch the question with beady-eye while your seat runs.** Where your seat stops before the question closes, hand the watch to whoever your host names.
 4. **The seat that asked for the work starts the steward** when the question closes with a yes. It learns of the yes through its own watch on the question bead, and it starts the steward on its own host. Where you asked for the work yourself, that seat is yours, and you start a separate steward as *Start a separate steward* says. A question that closes without a yes starts no steward.

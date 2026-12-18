@@ -87,6 +87,12 @@
           touch $out
         '';
 
+        musterGoAheadTest = pkgs.runCommand "muster-go-ahead-test"
+          { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq ]; } ''
+          bash ${./tests/muster-go-ahead} ${./skills/muster/SKILL.md}
+          touch $out
+        '';
+
         # The subject main carries comes from the pull request's title, because
         # this repository squash-merges. A title is not in a tree, so this
         # cannot be a `checks` entry: the workflow hands it the string. The
@@ -402,6 +408,7 @@ and a second line"
           check-before-push-test = checkBeforePushTest;
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
+          muster-go-ahead-test = musterGoAheadTest;
         };
       }
     );

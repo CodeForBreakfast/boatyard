@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# muster's go-ahead question, filed the way its skill files it and run
+# against the pinned bd. A check outside boatyard finds the go-ahead among the
+# questions a top bead waits on by its mark, so the mark must be on the
+# go-ahead and on no ordinary question, and it must survive the human
+# answering or dismissing the question. See skills/muster/SKILL.md,
+# "Wait for the go-ahead".
+#
+# Run it as: muster-go-ahead <path to skills/muster/SKILL.md>, with bd on the
+# path. It makes its own throwaway tracker.
+#
+# Needs: bash, coreutils, grep, jq, bd.
+set -uo pipefail
+
+skill=${1:?usage: muster-go-ahead <path to skills/muster/SKILL.md>}
+mark=go-ahead
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+if grep -qF -- "--labels human,$mark" "$skill"; then
+  echo "ok: the skill files the go-ahead with the $mark label"
+else
+  echo "FAIL: the skill does not file the go-ahead with --labels human,$mark"
+  failures=$((failures + 1))
+fi
+
+# bd warns on stderr about settings this throwaway tracker does not need.
+quiet_bd() {
+  bd "$@" 2>/dev/null
+}
+
+marked() { # <id>
+  quiet_bd show "$1" --json | jq --arg mark "$mark" '.[0].labels // [] | index($mark) != null'
+}
+
+status_of() { # <id>
+  quiet_bd show "$1" --json | jq -r '.[0].status'
+}
+
+export HOME="$work/home" BEADS_DIR="$work/.beads" BD_NON_INTERACTIVE=1
+mkdir -p "$HOME"
+cd "$work" || exit 1
+bd init --prefix t --skip-agents --non-interactive >/dev/null 2>&1 \
+  || { echo "FAIL: bd init"; exit 1; }
+
+# A top bead waiting on two go-aheads, one the human answers and one the human
+# dismisses, and on an ordinary question.
+top=$(quiet_bd create --silent --title "top")
+answered=$(quiet_bd create --silent --labels "human,$mark" --title "May the effort start?")
+dismissed=$(quiet_bd create --silent --labels "human,$mark" --title "May the effort start?")
+ordinary=$(quiet_bd create --silent --labels human --title "Which name?")
+for question in "$answered" "$dismissed" "$ordinary"; do
+  quiet_bd dep add "$top" "$question" >/dev/null
+done
+
+check "an ordinary question carries no $mark mark" false "$(marked "$ordinary")"
+check "the top bead's go-aheads are the questions with the mark" \
+  "$(printf '%s\n' "$answered" "$dismissed" | sort | paste -sd,)" \
+  "$(quiet_bd show "$top" --json \
+    | jq -r --arg mark "$mark" '[.[0].dependencies[] | select((.labels // []) | index($mark)) | .id] | sort | join(",")')"
+
+quiet_bd human respond "$answered" --response "yes" >/dev/null
+check "answering the go-ahead closes it" closed "$(status_of "$answered")"
+check "an answered go-ahead keeps its mark" true "$(marked "$answered")"
+
+quiet_bd human dismiss "$dismissed" --reason "not now" >/dev/null
+check "dismissing the go-ahead closes it" closed "$(status_of "$dismissed")"
+check "a dismissed go-ahead keeps its mark" true "$(marked "$dismissed")"
+
+check "a closed go-ahead is still found by its mark" \
+  "$(printf '%s\n' "$answered" "$dismissed" | sort | paste -sd,)" \
+  "$(quiet_bd list --label "$mark" --status closed --json | jq -r '[.[].id] | sort | join(",")')"
+
+rm -rf "$work"
+[ "$failures" = 0 ]
