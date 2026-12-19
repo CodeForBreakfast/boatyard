@@ -7,7 +7,7 @@
     # bd builds against the nixpkgs beads locked for itself, so there is no
     # `follows` here. A bd on a schema other than its server's cannot read it,
     # so treat this pin as a schema decision, not a version bump.
-    beads.url = "github:gastownhall/beads/v1.3.0";
+    beads.url = "github:gastownhall/beads/v1.3.4";
   };
 
   outputs = { self, nixpkgs, flake-utils, beads }:
