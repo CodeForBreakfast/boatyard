@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# A seat that herdr resumes comes back as sign-on launched it. See
+# docs/design.md, "The herdr adapter".
+#
+# The yard's server is stopped and started again, which is when herdr
+# restores a session and resumes its agents. The servers this suite starts are
+# stopped by the pid they were started with, and by nothing else.
+#
+# Run it under with-herdr-yard.
+#
+# Needs: bash, coreutils, diffutils, findutils, gnugrep, herdr, jq, berth,
+# sign-on.
+set -uo pipefail
+
+# It stops the yard it is given, so it takes only one that with-herdr-yard
+# made.
+case "$HOME:${BERTH_BACKEND:-}" in
+  */yard.*:herdr) ;;
+  *) echo "herdr-resume: run this under with-herdr-yard, because it stops its yard." >&2; exit 2 ;;
+esac
+
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+eventually() { # <command>...
+  local _
+  for _ in $(seq 1 200); do
+    "$@" && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# A person has trusted the folder, as they would have before a seat starts.
+jq -n --arg d "$(cd "$work" && pwd -P)" '.projects[$d].hasTrustDialogAccepted = true' >"$HOME/.claude.json"
+
+# herdr knows Claude Code by its process name, so a copy of bash named claude
+# stands in for it. It shows a startup gate, then reports its session as
+# herdr's own hook does.
+gate="Press Enter to go on"
+cp "$(command -v bash)" "$work/claude"
+cat >"$work/stand-in" <<STAND_IN
+printf '\e]0;✳ Claude\a'
+echo "$gate"
+read -r _
+for _ in \$(seq 1 200); do echo; done
+echo passed >>"\$SEAT_LOG/passed"
+herdr pane report-agent-session "\$HERDR_PANE_ID" --source herdr:claude --agent claude \\
+  --agent-session-id "\$SEAT_SESSION" --seq "\$(date +%s%N)" >/dev/null
+while :; do read -r -t 600 _; done
+STAND_IN
+
+# A host's Claude Code command, which logs each start, numbered in turn, and
+# becomes the stand-in.
+claude_command() { # <version>
+  cat >"$work/claude-$1" <<COMMAND
+#!$BASH
+n=\$((\$(cat "\$SEAT_LOG/starts" 2>/dev/null || echo 0) + 1))
+printf '%s\n' "\$@" >"\$SEAT_LOG/args.\$n"
+env -u _ | sort >"\$SEAT_LOG/env.\$n"
+echo $1 >"\$SEAT_LOG/version.\$n"
+echo \$n >"\$SEAT_LOG/starts"
+exec "$work/claude" --norc --noprofile "$work/stand-in"
+COMMAND
+  chmod +x "$work/claude-$1"
+}
+claude_command old
+claude_command new
+
+# The host's sign-on holds the host's own configuration, as a packaged one
+# does, and every pane finds it on its path.
+mkdir -p "$work/bin"
+sign_on=$(command -v sign-on)
+host_launches() { # <version>
+  cat >"$work/bin/sign-on" <<SIGN_ON
+#!$BASH
+exec env SIGN_ON_CLAUDE="$work/claude-$1" SIGN_ON_GATE="$gate" SIGN_ON_START_TIMEOUT=30 \\
+  SIGN_ON_MIN_MEMORY=0 "$sign_on" "\$@"
+SIGN_ON
+  chmod +x "$work/bin/sign-on"
+}
+export PATH=$work/bin:$PATH
+
+server=""
+stop_server() {
+  [ -z "$server" ] || kill "$server" 2>/dev/null
+  [ -z "$server" ] || wait "$server" 2>/dev/null
+}
+trap stop_server EXIT
+yard_up() { herdr status server --json | jq -e .running >/dev/null; }
+restart() {
+  if [ -n "$server" ]; then stop_server; else berth stop "$BERTH_YARD"; fi
+  env -u BERTH_BACKEND -u BERTH_YARD herdr server >>"$HOME/restarted-server.log" 2>&1 &
+  server=$!
+  eventually yard_up || { echo "the herdr server did not come back."; cat "$HOME/restarted-server.log"; exit 1; }
+}
+
+starts() { cat "$work/$1/starts" 2>/dev/null || echo 0; }
+started() { [ "$(starts "$1")" = "$2" ]; }
+passed() { wc -l <"$work/$1/passed" 2>/dev/null || echo 0; }
+has_passed() { [ "$(passed "$1")" = "$2" ]; }
+args() { tr '\n' ' ' <"$work/$1/args.$2" | sed 's/ $//'; }
+session_of() { berth list | jq -r --arg id "$1" '.[] | select(.id == $id) | .agent_session'; }
+has_session() { [ "$(session_of "$1")" = "$2" ]; }
+names() { diff "$1" "$2" | sed -n 's/^\([<>] [A-Za-z_0-9]*\)=.*/\1/p'; }
+
+transcript() { # <session> <the model of its last answer>
+  mkdir -p "$HOME/.claude/projects/-a-folder"
+  jq -cn --arg model "$2" '{type: "assistant", message: {model: $model}}' \
+    >"$HOME/.claude/projects/-a-folder/$1.jsonl"
+}
+
+seat() { # <name> <session> <sign-on's options>...
+  local name=$1 session=$2
+  shift 2
+  mkdir -p "$work/$name"
+  sign-on --as independent --cwd "$work" --label "$name" \
+    --env SEAT_LOG="$work/$name" --env SEAT_SESSION="$session" "$@"
+}
+
+holding() { # <text> <find's arguments>...
+  local text=$1
+  shift
+  find "$@" -type f -exec grep -lF -- "$text" {} +
+}
+
+host_launches old
+restart
+
+# The seats share a directory, as an effort's workers do.
+value="it's a \"value\" with \$HOME and \`id\`"
+steward=$(seat steward s-1 --role steward --model claude-opus-5-5 --effort high \
+  --settings "$work/settings.json" --env SEAT_VALUE="$value" "the first prompt")
+idle=$(seat idle s-2 --model claude-opus-5-5)
+unnamed=$(seat unnamed s-3)
+transcript s-1 claude-opus-5-5
+transcript s-3 claude-sonnet-5-5
+eventually has_session "$steward" s-1
+eventually has_session "$idle" s-2
+eventually has_session "$unnamed" s-3
+
+kept=$(holding "$value" "$HOME/.local/state/berth")
+check "a seat's environment is kept in one file" 1 "$(grep -c . <<<"$kept")"
+check "that only its user can read" 600 "$(stat -c %a "$kept")"
+check "in a folder only its user can enter" 700 "$(stat -c %a "$(dirname "$kept")")"
+
+echo "# herdr restarts and resumes its seats"
+
+# herdr saves its session a moment after a change.
+sleep 2
+host_launches new
+restart
+eventually started steward 2
+eventually started idle 2
+eventually started unnamed 2
+
+check "a seat is started again" 2 "$(starts steward)"
+check "with its flags, the latest version of its model, and its session in place of its prompt" \
+  "--model opus --effort high --settings $work/settings.json --resume s-1" "$(args steward 2)"
+check "and the environment it was launched with" "" \
+  "$(names "$work/steward/env.1" "$work/steward/env.2")"
+check "which holds its role" BOATYARD_SEAT_ROLE=steward \
+  "$(grep '^BOATYARD_SEAT_ROLE=' "$work/steward/env.2")"
+check "and what its launch added" "SEAT_VALUE=$value" "$(grep '^SEAT_VALUE=' "$work/steward/env.2")"
+check "it runs the Claude Code its host launches seats with now" new "$(cat "$work/steward/version.2")"
+eventually has_passed steward 2
+check "sign-on gets it past its startup gate" 2 "$(passed steward)"
+screen=$(herdr pane read "$steward" --source recent-unwrapped --lines 1000)
+check "nothing shows its environment on the screen" false \
+  "$(case $screen in *SEAT_VALUE*) echo true ;; *) echo false ;; esac)"
+
+check "a seat launched with no model names the latest version of the one its session is on" \
+  "--model sonnet --resume s-3" "$(args unnamed 2)"
+check "a seat whose session has no transcript starts its command fresh" "--model opus" "$(args idle 2)"
+check "with the environment it was launched with" "" "$(names "$work/idle/env.1" "$work/idle/env.2")"
+
+echo "# herdr restarts again"
+
+eventually has_session "$steward" s-1
+eventually has_passed idle 2
+sleep 2
+restart
+eventually started steward 3
+check "a resumed seat is resumed the same way again" "$(args steward 2)" "$(args steward 3)"
+check "with the same environment" "" "$(names "$work/steward/env.1" "$work/steward/env.3")"
+
+echo "# a berth that closes"
+
+eventually has_passed steward 3
+berth close "$steward"
+berth close "$idle"
+berth close "$unnamed"
+check "its command is kept no longer" "" "$(holding "$value" "$HOME/.local/state/berth")"
+
+echo
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed."
+  exit 1
+fi
+echo "A seat herdr resumes comes back as it was launched."

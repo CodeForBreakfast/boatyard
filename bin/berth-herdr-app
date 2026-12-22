@@ -727,6 +727,8 @@ verb=$1
 shift
 case "$verb" in
   serve | stop | open | name | status | list | state | close | yards) "$verb" "$@" ;;
+  # The adapter resumes its own seats, from the command it kept at open.
+  resumable) ;;
   yard) echo "$yard" ;;
   id) berth_id "$1" ;;
   send-text) send_text "$@" ;;

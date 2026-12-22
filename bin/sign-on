@@ -15,7 +15,7 @@
 #   SIGN_ON_MIN_MEMORY     the memory the host must have available for a seat
 #                          to start, in GiB. 0 turns the check off.
 #
-# Needs: bash, coreutils, git, jq, logger, berth.
+# Needs: bash, coreutils, flock, git, jq, logger, berth.
 set -euo pipefail
 
 usage() {
@@ -213,7 +213,15 @@ if [ "${1:-}" = --pass-gate ]; then
   stuck() {
     die "the berth $id $1, so a person has to get it past its startup gate."
   }
+  # A host's shell and the backend's own resume may each run this for one
+  # berth, and a second Enter would answer whatever the seat shows next.
+  yard=$(berth yard)
+  gates=${XDG_STATE_HOME:-$HOME/.local/state}/berth/sign-on
+  mkdir -p "$gates"
+  exec {passing}>"$gates/${BERTH_BACKEND:-}.$yard.$id.lock"
+  flock -n "$passing" || exit 0
   pass_gate
+  berth resumable "$id" || true
   exit 0
 fi
 
@@ -356,5 +364,6 @@ stuck() {
 }
 
 pass_gate
+berth resumable "$id" || true
 
 printf '%s\n' "$id"

@@ -428,6 +428,19 @@ check "the gate took two Enters and is gone from the screen" false \
   "$(contains "$(berth read "$id")" "$gate")"
 check "and nothing went to the system log" false "$(test -s "$work/logger.out" && echo true || echo false)"
 
+# A host's shell and the backend's own resume may each start one for the same
+# berth, and an Enter too many would answer whatever the seat shows next.
+id=$(berth open --as independent --cwd "$work/project" -- "$(seat shared rest 1)")
+passes=()
+for _ in 1 2 3; do
+  PATH=$work/log:$PATH SIGN_ON_GATE=$gate sign-on --pass-gate "$id" &
+  passes+=($!)
+done
+wait "${passes[@]}"
+sleep 1
+check "several --pass-gate runs on one berth send one gate one Enter" 1 "$(keys shared)"
+check "and none of them reports a failure" false "$(test -s "$work/logger.out" && echo true || echo false)"
+
 echo "# a launch command made again for a restored seat"
 
 resumable=$work/resumable

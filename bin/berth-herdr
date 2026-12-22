@@ -7,7 +7,7 @@
 # tokens. herdr drops those when it restores a session, so the adapter keeps
 # a copy of each berth's tokens to put back.
 #
-# Needs: bash, coreutils, herdr, jq.
+# Needs: bash, coreutils, herdr, jq, and sign-on to resume an agent.
 set -euo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
@@ -108,6 +108,23 @@ report_tokens() { # <id> <report-metadata options>...
   mv "$dir/.$id.$$" "$dir/$id"
 }
 
+# A berth's command is kept where only its user can read it, because sign-on
+# passes a seat's environment, secrets included, on its command line.
+kept_command() { # <id>
+  printf '%s\n' "$saved_tokens/$yard/commands/$1"
+}
+
+keep_command() { # <id> <command>...
+  local file
+  file=$(kept_command "$1")
+  shift
+  (umask 077 && mkdir -p "${file%/*}" && printf '%s\0' "$@" >"$file")
+}
+
+forget_berth() { # <id>
+  rm -f "$saved_tokens/$yard/$1" "$(kept_command "$1")"
+}
+
 # Puts back the saved tokens of each pane that herdr restored without them,
 # and forgets the berths that have gone. A berth opened after the pane list
 # was taken is missing from it, so its tokens are kept. herdr restores a pane
@@ -126,7 +143,7 @@ restore_berths() {
         mapfile -t tokens < <(jq -r 'to_entries[] | "--token", "\(.key)=\(.value)"' "$file")
         report_tokens "$id" "${tokens[@]}" --token berth_restored=true
         ;;
-      "") [ "$file" -nt "$listed" ] || rm -f "$file" ;;
+      "") [ "$file" -nt "$listed" ] || forget_berth "$id" ;;
     esac
   done
   rm -f "$listed"
@@ -238,9 +255,54 @@ await_shell() { # <id>
 run_in() { # <id> <command>...
   local id=$1 command
   shift
+  keep_command "$id" "$@"
   printf -v command '%q ' "$@"
   await_shell "$id"
   herdr_result pane run "$id" "env BERTH_ID=$(printf '%q' "$id") $command" >/dev/null
+}
+
+# How long herdr may take to see an agent that has started.
+agent_wait_seconds=10
+
+# Has herdr resume the berth's agent with the command the berth was opened
+# with, in place of the agent's own. herdr takes that only for an agent it can
+# see, types it into a shell it starts in the restored pane, and resumes one
+# pane of several with the same command and directory, so the command names the
+# berth. It reads the berth's own command back rather than hold it, because
+# herdr would show it on the screen.
+resumable() {
+  local id pane deadline=$((SECONDS + agent_wait_seconds)) resume
+  id=$(berth_id "$1")
+  [ -f "$(kept_command "$id")" ] || return 0
+  while pane=$(existing_pane "$id" "herdr cannot resume it"); do
+    [ "$(jq -r .agent <<<"$pane")" != claude ] || break
+    [ "$SECONDS" -lt "$deadline" ] ||
+      die "herdr sees no Claude Code in the berth $id, so it will not resume it with the command it was opened with."
+    sleep 0.25
+  done
+  [ -n "$pane" ] || exit 1
+  # shellcheck disable=SC2016 # the restored pane's shell expands it
+  printf -v resume 'eval "$(BERTH_YARD=%q berth-herdr resume-command %q)"' "$yard" "$id"
+  herdr_result pane report-agent-session "$id" --source berth --agent claude -- sh -c "$resume" >/dev/null
+}
+
+# Prints, for the restored pane's shell to run, the command that sign-on makes
+# of the one the berth was opened with, to bring its agent back. The shell runs
+# it rather than this script, whose environment is not the pane's.
+resume_command() { # <id>
+  local id=$1 file session command word quote="'\\''"
+  [ ! -t 1 ] || die "resume-command prints the environment of the berth $id, so it does not print to a terminal."
+  file=$(kept_command "$id")
+  [ -f "$file" ] || die "the berth $id is not resumed, because its command was not kept."
+  session=$(existing_pane "$id" "it cannot be resumed" | jq -r '.agent_session.value? // empty')
+  mapfile -d '' -t command < <(sign-on --relaunch "$session" <"$file")
+  [ ${#command[@]} -gt 0 ] || die "the berth $id is not resumed, because sign-on could not make its command again."
+  printf 'exec'
+  for word in env "BERTH_BACKEND=herdr" "BERTH_YARD=$yard" "BERTH_ID=$id" "${command[@]}"; do
+    printf " '%s'" "${word//\'/"$quote"}"
+  done
+  printf '\n'
+  BERTH_BACKEND=herdr BERTH_YARD=$yard sign-on --pass-gate "$id" </dev/null >/dev/null 2>&1 &
 }
 
 open() {
@@ -476,13 +538,14 @@ close() {
   else
     herdr_result pane close "$id" >/dev/null
   fi
-  rm -f "$saved_tokens/$yard/$id"
+  forget_berth "$id"
 }
 
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
+  resume-command) resume_command "$@" ;;
   yard) echo "$yard" ;;
   id) berth_id "$1" ;;
   send-text) send_text "$@" ;;
