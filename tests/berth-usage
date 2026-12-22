@@ -141,6 +141,23 @@ passes "a stop from a pane, of a yard that pane started, reaches the adapter" "s
     sleep 60 & server_pid=$!
     "$@"; kill "$server_pid"' starter "${berth[@]}" stop some-yard
 
+# A host with no /proc, whose ps lists every process but shows no environment.
+mkdir "$work/no-environments"
+sed 's|/proc|/no-such-proc|g' "$work/berth" >"$work/berth-without-proc"
+{
+  echo "#!$BASH"
+  echo 'case " $* " in *" -E "*) echo "a command"; exit 0 ;; esac'
+  echo "exec '$(command -v ps)' \"\$@\""
+} >"$work/no-environments/ps"
+chmod +x "$work/no-environments/ps"
+withheld=(env "PATH=$work/no-environments:$PATH" BERTH_BACKEND=served)
+for pane in HC_TERMINAL_ID=t1 HERDR_PANE_ID=p1; do
+  refuses "a stop from a pane with $pane, where ps shows no environment" \
+    "${withheld[@]}" "$pane" bash "$work/berth-without-proc" stop some-yard
+done
+passes "a stop from no pane, where ps shows no environment, reaches the adapter" "stop some-yard" \
+  outside_any_pane "${withheld[@]}" bash "$work/berth-without-proc" stop some-yard
+
 refuses "name refuses a label that starts with a dash" "${berth[@]}" name --verbose
 refuses "name refuses a dashed label for a named berth" "${berth[@]}" name some-berth -x
 

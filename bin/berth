@@ -99,10 +99,12 @@ adapter="$(dirname "$(readlink -f "$0")")/berth-$backend"
 # Prints the variables that name the multiplexer pane a process runs in, as
 # they stood when the process started. A script that unsets them cannot change
 # what the shell above it started with. macOS has no /proc, so ps prints the
-# environment there.
+# environment there, and may withhold it. berth knows its own without asking.
 pane_of() { # <pid>
   local entry
-  if [ -d /proc/self ]; then
+  if [ "$1" = $$ ]; then
+    printf '%s\0' "HC_TERMINAL_ID=${HC_TERMINAL_ID:-}" "HERDR_PANE_ID=${HERDR_PANE_ID:-}"
+  elif [ -d /proc/self ]; then
     cat "/proc/$1/environ" 2>/dev/null || true
   else
     ps -E -ww -o command= -p "$1" 2>/dev/null | tr ' \n' '\0\0' || true

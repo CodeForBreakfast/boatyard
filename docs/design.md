@@ -108,7 +108,7 @@ A stop ends every seat in its yard, so `berth stop` refuses one that a seat runs
 
 No flag or variable lets a stop through, because a test suite would carry it too, and a suite that ran in a seat's own shell by mistake would then pass the check.
 
-On Linux `berth` reads those environments from `/proc`. On macOS it asks `ps`, which may withhold the environment of a process that the system protects.
+On Linux `berth` reads those environments from `/proc`. On macOS it asks `ps`, which may withhold the environment of a process that the system protects. `berth` knows its own environment either way, so a caller that holds its pane's variables counts as in a pane even where `ps` shows none. Where `ps` withholds the processes above it too, that caller is refused every running yard, its own included. A script that unset its variables is missed there.
 
 ### Environment
 
