@@ -52,7 +52,7 @@ Every topic you use is named from the top bead's `effort_slug` metadata. Never i
 
 ## The push gate: never rest with unstaffed work
 
-**First read the top bead's description against the graph.** Each piece of work it names, such as a switch, a deploy, a release, a check or a post, is a bead the top bead reaches through its dependencies, as the bar's rule for the top bead says. Work named only in prose is a strand nobody staffs. **Then read each of the effort's open pull requests against the graph.** Every move one still needs before it merges is an open bead: each answer a review is still owed, the reviewer's approval that waits on those answers, and the merge. File each missing bead and wire it in, as `new-work.md` says.
+**First read the top bead's description against the graph.** Each piece of work it names, such as a switch, a deploy, a release, a check or a post, is a bead the top bead reaches through its dependencies, as the bar's rule for the top bead says. Work named only in prose is a strand nobody staffs. **Then read each of the effort's open pull requests against the graph.** Every move one still needs before it merges is an open bead: each answer still owed to a review by the human or your own seats, the reviewer's approval that waits on those answers, and the merge. File each missing bead and wire it in, as `new-work.md` says.
 
 Then walk **every strand of work the top bead needs, in your project and in every other project the effort touches**, and confirm each is in exactly one of seven states:
 
@@ -108,7 +108,7 @@ A stall is work that has stopped moving, and restarting it is your job. Work out
 
 Judge liveness by recent posts, commits and bead updates, never by commy's presence. Your loop:
 
-- **Wake workers when the human acts.** A worker's own watch wakes it when its question or action bead closes, so you relay nothing for either. An answer or a word on an action the human gives you elsewhere goes onto its bead in their words, with `bd human respond` for a bead labelled `human`, which closes it. **Mention the worker in every relay you make**, as `@**<name>**` with the name it posts under in that topic, because a sleeping worker's subscription can lapse.
+- **Wake workers when the human acts.** A worker's own watch wakes it when its question or action bead closes, so you relay nothing for either. An answer or a word on an action the human gives you elsewhere goes onto its bead in their words, as `human-actions.md` says. **Close a question bead only on an answer that settles all of it.** **Mention the worker in every relay you make**, as `@**<name>**` with the name it posts under in that topic, because a sleeping worker's subscription can lapse.
 - **Confirm the worker woke.** When the bead it waits on closes, or you relay to it, expect its post saying it is resuming, and schedule a wake to check for it. No post by then means dark.
 - **Stand a worker down when its bead stops being workable**, usually because of a dependency discovered mid-flight. Post `stand down: <why>` to its working topic. It hands the bead back and closes its own berth, and the bead returns to your graph as work blocked by a dependency.
 - **Move a worker up when steering does not move it.** An undersized worker shows up as your own posts piling into its topic after the brief. Restart it on a larger seat as `starting-a-worker.md` says.
@@ -145,8 +145,8 @@ The wake ritual rebuilds you, so write anything only in your head into the top b
 | `waking.md` | At every wake, before you act. |
 | `graph-errors.md` | When the graph review in `waking.md` prints anything. |
 | `berths.md` | When `waking.md` checks a seat's berth or cleans up, and when a seat goes dark. |
-| `new-work.md` | When work surfaces, including a review's requests and any change for a live worker. |
-| `human-actions.md` | When an action only the human can take, or a worker's permission, comes up. |
+| `new-work.md` | When work surfaces, including a review's requests, and any change for a live worker. |
+| `human-actions.md` | When an action only the human can take, or a worker's permission, comes up, and when the human answers a question or an action outside its bead. |
 | `delivery.md` | Before the first seat in a repo, at each wake with a bead in delivery, and before you wire an edge to a pull request outside the effort. |
 | `delivery-probe.md` | When a repo names no formula and says nothing about how work lands. |
 | `pull-requests.md` | When a pull-request event wakes you, a poll is due, or beady-eye's watcher is down. |
