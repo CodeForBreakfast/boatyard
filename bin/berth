@@ -7,6 +7,7 @@
 #
 #   serve <yard>
 #   stop <yard>
+#   server-pid <yard>
 #   yard
 #   yards
 #   id <id>
@@ -24,7 +25,8 @@
 #   close <id>
 #
 # serve execs the backend, so that a service manager supervises the real
-# process. wait-text matches its text as a literal within one line of recent
+# process. server-pid prints the process id of a yard's server, or nothing for
+# a yard that is down, and fails where it cannot tell. wait-text matches its text as a literal within one line of recent
 # output, and read prints the visible screen as plain text. yards prints
 # each running yard on a line of its own. list with all also lists each pane
 # berth did not open that runs an agent. status with an empty text clears the
@@ -37,13 +39,13 @@
 # opens next to its opener, or in a view of its own near its opener, rather
 # than in a place of its own.
 #
-# Needs: bash, coreutils, and whatever the adapter needs.
+# Needs: bash, coreutils, ps, and whatever the adapter needs.
 set -euo pipefail
 
 print_usage() {
   cat <<'EOF'
 usage: berth serve <yard>
-       berth stop <yard>
+       berth stop <yard>       (from a multiplexer pane, only a yard that pane started)
        berth yard
        berth yards
        berth id
@@ -94,10 +96,62 @@ fi
 adapter="$(dirname "$(readlink -f "$0")")/berth-$backend"
 [ -x "$adapter" ] || die "there is no adapter for the backend '$backend'."
 
+# Prints the variables that name the multiplexer pane a process runs in, as
+# they stood when the process started. A script that unsets them cannot change
+# what the shell above it started with. macOS has no /proc, so ps prints the
+# environment there.
+pane_of() { # <pid>
+  local entry
+  if [ -d /proc/self ]; then
+    cat "/proc/$1/environ" 2>/dev/null || true
+  else
+    ps -E -ww -o command= -p "$1" 2>/dev/null | tr ' \n' '\0\0' || true
+  fi | while IFS= read -r -d '' entry; do
+    case $entry in HC_TERMINAL_ID=?* | HERDR_PANE_ID=?*) printf '%s\n' "$entry" ;; esac
+  done | sort
+}
+
+# Refuses a stop from a multiplexer pane unless that pane started the yard's
+# server. A test suite stops its own yard with the very command that stops a
+# live one when the suite runs in a seat's shell by mistake, so nothing the
+# caller could say would tell the two apart.
+refuse_a_mistaken_stop() { # <yard>
+  local yard=$1 processes pid parent pane="" own pane_top="" server
+  local -A parent_of=()
+  processes=$(ps -A -o pid=,ppid=) ||
+    die "the yard $yard is left running, because berth cannot read which processes called it."
+  while read -r pid parent; do parent_of[$pid]=$parent; done <<<"$processes"
+
+  pid=$$
+  while [ "$pid" != 0 ]; do
+    own=$(pane_of "$pid")
+    [ -n "$pane" ] || pane=$own
+    [ "$own" = "$pane" ] || break
+    [ -z "$pane" ] || pane_top=$pid
+    pid=${parent_of[$pid]:-0}
+  done
+  [ -n "$pane" ] || return 0
+
+  server=$("$adapter" server-pid "$yard") ||
+    die "the yard $yard is left running, because this stop comes from a multiplexer pane and berth cannot tell whether that pane started the yard."
+  [ -n "$server" ] || return 0
+  pid=$server
+  while [ "$pid" != 0 ]; do
+    [ "$pid" != "$pane_top" ] || return 0
+    pid=${parent_of[$pid]:-0}
+  done
+  die "the yard $yard is left running, because this stop comes from a multiplexer pane that did not start it. Stopping a yard ends every seat in it. A person can stop it from outside every pane, such as through its service manager."
+}
+
 case "$verb" in
-  serve | stop)
+  serve)
     [ $# = 1 ] || usage
-    exec "$adapter" "$verb" "$1"
+    exec "$adapter" serve "$1"
+    ;;
+  stop)
+    [ $# = 1 ] || usage
+    refuse_a_mistaken_stop "$1"
+    exec "$adapter" stop "$1"
     ;;
   open)
     as="" cwd="" label="" focus=no-focus place=apart

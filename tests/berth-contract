@@ -10,7 +10,7 @@
 # BERTH_OPEN_BY_HAND of its own. BERTH_CONTRACT_GAPS may name the cases its
 # backend cannot meet yet, as known_gap says.
 #
-# Needs: bash, coreutils, jq, berth.
+# Needs: bash, coreutils, grep, jq, berth.
 set -uo pipefail
 
 : "${BERTH_BACKEND:?}" "${BERTH_YARD:?}" "${BERTH_OPEN_BY_HAND:?}"
@@ -431,6 +431,53 @@ check "serve brings a yard up" 0 "$(berth list "$served" | jq length)"
 check "serve stays in the foreground" true "$(kill -0 "$serving" 2>/dev/null && echo true || echo false)"
 check "yards lists a yard once it is served" true "$(in_yards "$served")"
 refused "a yard that is being served cannot be served again" berth serve "$served"
+
+# Runs a script in a berth of a yard and waits for it to end. Its output goes
+# to <record>.out and its exit status to <record>.status.
+in_berth() { # <yard> <record> <script>
+  local _
+  # shellcheck disable=SC2016 # the berth's own shell expands it
+  BERTH_YARD=$1 berth open --as independent --cwd "$work" -- \
+    bash -c 'bash -c "$2" >"$1.out" 2>&1; echo $? >"$1.part"; mv "$1.part" "$1.status"' \
+    seat "$work/$2" "$3"
+  for _ in $(seq 1 300); do
+    [ -f "$work/$2.status" ] && break
+    sleep 0.1
+  done
+}
+
+stop_is_refused() { # <what> <record>
+  check "$1: it fails" 1 "$(cat "$work/$2.status" 2>/dev/null)"
+  check "$1: it says the yard is left running" true \
+    "$(grep -qF "the yard $served is left running" "$work/$2.out" && echo true || echo false)"
+  check "$1: the yard is still up" true "$(in_yards "$served")"
+}
+
+# These cases name only yards the suite serves itself, never the one it was
+# given, so a guard that fails costs nothing.
+printf -v stop_served '%q stop %q' "$(command -v berth)" "$served"
+in_berth "$BERTH_YARD" from-another-yard "$stop_served" >/dev/null
+stop_is_refused "a berth stops another yard in use" from-another-yard
+inside=$(in_berth "$served" from-inside "$stop_served")
+stop_is_refused "a berth stops the yard it is in" from-inside
+# A test suite unsets the variables that name its caller's pane, so one that
+# runs in a seat's own shell by mistake does too.
+# shellcheck disable=SC2016 # the berth's own shell expands it
+spilled=$(in_berth "$served" spilled 'unset "${!HC_@}" "${!HERDR_@}" BERTH_ID; '"$stop_served")
+stop_is_refused "a script that unset its pane's variables stops the yard it is in" spilled
+BERTH_YARD=$served berth close "$inside"
+BERTH_YARD=$served berth close "$spilled"
+
+own="$BERTH_YARD-own"
+# shellcheck disable=SC2016 # the berth's own shell expands it
+printf -v serve_and_stop_own '
+  %q serve %q & serving=$!
+  for _ in $(seq 1 100); do %q yards | grep -qxF %q && break; sleep 0.1; done
+  %q stop %q && wait "$serving"' \
+  "$(command -v berth)" "$own" "$(command -v berth)" "$own" "$(command -v berth)" "$own"
+in_berth "$BERTH_YARD" own-yard "$serve_and_stop_own" >/dev/null
+check "a berth stops a yard it is serving itself" 0 "$(cat "$work/own-yard.status" 2>/dev/null)"
+check "that yard is down" false "$(in_yards "$own")"
 
 berth stop "$served"
 check "stop succeeds" 0 "$?"

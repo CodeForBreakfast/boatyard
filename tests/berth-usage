@@ -5,7 +5,7 @@
 #
 # Run it with the path of the berth script, bin/berth, as its argument.
 #
-# Needs: bash, coreutils.
+# Needs: bash, coreutils, ps.
 set -uo pipefail
 
 work=$(mktemp -d)
@@ -85,6 +85,61 @@ passes "yards reaches the adapter" "yards" "${berth[@]}" yards
 
 passes "resumable with no id names the calling berth" "resumable any-berth" "${berth[@]}" resumable
 passes "resumable passes a named berth" "resumable some-berth" "${berth[@]}" resumable some-berth
+
+# An adapter that answers for a yard whose server is the process in
+# server_pid, or for a yard that is down when that is empty. It fails to answer
+# where server_pid_status says so.
+# shellcheck disable=SC2016 # the adapter expands it
+{
+  echo "#!$BASH"
+  echo '[ "$1" != server-pid ] || { echo "$server_pid"; exit "${server_pid_status:-0}"; }'
+  echo "echo \"\$*\" >>'$calls'"
+} >"$work/berth-served"
+chmod +x "$work/berth-served"
+
+# Runs a command as a service manager does, with no pane above it even when
+# the suite itself runs in one.
+# shellcheck disable=SC2329 # passes invokes it
+outside_any_pane() { # <command>...
+  local parent _
+  rm -f "$work/ended"
+  # shellcheck disable=SC2016 # the inner shell expands it
+  (parent=$BASHPID
+    env -u HC_TERMINAL_ID -u HERDR_PANE_ID bash -c '
+    ended=$1 parent=$2; shift 2
+    while kill -0 "$parent" 2>/dev/null; do sleep 0.05; done
+    "$@"; echo "$?" >"$ended.part"; mv "$ended.part" "$ended"' outside "$work/ended" "$parent" "$@" &)
+  for _ in $(seq 1 200); do
+    [ ! -f "$work/ended" ] || return "$(cat "$work/ended")"
+    sleep 0.05
+  done
+  echo "the command run outside any pane did not end."
+  return 1
+}
+
+export server_pid=1
+passes "a stop from no pane reaches the adapter" "stop some-yard" \
+  outside_any_pane env BERTH_BACKEND=served "${berth[@]}" stop some-yard
+for pane in HC_TERMINAL_ID=t1 HERDR_PANE_ID=p1; do
+  refuses "a stop from a pane with $pane, of a yard that pane did not start" \
+    env "$pane" BERTH_BACKEND=served "${berth[@]}" stop some-yard
+done
+err=$(env HC_TERMINAL_ID=t1 BERTH_BACKEND=served "${berth[@]}" stop some-yard 2>&1)
+check "the refusal names the yard and says it is left running" true \
+  "$(case $err in *"the yard some-yard is left running"*) echo true ;; *) echo false ;; esac)"
+refuses "a stop from a pane, where the adapter cannot tell which process serves the yard" \
+  env HC_TERMINAL_ID=t1 server_pid_status=1 BERTH_BACKEND=served "${berth[@]}" stop some-yard
+# shellcheck disable=SC2016 # the inner shell expands it
+refuses "a stop from a script that unset its pane's variables" \
+  env HC_TERMINAL_ID=t1 BERTH_BACKEND=served bash -c '
+    env -u HC_TERMINAL_ID "$@"; status=$?; exit "$status"' seat "${berth[@]}" stop some-yard
+server_pid="" passes "a stop from a pane, of a yard that is down, reaches the adapter" "stop some-yard" \
+  env HC_TERMINAL_ID=t1 BERTH_BACKEND=served "${berth[@]}" stop some-yard
+# shellcheck disable=SC2016 # the inner shell expands it
+passes "a stop from a pane, of a yard that pane started, reaches the adapter" "stop some-yard" \
+  env HC_TERMINAL_ID=t1 BERTH_BACKEND=served bash -c '
+    sleep 60 & server_pid=$!
+    "$@"; kill "$server_pid"' starter "${berth[@]}" stop some-yard
 
 refuses "name refuses a label that starts with a dash" "${berth[@]}" name --verbose
 refuses "name refuses a dashed label for a named berth" "${berth[@]}" name some-berth -x
