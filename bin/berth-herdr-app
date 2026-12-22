@@ -67,14 +67,16 @@ session_variables=(PATH HOME USER LOGNAME LANG LANGUAGE TZ SSH_AUTH_SOCK
 # whatever PATH it is given once the user manager has set up the session, so
 # the user manager's PATH wins over the caller's. The session's PATH may name
 # other builds of hc and herdr-core, so the adapter finds its own on its own
-# PATH.
+# PATH. A terminal the app opens or herdr-core restores as a plain shell has
+# only the core's environment, so the core also gets the home of the yard's
+# window.
 session_environment() {
-  local entry name
+  local entry name window_home
   local -A held=()
   session=()
   while IFS= read -r -d '' entry; do
     name=${entry%%=*}
-    [[ $name =~ ^(SHELL|HC_SESSION)$ ]] && continue
+    [[ $name =~ ^(SHELL|HC_SESSION|HERDR_APP_HOME)$ ]] && continue
     session+=("$entry")
     held[$name]=1
   done < <(manager_environment)
@@ -82,6 +84,8 @@ session_environment() {
     [ -n "${held[$name]+set}" ] || [ -z "${!name+set}" ] || session+=("$name=${!name}")
   done
   session+=("SHELL=$(login_shell)" "HC_SESSION=$yard")
+  window_home=$(existing_window_home)
+  [ -z "$window_home" ] || session+=("HERDR_APP_HOME=$window_home")
 }
 
 in_session() { # <command> <argument>...
@@ -187,8 +191,7 @@ terminal_agent_state() { # <terminal>
 # default window otherwise.
 berth_command() {
   local window_home
-  window_home=$(yard_window_home)
-  [ -d "$window_home" ] || window_home=""
+  window_home=$(existing_window_home)
   # shellcheck disable=SC2016 # the berth's own shell expands it
   berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION OSC7577_TOKEN
     export BERTH_BACKEND=herdr-app BERTH_YARD=$1 BERTH_ID=$HC_TERMINAL_ID
@@ -370,12 +373,25 @@ worker_tab() { # <opener> <space>
 # labels yet, so it is asked again for a while.
 window_wait_seconds=5
 
-# The app picks a window by its home. A yard's own window has the home
-# herdr-app-<yard>, and the default window may show the yard as a machine.
+# The app picks a window by its home. The default yard's window has the home
+# herdr-app, and another yard's own window has herdr-app-<yard>. The default
+# window may also show another yard as a machine.
 app_home=${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app
 
 yard_window_home() {
-  printf '%s\n' "$app_home-$yard"
+  if [ "$yard" = default ]; then
+    printf '%s\n' "$app_home"
+  else
+    printf '%s\n' "$app_home-$yard"
+  fi
+}
+
+# Prints nothing for a yard whose window home does not exist, so that a bare
+# herdr-app command there reaches the default window.
+existing_window_home() {
+  local home
+  home=$(yard_window_home)
+  [ ! -d "$home" ] || printf '%s\n' "$home"
 }
 
 # A berth's HERDR_APP_HOME may name its yard's own window, so only another
@@ -383,8 +399,7 @@ yard_window_home() {
 window_homes() {
   local default=${HERDR_APP_HOME:-$app_home}
   [[ $default != "$app_home"-* ]] || default=$app_home
-  printf '%s\n' "$default"
-  yard_window_home
+  printf '%s\n' "$default" "$(yard_window_home)" | uniq
 }
 
 # Prints the home of the window that shows a berth, and that window's ids for
