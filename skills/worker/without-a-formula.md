@@ -24,4 +24,4 @@ If that push is rejected because the branch is protected, the repo's statement w
    ```
 
    **Don't close the bead, and don't set it `blocked`.** A closed bead tells the steward the work is delivered. While the bead stays open it blocks its dependents, so nothing starts against code that has not landed. The open gate keeps the bead out of `bd ready`, and the merge closes the gate. A bead set `blocked` stays out of `bd ready` even after that.
-3. **Post the pull request's address to the working topic**, then wait for the steward's word as *Finish* in the skill says. The steward watches the pull request from here, and relays any change the reviewers ask for to you as a change bead.
+3. **Post the pull request's address to the working topic**, then wait for the steward's word as *Finish* in the skill says. The steward watches the pull request from here, and relays any change you owe a review to you as a change bead.
