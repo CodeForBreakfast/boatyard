@@ -182,12 +182,18 @@ terminal_agent_state() { # <terminal>
 # bring a berth's program back beside the adapter's own restore if the program
 # reported a resume, which needs the terminal's OSC 7577 token. serve and list
 # take their yard as an argument, so the command names the yard as it is when
-# the berth is started.
+# the berth is started. A bare herdr-app command in the berth reaches the
+# yard's own window where the yard has a home for one, open or not, and the
+# default window otherwise.
 berth_command() {
+  local window_home
+  window_home=$(yard_window_home)
+  [ -d "$window_home" ] || window_home=""
   # shellcheck disable=SC2016 # the berth's own shell expands it
   berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION OSC7577_TOKEN
     export BERTH_BACKEND=herdr-app BERTH_YARD=$1 BERTH_ID=$HC_TERMINAL_ID
-    shift; "$@"; exec "${SHELL:-sh}"' berth "$yard")
+    [ -z "$2" ] || export HERDR_APP_HOME=$2
+    shift 2; "$@"; exec "${SHELL:-sh}"' berth "$yard" "$window_home")
 }
 
 state_dir() {
@@ -379,9 +385,19 @@ window_wait_seconds=5
 
 # The app picks a window by its home. A yard's own window has the home
 # herdr-app-<yard>, and the default window may show the yard as a machine.
+app_home=${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app
+
+yard_window_home() {
+  printf '%s\n' "$app_home-$yard"
+}
+
+# A berth's HERDR_APP_HOME may name its yard's own window, so only another
+# home counts as the default window's.
 window_homes() {
-  local config=${XDG_CONFIG_HOME:-$HOME/.config}
-  printf '%s\n' "${HERDR_APP_HOME:-$config/herdr-app}" "$config/herdr-app-$yard"
+  local default=${HERDR_APP_HOME:-$app_home}
+  [[ $default != "$app_home"-* ]] || default=$app_home
+  printf '%s\n' "$default"
+  yard_window_home
 }
 
 # Prints the home of the window that shows a berth, and that window's ids for

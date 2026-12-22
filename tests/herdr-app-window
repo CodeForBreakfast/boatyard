@@ -12,7 +12,7 @@
 # its own yard, and any yard it shows as a machine, whose ids it prefixes
 # with the machine's name, as the app does.
 #
-# Needs: bash, coreutils, herdr-core, jq, berth.
+# Needs: bash, coreutils, grep, herdr-core, jq, berth.
 set -uo pipefail
 
 : "${BERTH_BACKEND:?}"
@@ -91,14 +91,60 @@ sent() { # <home> <command>
   if calls "$1" | grep -qxF -- "$2"; then echo yes; else echo no; fi
 }
 
-unset BERTH_YARD BERTH_ID
-berth serve "$yard" >"$work/serve.log" 2>&1 &
-serving=$!
+eventually() { # <command>...
+  local _
+  for _ in $(seq 1 300); do
+    "$@" && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# A stand-in for a seat, which records the HERDR_* variables it holds, then
+# names its own pane with a bare herdr-app command. It leaves a session on its
+# terminal, so the adapter starts it again after a restart.
+cat >"$work/seat" <<'EOF'
+export PATH=$HOME/seat:$PATH
+env | grep '^HERDR_' >"$1.env"
+herdr-app do pane.rename --pane "$2p$BERTH_ID" --name bare
+hc label "$HC_TERMINAL_ID" claude.session=s-1 >/dev/null
+echo ran >>"$1.runs"
+EOF
+
+ran() { # <record> <times>
+  [ "$(grep -c . "$1.runs" 2>/dev/null)" = "$2" ]
+}
+
+yard_up() {
+  berth yards | grep -qx "$yard"
+}
+yard_down() {
+  ! yard_up
+}
+
+# The core is started from a herdr pane and from a window that is not the
+# yard's, so it hands each terminal that pane's and that window's variables.
+# A core served straight after a stop can find the yard briefly held, and
+# exits.
+serving=""
 trap 'kill "$serving" 2>/dev/null' EXIT
-for _ in $(seq 1 100); do
-  berth list "$yard" >/dev/null 2>&1 && break
-  sleep 0.1
-done
+serve_yard() {
+  local _
+  for _ in 1 2 3 4 5; do
+    eventually yard_down
+    env HERDR_PANE_ID=w1:p1 HERDR_APP_HOME="$work/elsewhere" HC_SESSION="$yard" \
+      herdr-core serve >>"$work/serve.log" 2>&1 &
+    serving=$!
+    sleep 1
+    ! kill -0 "$serving" 2>/dev/null || { eventually yard_up; return; }
+  done
+  echo "the yard $yard did not come up."
+  cat "$work/serve.log"
+  exit 1
+}
+
+unset BERTH_YARD BERTH_ID
+serve_yard
 
 default_window=$config/herdr-app
 yard_window=$config/herdr-app-$yard
@@ -125,6 +171,12 @@ check "naming the other yard's berth names its own pane" yes \
 check "naming the other yard's berth leaves the default yard's pane alone" no \
   "$(sent "$default_window" "pane.rename --pane p$here --name there again")"
 
+guest=$(BERTH_YARD=$yard berth open --as independent --cwd "$work" -- bash "$work/seat" "$work/guest" far/)
+eventually ran "$work/guest" 1
+check "a bare herdr-app command in a yard with no window of its own reaches the default window" yes \
+  "$(sent "$default_window" "pane.rename --pane far/p$guest --name bare")"
+check "its berth holds no HERDR_* variable" "" "$(cat "$work/guest.env")"
+
 echo "# each yard has a window of its own"
 
 show "$default_window" -:default
@@ -141,6 +193,55 @@ ours=$(BERTH_YARD=default berth open --as independent --cwd "$work" --label ours
 check "a default yard's berth is named in the default window" yes \
   "$(sent "$default_window" "pane.rename --pane p$ours --name ours")"
 check "the other yard's window is sent nothing" "" "$(calls "$yard_window")"
+
+echo "# a bare herdr-app command reaches the window that shows its berth"
+
+show "$default_window" -:default
+show "$yard_window" -:"$yard"
+seat=$(BERTH_YARD=$yard berth open --as independent --cwd "$work" -- bash "$work/seat" "$work/own" "")
+eventually ran "$work/own" 1
+check "a new berth's command reaches its yard's own window" yes \
+  "$(sent "$yard_window" "pane.rename --pane p$seat --name bare")"
+check "the berth holds no other HERDR_* variable" "HERDR_APP_HOME=$yard_window" "$(cat "$work/own.env")"
+
+resident=$(BERTH_YARD=default berth open --as independent --cwd "$work" -- bash "$work/seat" "$work/resident" "")
+eventually ran "$work/resident" 1
+check "a default yard's berth reaches the default window" yes \
+  "$(sent "$default_window" "pane.rename --pane p$resident --name bare")"
+check "and holds no HERDR_* variable" "" "$(cat "$work/resident.env")"
+
+show "$yard_window" -:"$yard"
+berth stop "$yard"
+wait "$serving"
+serve_yard
+berth list "$yard" >/dev/null 2>"$work/restore.err"
+eventually ran "$work/own" 2
+check "a restored berth's command reaches its yard's own window" yes \
+  "$(sent "$yard_window" "pane.rename --pane p$seat --name bare")"
+check "the restored berth holds no other HERDR_* variable" "HERDR_APP_HOME=$yard_window" "$(cat "$work/own.env")"
+
+echo "# only the default window shows a berth that a seat names, and the seat holds its own yard's window"
+
+show "$default_window" -:default far:"$yard"
+close_window "$yard_window"
+cat >"$work/namer" <<EOF
+export PATH=\$HOME/seat:\$PATH
+berth name $seat neighbour
+BERTH_YARD=default berth name $resident resident
+berth open --as independent --cwd $work --label seen --focus -- true >$work/seen
+BERTH_YARD=default berth open --as independent --cwd $work --label away --focus -- true >$work/away
+echo ran >>$work/namer.runs
+EOF
+BERTH_YARD=$yard berth open --as independent --cwd "$work" -- bash "$work/namer" >/dev/null
+eventually ran "$work/namer" 1
+check "it names a berth of its own yard" yes \
+  "$(sent "$default_window" "pane.rename --pane far/p$seat --name neighbour")"
+check "it names a berth of another yard" yes \
+  "$(sent "$default_window" "pane.rename --pane p$resident --name resident")"
+check "it focuses a berth of its own yard" yes \
+  "$(sent "$default_window" "pane.focus --pane far/p$(cat "$work/seen")")"
+check "it focuses a berth of another yard" yes \
+  "$(sent "$default_window" "pane.focus --pane p$(cat "$work/away")")"
 
 echo "# no window shows the yard"
 
