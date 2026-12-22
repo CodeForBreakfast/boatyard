@@ -117,7 +117,7 @@ sign-on --as independent --cwd ~/src/example-app --label "example-app" --focus
 
 To start an effort, type `/boatyard:muster` and describe the work. Once the work is ready to drive, the seat becomes the effort's steward.
 
-When herdr restores its session, it resumes each seat without `sign-on`, so a seat stops at the startup prompt. Have your shell run this in the background in a pane that herdr restores, before the seat starts:
+When herdr restores its session, each seat that `sign-on` started comes back as it was launched, on your current Claude Code and the latest version of its model, and past its startup prompt. herdr needs `berth`, `berth-herdr` and `sign-on` on the `PATH` of its panes for that. A Claude Code that a person started by hand stops at the startup prompt. To get it past, have your shell run this in the background in a pane that herdr restores, before Claude Code starts:
 
 ```sh
 (sign-on --pass-gate &)

@@ -11,7 +11,7 @@ let
   # Each suite runs against a herdr server of its own inside the build
   # sandbox.
   herdrSuite = suite: pkgs.runCommand "berth-${suite}"
-    { nativeBuildInputs = [ berth pkgs.bash pkgs.coreutils pkgs.herdr pkgs.jq ]; } ''
+    { nativeBuildInputs = [ berth sign-on pkgs.bash pkgs.coreutils pkgs.herdr pkgs.jq ]; } ''
     export BERTH_OPEN_BY_HAND=${openByHand}
     bash ${../../tests/with-herdr-yard} bash ${../../tests + "/${suite}"}
     touch $out
@@ -59,6 +59,7 @@ in
     berth-herdr-shell-start = herdrSuite "herdr-shell-start";
     berth-herdr-binary = herdrSuite "herdr-binary";
     berth-herdr-restore = herdrSuite "herdr-restore";
+    berth-herdr-resume = herdrSuite "herdr-resume";
     berth-herdr-status = herdrSuite "herdr-status";
 
     berth-herdr-state = pkgs.runCommand "berth-herdr-state"
@@ -79,7 +80,7 @@ in
         ${../../tests/with-herdr-yard} ${../../tests/berth-contract} ${../../tests/herdr-layout} \
         ${../../tests/herdr-state} ${../../tests/herdr-lost-agent} ${../../tests/herdr-caller} \
         ${../../tests/herdr-shell-start} ${../../tests/herdr-binary} ${../../tests/herdr-session} ${../../tests/herdr-restore} \
-        ${../../tests/herdr-status} ${../../tests/herdr-app-status} \
+        ${../../tests/herdr-resume} ${../../tests/herdr-status} ${../../tests/herdr-app-status} \
         ${../../tests/berth-usage} ${../../tests/herdr-open-by-hand} \
         ${../../bin/berth-herdr-app} ${../../tests/with-herdr-app-yard} ${../../tests/herdr-app-open-by-hand} \
         ${../../tests/herdr-app-caller} ${../../tests/herdr-app-layout} ${../../tests/herdr-app-restore} \

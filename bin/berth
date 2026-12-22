@@ -11,6 +11,7 @@
 #   yards
 #   id <id>
 #   open <independent|worker|tender> <apart|beside|tab> <focus|no-focus> <cwd> <label> <opener> <command>...
+#   resumable <id>
 #   name <id> <label>
 #   status <id> <text>
 #   list <yard> <berths|all>
@@ -48,6 +49,7 @@ usage: berth serve <yard>
        berth id
        berth open --as independent|worker|tender --cwd <dir> [--label <text>] [--focus]
                   [--beside | --tab] -- <command>...
+       berth resumable [<id>]
        berth name [<id>] <label>
        berth status [<id>] <text> | --clear
        berth list [<yard>] [--all]
@@ -179,7 +181,7 @@ case "$verb" in
     done
     exec "$adapter" list "$yard" "$scope"
     ;;
-  read | state | agent-state | close)
+  resumable | read | state | agent-state | close)
     case $# in
       0) exec "$adapter" "$verb" "${BERTH_ID:-}" ;;
       1) exec "$adapter" "$verb" "$1" ;;

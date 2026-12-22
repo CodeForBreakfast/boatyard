@@ -61,7 +61,7 @@ berth=(bash "$work/berth")
 
 prints_usage "berth --help" "${berth[@]}" --help
 prints_usage "berth -h" "${berth[@]}" -h
-for verb in serve stop yard yards id open name status list send-text send-key wait-text read state agent-state close; do
+for verb in serve stop yard yards id open resumable name status list send-text send-key wait-text read state agent-state close; do
   prints_usage "berth $verb --help" "${berth[@]}" "$verb" --help
   prints_usage "berth $verb -h" "${berth[@]}" "$verb" -h
 done
@@ -82,6 +82,9 @@ passes "list passes the caller's yard and berths only" "list  berths" "${berth[@
 passes "list --all before a yard passes both" "list some-yard all" "${berth[@]}" list --all some-yard
 passes "list --all after a yard passes both" "list some-yard all" "${berth[@]}" list some-yard --all
 passes "yards reaches the adapter" "yards" "${berth[@]}" yards
+
+passes "resumable with no id names the calling berth" "resumable any-berth" "${berth[@]}" resumable
+passes "resumable passes a named berth" "resumable some-berth" "${berth[@]}" resumable some-berth
 
 refuses "name refuses a label that starts with a dash" "${berth[@]}" name --verbose
 refuses "name refuses a dashed label for a named berth" "${berth[@]}" name some-berth -x
