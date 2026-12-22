@@ -33,7 +33,7 @@ eventually() { # <command>...
   return 1
 }
 
-# A stand-in for Claude Code shows a startup gate, then records the session
+# A stand-in for Claude Code shows a startup gate and clears it, then records the session
 # id that SESSION names on its terminal as the plugin's mod does, and reports
 # itself at rest. Each start logs what it was started with, and keeps its
 # environment beside the log, numbered for the start. A seat starts with only
@@ -49,6 +49,7 @@ env | sort >"$log.env.$(grep -c '^args=' "$log")"
 echo "$gate"
 read -r reply
 echo "passed${reply:+ $reply}" >>"$log"
+printf '\e[2J\e[H'
 hc label "$HC_TERMINAL_ID" "claude.session=${SESSION:-s-1}" >/dev/null
 printf '\e]7501;:state=idle:app=claude-code\e\\'
 exec sleep 600
@@ -123,6 +124,43 @@ eventually test "$(starts "$work/odd.log")" = 1
 berth send-key "$odd" Enter
 eventually has_session "$odd"
 
+# The host's sign-on names the host's Claude Code command, and the host moves
+# to another version by naming another. Each version logs itself, then stands
+# in for Claude Code as the seat in SEAT_NAME.
+real_sign_on=$(command -v sign-on)
+# shellcheck disable=SC2016 # the scripts it writes expand it
+host_runs() { # <version>
+  printf '#!%s\nexec %q "%s/$SEAT_NAME.log" version=%s "$@"\n' "$BASH" "$work/claude" "$work" "$1" >"$work/claude-$1"
+  printf '#!%s\nexport SIGN_ON_CLAUDE=${SIGN_ON_CLAUDE-%q} SIGN_ON_GATE=%q\nexec %q "$@"\n' \
+    "$BASH" "$work/claude-$1" "$SIGN_ON_GATE" "$real_sign_on" \
+    >"$BERTH_HOST_COMMANDS/sign-on"
+  chmod +x "$work/claude-$1" "$BERTH_HOST_COMMANDS/sign-on"
+}
+host_runs old
+hash -r
+jq -n --arg d "$(cd "$work" && pwd -P)" '.projects[$d].hasTrustDialogAccepted = true' >"$HOME/.claude.json"
+
+secret=an-invented-secret
+signed_on() { # <name> <session> <argument>...
+  SIGN_ON_MIN_MEMORY=0 sign-on --as independent --cwd "$work" --role steward \
+    --env SEAT_NAME="$1" --env SESSION="$2" --env "TOKEN=$secret with spaces" "${@:3}"
+}
+answered_by() { # <session> <model>
+  jq -cn --arg model "$2" '{type: "assistant", isSidechain: false, message: {model: $model}}' \
+    >>"$HOME/.claude/projects/-a-folder/$1.jsonl"
+}
+transcript "$HOME/.claude" s-4
+answered_by s-4 claude-sonnet-5-5
+flagged=$(signed_on flagged s-4 --model sonnet --effort high "a prompt")
+transcript "$HOME/.claude" s-5
+answered_by s-5 claude-opus-5-5
+unflagged=$(signed_on unflagged s-5 --effort low "a prompt")
+transcript "$HOME/.claude" s-6
+answered_by s-6 claude-sonnet-5-5
+answered_by s-6 claude-opus-5-5
+switched=$(signed_on switched s-6 --model sonnet "a prompt")
+unused=$(signed_on unused s-7 --model sonnet --effort high)
+
 viewer() { # <opener>
   BERTH_ID=$1 berth open --as tender --cwd "$work" --label viewer -- \
     bash -c "echo run >>$(printf '%q' "$work/viewer-runs"); exec sleep 600"
@@ -154,16 +192,26 @@ printf 'shell = ["%s", "--rcfile", "%s", "-i"]\n' "$(command -v bash)" "$work/sl
 # herdr pane, so every shell the core restores receives those variables. It
 # names the yard only as the serve's argument, as a service unit does, and
 # makes no berth call once it has served the core, so whatever resumes a seat
-# comes from the serve itself.
+# comes from the serve itself. The serve carries a Claude Code command of its
+# caller's, which is not the one the host launches seats with.
 serving=""
 trap 'kill "$serving" 2>/dev/null; wait "$serving" 2>/dev/null' EXIT
 serve_again() {
   eventually yard_down || return 1
   env -u BERTH_YARD -u HC_SESSION HERDR_PANE_ID=w1:p1 CLAUDE_CODE_CHILD_SESSION=1 \
-    berth serve "$BERTH_YARD" >>"$work/serve.log" 2>&1 &
+    SIGN_ON_CLAUDE="$work/callers-claude" berth serve "$BERTH_YARD" >>"$work/serve.log" 2>&1 &
   serving=$!
   sleep 1
   kill -0 "$serving" 2>/dev/null
+}
+# A seat's sign-on still on its way past a gate asks hc about its berth, and
+# hc starts a core of its own where it finds none. So a restart waits until
+# every seat is past its gate.
+all_passed() { # <times>
+  local name
+  for name in seat fresh elsewhere flagged unflagged switched unused; do
+    [ "$(passed "$work/$name.log")" = "$1" ] || return 1
+  done
 }
 restart() {
   berth stop "$BERTH_YARD"
@@ -173,7 +221,8 @@ restart() {
   kill -0 "$serving" 2>/dev/null || { echo "the core did not come back."; cat "$work/serve.log"; exit 1; }
 }
 
-echo "# herdr-core restarts, and no berth call follows"
+echo "# the host moves to another Claude Code, herdr-core restarts, and no berth call follows"
+host_runs new
 restart
 
 eventually test "$(starts "$work/seat.log")" = 2
@@ -205,6 +254,24 @@ check "a seat whose transcript is in the config folder its command names resumes
   "args=--model m --resume s-3 id=$elsewhere yard=$BERTH_YARD backend=herdr-app seat=none pane=none child=none" \
   "$(grep '^args=' "$work/elsewhere.log" | tail -n 1)"
 
+resumes_as() { # <what> <name> <arguments>
+  eventually test "$(passed "$work/$2.log")" = 2
+  check "$1" "$3" "$(sed -n 's/^args=\(.*\) id=.*/\1/p' "$work/$2.log" | tail -n 1)"
+  check "and it keeps its environment and role" "" \
+    "$(diff <(environment "$work/$2.log" 1) <(environment "$work/$2.log" 2) >/dev/null || echo changed)"
+}
+resumes_as "a seat runs the host's Claude Code of now, on its model family and flags" flagged \
+  "version=new --model sonnet --effort high --resume s-4"
+resumes_as "a seat launched with no model names the family its conversation is on" unflagged \
+  "version=new --effort low --model opus --resume s-5"
+resumes_as "a seat whose conversation moved to another family stays on it" switched \
+  "version=new --model opus --resume s-6"
+resumes_as "a seat whose session has no transcript runs the host's Claude Code of now too" unused \
+  "version=new --model sonnet --effort high"
+check "a seat's role is the one it was launched with" BOATYARD_SEAT_ROLE=steward \
+  "$(grep '^BOATYARD_SEAT_ROLE=' "$work/flagged.log.env.2")"
+check "the serve prints nothing of a seat's environment" 0 "$(grep -c "$secret" "$work/serve.log")"
+
 berth list >/dev/null 2>&1
 sleep 1
 check "a later call does not resume it again" 2 "$(starts "$work/seat.log")"
@@ -218,6 +285,7 @@ eventually test "$(wc -l <"$work/viewer-runs")" = 2
 check "and runs its command again" 2 "$(wc -l <"$work/viewer-runs")"
 
 echo "# herdr-core restarts, and berth calls race the serve"
+eventually all_passed 2
 restart
 
 # The first calls after the restart race the serve and each other to resume
@@ -233,7 +301,24 @@ check "the seat starts once more" 3 "$(starts "$work/seat.log")"
 check "and sign-on gets it past its startup gate once" 3 "$(passed "$work/seat.log")"
 check "and nothing else is typed into it" passed "$(grep '^passed' "$work/seat.log" | tail -n 1)"
 
-for id in "$view" "$odd" "$elsewhere" "$fresh" "$seat"; do
+echo "# herdr-core restarts while the host has no sign-on"
+eventually all_passed 3
+mv "$HOME/seat/systemctl" "$work/systemctl"
+without=$(tr : '\n' <<<"$BERTH_SESSION_PATH" | while read -r dir; do
+  [ -e "$dir/sign-on" ] || printf '%s:' "$dir"
+done)
+printf '#!%s\necho %q\n' "$BASH" "$(jq -cn --arg path "${without%:}" '{PATH: $path}')" >"$HOME/seat/systemctl"
+chmod +x "$HOME/seat/systemctl"
+restart
+eventually yard_up
+check "a berth call says that the seats wait for sign-on" true \
+  "$(berth list 2>&1 >/dev/null | grep -q "restored seats wait" && echo true || echo false)"
+check "and the seat is not started" 3 "$(starts "$work/seat.log")"
+mv "$work/systemctl" "$HOME/seat/systemctl"
+eventually test "$(passed "$work/seat.log")" = 4
+check "the seat starts once the host has sign-on again" 4 "$(starts "$work/seat.log")"
+
+for id in "$flagged" "$unflagged" "$switched" "$unused" "$view" "$odd" "$elsewhere" "$fresh" "$seat"; do
   berth close "$id"
 done
 

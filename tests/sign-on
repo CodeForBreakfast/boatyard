@@ -428,6 +428,58 @@ check "the gate took two Enters and is gone from the screen" false \
   "$(contains "$(berth read "$id")" "$gate")"
 check "and nothing went to the system log" false "$(test -s "$work/logger.out" && echo true || echo false)"
 
+echo "# a launch command made again for a restored seat"
+
+resumable=$work/resumable
+relaunched() { # <session> <word>...
+  printf '%s\0' "${@:2}" | SIGN_ON_CLAUDE=/host/claude-now sign-on --relaunch "$1" | tr '\0' '|'
+}
+conversation() { # <session> <line>...
+  mkdir -p "$resumable/projects/-a-folder"
+  printf '%s\n' "${@:2}" >"$resumable/projects/-a-folder/$1.jsonl"
+}
+answer() { # <model> [<more fields>]
+  jq -cn --arg model "$1" --argjson more "${2:-null}" \
+    '{type: "assistant", isSidechain: false, message: {model: $model}} + $more'
+}
+launch=(env "CLAUDE_CONFIG_DIR=$resumable" BOATYARD_COMPACT_THRESHOLD=70 "NOTE=two words
+and a line" /host/claude-then)
+kept="env|CLAUDE_CONFIG_DIR=$resumable|BOATYARD_COMPACT_THRESHOLD=70|NOTE=two words
+and a line|/host/claude-now"
+
+conversation c-opus "$(answer claude-opus-5-5)"
+check "the host's Claude Code command of now takes the place of the one before, and --resume of the prompt" \
+  "$kept|--effort|high|--model|opus|--resume|c-opus|" \
+  "$(relaunched c-opus "${launch[@]}" --effort high -- "--model of ship")"
+check "a named version gives way to the latest" "$kept|--model|opus|--effort|low|--resume|c-opus|" \
+  "$(relaunched c-opus "${launch[@]}" --model claude-opus-5-5 --effort low)"
+check "a name's suffix stays while the session is on its family" "$kept|--model|opus[1m]|--resume|c-opus|" \
+  "$(relaunched c-opus "${launch[@]}" --model "claude-opus-5-5[1m]")"
+check "the family the session moved to wins over the launch's" "$kept|--model|opus|--resume|c-opus|" \
+  "$(relaunched c-opus "${launch[@]}" --model "sonnet[1m]")"
+
+conversation c-mixed "$(answer claude-opus-5-5)" "$(answer claude-sonnet-5-5 '{"requestedModel": "claude-fable-5-2"}')" \
+  "$(answer claude-haiku-5-5 '{"isSidechain": true}')" "$(answer "<synthetic>")" '{"type": "user"}' '{"type": "assis'
+check "the session's model is the one its own last turn asked for" "$kept|--model|fable|--resume|c-mixed|" \
+  "$(relaunched c-mixed "${launch[@]}")"
+
+conversation c-silent '{"type": "user"}'
+check "a session with no answer keeps the launch's model" "$kept|--model|sonnet|--resume|c-silent|" \
+  "$(relaunched c-silent "${launch[@]}" --model sonnet)"
+check "and names none where the launch named none" "$kept|--resume|c-silent|" "$(relaunched c-silent "${launch[@]}")"
+
+mkdir -p "$resumable/projects/-another-folder"
+answer claude-sonnet-5-5 >"$resumable/projects/-another-folder/c-opus.jsonl"
+touch -d '1 hour ago' "$resumable/projects/-a-folder/c-opus.jsonl"
+check "a session with two transcripts is read from the newest" "$kept|--model|sonnet|--resume|c-opus|" \
+  "$(relaunched c-opus "${launch[@]}")"
+
+check "a session with no transcript starts afresh with its prompt" "$kept|--model|opus|--|a prompt|" \
+  "$(relaunched c-none "${launch[@]}" --model claude-opus-5-5 -- "a prompt")"
+check "and so does a seat with no session" "$kept|--|a prompt|" "$(relaunched "" "${launch[@]}" -- "a prompt")"
+check "a command sign-on did not launch keeps its program" "env|A=1|/own/claude|--resume|c-silent|" \
+  "$(CLAUDE_CONFIG_DIR=$resumable relaunched c-silent env A=1 /own/claude -- "a prompt")"
+
 if [ "$BERTH_BACKEND" = herdr ]; then
   echo "# a seat that herdr resumed"
 
@@ -529,6 +581,16 @@ fails "a role left empty" usage \
   sign-on --as independent --role "" --cwd "$work/project" "$prompt"
 fails "a threshold that is not a whole number" usage \
   sign-on --as independent --cwd "$work/project" --threshold 70% "$prompt"
+refused() { # <what> <word>...
+  local err status
+  err=$(printf '%s\0' "${@:2}" | CLAUDE_CONFIG_DIR=$resumable sign-on --relaunch c-silent 2>&1 >/dev/null) &&
+    status=0 || status=$?
+  check "$1 is refused" 1 "$status"
+  check "and the refusal repeats nothing of the command" false "$(contains "$err" hidden)"
+}
+refused "a command with more after -- than a prompt" env A=hidden claude -- "a hidden prompt" --model sonnet
+refused "a command that names no program" env A=hidden
+fails "--relaunch with no session" usage sign-on --relaunch
 fails "--pass-gate with two berths" usage sign-on --pass-gate one two
 fails "--pass-gate with a launch's flags" usage sign-on --pass-gate --as independent
 

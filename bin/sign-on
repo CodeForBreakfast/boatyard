@@ -26,6 +26,7 @@ usage: sign-on --as independent|worker|tender --cwd <dir> [--label <text>]
                [--add-dir <dir>] [--env <name>=<value>]... [--settings <file>]
                [--threshold <free %>] [<prompt>]
        sign-on --pass-gate [<berth>]
+       sign-on --relaunch <session>
 
 An independent seat starts its own line of work, so it opens apart from its
 caller, where the backend keeps a line of work: in herdr, a workspace of its
@@ -48,6 +49,14 @@ worker and any other seat is one a person works in.
 gate, such as one the multiplexer resumed. With no berth named, it acts on the
 caller's own. It prints nothing, and its failures go to the system log under
 the tag sign-on.
+
+--relaunch reads a seat's launch command from standard input and prints the
+command that brings the seat back on <session>, each word ending in a null.
+The command it prints runs the Claude Code command sign-on launches seats with
+now, on the latest version of the model the session is on, and keeps the rest.
+It resumes the session in place of the prompt, or starts the seat afresh where
+the session has no transcript or is given as an empty word. A resume's last
+word is the session.
 EOF
   exit 2
 }
@@ -103,6 +112,92 @@ pass_gate() {
     done
   fi
 }
+
+# A family's alias is Claude Code's name for its latest version, so a name that
+# holds a version gives way to it. A suffix such as [1m] stays.
+latest_version() { # <model>
+  local versioned='^claude-([a-z]+)-[0-9][^[]*(\[.*\])?$'
+  if [[ $1 =~ $versioned ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Claude Code writes a session's transcript at its first turn, in a folder
+# named for the session's working directory, and moves on to another folder
+# when the session does.
+newest_transcript() { # <config folder> <session>
+  local file newest=""
+  for file in "$1"/projects/*/"$2".jsonl; do
+    [ -e "$file" ] || continue
+    [ -n "$newest" ] && [ ! "$file" -nt "$newest" ] || newest=$file
+  done
+  printf '%s\n' "$newest"
+}
+
+# The model of the session's last answer. A turn that fell back to another
+# model still names the one it asked for. Claude Code marks its own messages
+# with a model in angle brackets, and a killed session can leave half a line.
+session_model() { # <transcript>
+  { tac "$1" || true; } 2>/dev/null | jq -nRr 'first(inputs | fromjson? | objects
+    | select(.type == "assistant" and .isSidechain != true)
+    | .requestedModel // .message.model | strings | select(startswith("<") | not)) // empty' 2>/dev/null || true
+}
+
+# The command holds the seat's environment, secrets included, so no message
+# here repeats any of it.
+relaunch() { # <session>
+  local session=$1 command=() program=0 launched_here="" config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  local word prompt_at model_at="" at transcript model="" resumed_model=""
+  mapfile -d '' -t command
+  word=${command[0]:-}
+  if [ "${word##*/}" = env ]; then
+    for ((program = 1; program < ${#command[@]}; program++)); do
+      word=${command[program]}
+      [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break
+      case $word in
+        CLAUDE_CONFIG_DIR=*) config=${word#*=} ;;
+        BOATYARD_COMPACT_THRESHOLD=*) launched_here=1 ;;
+      esac
+    done
+  fi
+  [ "$program" -lt "${#command[@]}" ] || die "the launch command to bring back names no program."
+  # Only sign-on's own launches are known to run the host's Claude Code.
+  [ -z "$launched_here" ] || command[program]=$claude
+
+  for ((prompt_at = program + 1; prompt_at < ${#command[@]}; prompt_at++)); do
+    [ "${command[prompt_at]}" != -- ] || break
+  done
+  for ((at = program + 1; at + 1 < prompt_at; at++)); do
+    [ "${command[at]}" != --model ] || model_at=$((at + 1))
+  done
+  [ -z "$model_at" ] || model=$(latest_version "${command[model_at]}")
+
+  transcript=$(newest_transcript "$config" "$session")
+  if [ -n "$transcript" ]; then
+    [ $((${#command[@]} - prompt_at)) -le 2 ] ||
+      die "the launch command to bring back has more after -- than a prompt."
+    command=("${command[@]:0:prompt_at}")
+    resumed_model=$(latest_version "$(session_model "$transcript")")
+    # The transcript names no suffix, so the launch's own name stands while
+    # the session is still on its family.
+    [ -z "$resumed_model" ] || [ "${model%%\[*}" = "$resumed_model" ] || model=$resumed_model
+  fi
+  if [ -n "$model_at" ]; then
+    command[model_at]=$model
+  elif [ -n "$model" ]; then
+    command+=(--model "$model")
+  fi
+  [ -z "$transcript" ] || command+=(--resume "$session")
+  printf '%s\0' "${command[@]}"
+}
+
+if [ "${1:-}" = --relaunch ]; then
+  [ $# = 2 ] && [[ $2 != -* ]] || usage
+  relaunch "$2"
+  exit 0
+fi
 
 if [ "${1:-}" = --pass-gate ]; then
   [ $# -le 2 ] && [[ ${2:-} != -* ]] || usage
