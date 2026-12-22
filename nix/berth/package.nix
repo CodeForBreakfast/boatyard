@@ -1,7 +1,7 @@
 # herdr and herdr-core are arguments so that a host can supply its own builds
 # of them. A host can instead name a herdr binary at run time with
 # BERTH_HERDR.
-{ lib, stdenvNoCC, makeWrapper, bash, coreutils, flock, getent, gnugrep, jq, herdr, herdr-core }:
+{ lib, stdenvNoCC, makeWrapper, bash, coreutils, flock, getent, gnugrep, jq, lsof, unixtools, herdr, herdr-core }:
 
 stdenvNoCC.mkDerivation {
   name = "berth";
@@ -21,8 +21,8 @@ stdenvNoCC.mkDerivation {
 
   installPhase = ''
     install -Dm755 -t $out/bin berth berth-herdr berth-herdr-state berth-herdr-app
-    wrapProgram $out/bin/berth --prefix PATH : ${lib.makeBinPath [ coreutils ]}
-    wrapProgram $out/bin/berth-herdr --prefix PATH : ${lib.makeBinPath [ coreutils jq ]} \
+    wrapProgram $out/bin/berth --prefix PATH : ${lib.makeBinPath [ coreutils unixtools.ps ]}
+    wrapProgram $out/bin/berth-herdr --prefix PATH : ${lib.makeBinPath [ coreutils jq lsof ]} \
       --set-default BERTH_HERDR ${herdr}/bin/herdr
     wrapProgram $out/bin/berth-herdr-state --prefix PATH : ${lib.makeBinPath [ jq ]}
     wrapProgram $out/bin/berth-herdr-app --prefix PATH : ${lib.makeBinPath ([ coreutils flock gnugrep jq herdr-core ]

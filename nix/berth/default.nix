@@ -69,7 +69,7 @@ in
     '';
 
     berth-usage = pkgs.runCommand "berth-usage"
-      { nativeBuildInputs = [ pkgs.bash pkgs.coreutils ]; } ''
+      { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.unixtools.ps ]; } ''
       bash ${../../tests/berth-usage} ${../../bin/berth}
       touch $out
     '';

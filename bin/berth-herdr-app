@@ -587,6 +587,12 @@ stop() {
   hc_call server stop >/dev/null
 }
 
+server_pid() { # <yard>
+  yard=$1
+  yard_running "$yard" || return 0
+  hc_call server status | jq -er .pid || die "hc did not report the process of the yard $yard."
+}
+
 # Each session's core keeps a state folder of its own.
 yards() {
   local dir up=()
@@ -729,6 +735,7 @@ case "$verb" in
   serve | stop | open | name | status | list | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
+  server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;
   id) berth_id "$1" ;;
   send-text) send_text "$@" ;;

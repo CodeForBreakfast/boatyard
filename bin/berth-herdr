@@ -7,7 +7,7 @@
 # tokens. herdr drops those when it restores a session, so the adapter keeps
 # a copy of each berth's tokens to put back.
 #
-# Needs: bash, coreutils, herdr, jq, and sign-on to resume an agent.
+# Needs: bash, coreutils, herdr, jq, lsof, and sign-on to resume an agent.
 set -euo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
@@ -416,6 +416,16 @@ stop() {
   herdr_call server stop >/dev/null
 }
 
+# herdr does not report its server's process id, so the adapter finds the
+# process that holds the session's socket.
+server_pid() { # <yard>
+  local socket
+  yard=$1
+  yard_running || return 0
+  socket=$(herdr_call status server --json | jq -r '.socket // empty')
+  lsof -t -- "$socket" || die "no process was found holding the socket of the yard $yard."
+}
+
 send_text() {
   local id
   id=$(berth_id "$1")
@@ -546,6 +556,7 @@ shift
 case "$verb" in
   serve | stop | open | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
   resume-command) resume_command "$@" ;;
+  server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;
   id) berth_id "$1" ;;
   send-text) send_text "$@" ;;
