@@ -122,18 +122,15 @@ yard_down() {
   ! yard_up
 }
 
-# The core is started from a herdr pane and from a window that is not the
-# yard's, so it hands each terminal that pane's and that window's variables.
 # A core served straight after a stop can find the yard briefly held, and
 # exits.
 serving=""
 trap 'kill "$serving" 2>/dev/null' EXIT
-serve_yard() {
+serve_with() { # <command>...
   local _
   for _ in 1 2 3 4 5; do
     eventually yard_down
-    env HERDR_PANE_ID=w1:p1 HERDR_APP_HOME="$work/elsewhere" HC_SESSION="$yard" \
-      herdr-core serve >>"$work/serve.log" 2>&1 &
+    "$@" >>"$work/serve.log" 2>&1 &
     serving=$!
     sleep 1
     ! kill -0 "$serving" 2>/dev/null || { eventually yard_up; return; }
@@ -141,6 +138,12 @@ serve_yard() {
   echo "the yard $yard did not come up."
   cat "$work/serve.log"
   exit 1
+}
+
+# The core is started from a herdr pane and from a window that is not the
+# yard's, so it hands each terminal that pane's and that window's variables.
+serve_yard() {
+  serve_with env HERDR_PANE_ID=w1:p1 HERDR_APP_HOME="$work/elsewhere" HC_SESSION="$yard" herdr-core serve
 }
 
 unset BERTH_YARD BERTH_ID
@@ -208,7 +211,7 @@ resident=$(BERTH_YARD=default berth open --as independent --cwd "$work" -- bash 
 eventually ran "$work/resident" 1
 check "a default yard's berth reaches the default window" yes \
   "$(sent "$default_window" "pane.rename --pane p$resident --name bare")"
-check "and holds no HERDR_* variable" "" "$(cat "$work/resident.env")"
+check "and holds no other HERDR_* variable" "HERDR_APP_HOME=$default_window" "$(cat "$work/resident.env")"
 
 show "$yard_window" -:"$yard"
 berth stop "$yard"
@@ -254,6 +257,62 @@ check "it waits on no window" true "$([ $((SECONDS - start)) -lt 3 ] && echo tru
 
 berth stop "$yard"
 wait "$serving"
+
+echo "# every terminal of a yard that berth serves carries the home of the yard's window"
+
+# The user manager holds a window's home too, as it does once a terminal has
+# imported its environment there.
+user_manager=$("$HOME/seat/systemctl" | jq -c --arg home "$work/elsewhere" '. + {HERDR_APP_HOME: $home}')
+printf '#!%s\necho %q\n' "$(command -v bash)" "$user_manager" >"$HOME/seat/systemctl"
+
+serve_through_berth() {
+  serve_with env HERDR_PANE_ID=w1:p1 HERDR_APP_HOME="$work/elsewhere" berth serve "$yard"
+}
+
+in_yard() { # <hc command> <argument>...
+  env -u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID HC_SESSION="$yard" hc "$1" --json "${@:2}"
+}
+
+# Types into a terminal's shell, as a person would, to record the HERDR_*
+# variables it holds.
+record_shell() { # <terminal> <record>
+  in_yard send -- "$1" "env | grep '^HERDR_' >$2.env; echo ran >>$2.runs" >/dev/null
+}
+
+carries() { # <what> <HERDR_* variables>
+  local record=$work/$yard plain berth
+  serve_through_berth
+  plain=$(in_yard run --bg --keep --no-parent --no-notify --cwd "$work" | jq -r .address)
+  record_shell "$plain" "$record.plain"
+  eventually ran "$record.plain" 1
+  check "a plain terminal in $1" "$2" "$(cat "$record.plain.env")"
+  berth=$(BERTH_YARD=$yard berth open --as independent --cwd "$work" -- bash "$work/seat" "$record.berth" "")
+  eventually ran "$record.berth" 1
+  check "a berth in $1" "$2" "$(cat "$record.berth.env")"
+
+  berth stop "$yard"
+  wait "$serving"
+  serve_through_berth
+  eventually ran "$record.berth" 2
+  check "a restored berth in $1" "$2" "$(cat "$record.berth.env")"
+  record_shell "$plain" "$record.plain"
+  eventually ran "$record.plain" 2
+  check "a restored plain terminal in $1" "$2" "$(cat "$record.plain.env")"
+  BERTH_YARD=$yard berth close "$berth"
+  berth stop "$yard"
+  wait "$serving"
+}
+
+yard=windowed
+mkdir -p "$config/herdr-app-windowed"
+carries "a yard with its own window" "HERDR_APP_HOME=$config/herdr-app-windowed"
+
+yard=windowless
+carries "a yard with no window of its own" ""
+
+yard=default
+berth stop default
+carries "the default yard" "HERDR_APP_HOME=$default_window"
 trap - EXIT
 
 echo
@@ -261,4 +320,4 @@ if [ "$failures" -gt 0 ]; then
   echo "$failures failed."
   exit 1
 fi
-echo "A berth is named and focused in the window that shows its yard."
+echo "A berth is named and focused in the window that shows its yard, and every terminal carries that window's home."
