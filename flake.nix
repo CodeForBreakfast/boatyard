@@ -4,9 +4,8 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    # bd builds against the nixpkgs beads locked for itself, so there is no
-    # `follows` here. A bd on a schema other than its server's cannot read it,
-    # so treat this pin as a schema decision, not a version bump.
+    # The bd the checks run. It builds against the nixpkgs beads locked for
+    # itself, so there is no `follows` here.
     beads.url = "github:gastownhall/beads/v1.3.4";
   };
 
@@ -345,6 +344,50 @@ and a second line"
           conventionalSubject
         ];
 
+        # A bd the maintainer shell carried would shadow the one the machine
+        # installs.
+        maintainerShellTest = pkgs.runCommand "maintainer-shell-test"
+          { inherit (maintainerShell) buildInputs; } ''
+          if bd="$(command -v bd)"; then
+            echo "FAIL: the maintainer shell supplies its own bd: $bd"
+            exit 1
+          fi
+          touch $out
+        '';
+
+        # The default shell pointed at this repo's tracker. Select it with an
+        # untracked `.envrc.local` containing `devshell=maintainer`.
+        maintainerShell = pkgs.mkShell {
+          buildInputs = tools;
+
+          shellHook = ''
+            # `.beads/` and `.env.local` live in the main checkout only, so a
+            # worktree reads both from there.
+            main_checkout="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+
+            # Setting this at all is also what stops a bare bd from inheriting
+            # another project's BEADS_DIR.
+            export BEADS_DIR="$main_checkout/.beads"
+
+            # bd's smart remote-migrate gate can migrate a shared server as a
+            # side effect of opening it. The server is migrated on purpose, by
+            # `bd migrate schema`, which works with the gate off.
+            export BD_SMART_GATE=0
+
+            echo "⚓ boatyard maintainer shell" >&2
+            # The path too, because two builds of bd can print one version.
+            echo "beads: $(bd --version) ($(command -v bd))" >&2
+
+            if [ -f "$main_checkout/.env.local" ]; then
+              set -a
+              source "$main_checkout/.env.local"
+              set +a
+            else
+              echo "no .env.local, so bd cannot authenticate" >&2
+            fi
+          '';
+        };
+
         # Each directory under nix/ is one component, whose default.nix takes
         # pkgs and returns its own packages and checks.
         components = map
@@ -364,39 +407,7 @@ and a second line"
           '';
         };
 
-        # The default shell plus `bd`. Select it with an untracked
-        # `.envrc.local` containing `devshell=maintainer`.
-        devShells.maintainer = pkgs.mkShell {
-          buildInputs = tools ++ [ beads.packages.${system}.bd ];
-
-          shellHook = ''
-            # `.beads/` and `.env.local` live in the main checkout only, so a
-            # worktree reads both from there.
-            main_checkout="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
-
-            # Setting this at all is also what stops a bare bd from inheriting
-            # another project's BEADS_DIR.
-            export BEADS_DIR="$main_checkout/.beads"
-
-            # bd's smart remote-migrate gate can migrate a shared server as a
-            # side effect of opening it. The server is migrated on purpose, by
-            # `bd migrate schema`, which works with the gate off.
-            export BD_SMART_GATE=0
-
-            echo "⚓ boatyard maintainer shell" >&2
-            # Where bd resolved from, because a version alone cannot tell this
-            # shell's bd from PATH's.
-            echo "beads: $(bd --version) ($(command -v bd))" >&2
-
-            if [ -f "$main_checkout/.env.local" ]; then
-              set -a
-              source "$main_checkout/.env.local"
-              set +a
-            else
-              echo "no .env.local, so bd cannot authenticate" >&2
-            fi
-          '';
-        };
+        devShells.maintainer = maintainerShell;
 
         packages = componentOutputs "packages" // {
           conventional-subject = conventionalSubject;
@@ -409,6 +420,7 @@ and a second line"
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
           muster-go-ahead-test = musterGoAheadTest;
+          maintainer-shell-test = maintainerShellTest;
         };
       }
     );
