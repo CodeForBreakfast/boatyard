@@ -30,6 +30,10 @@ to be cleaned up after it. heavy-slot exits with the job's own status.
 passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
 and tries again a little later. Any higher status stops the job, because
 the test itself is broken.
+Of the jobs that wait for room, the first that asked and fits starts first. A
+job with the same --when test as an earlier one, word for word, waits behind
+it. One with another test lets the earlier jobs test the host again when its
+own test passes, and goes ahead where theirs fail and its own passes again.
 --alone waits until no other heavy job runs, and lets none start beside it.
 Later jobs wait behind it. Where its --when test exits 1, it keeps the slots
 empty and tries again at once, for up to 5 minutes. Then it lets later jobs go
@@ -198,11 +202,12 @@ sub slots {
 }
 
 sub describe {
-    my ($job) = @_;
+    my ($job, @current) = @_;
     my $command = join ' ', @{ $job->{command} };
     $command =~ s/\s+/ /g;
     my ($doing, $since) = $job->{started} ? ('running', $job->{taken})
-        : $job->{tries_again} ? ('waiting for room on the host', $job->{asked})
+        : (grep { $_->{tries_again} || $_->{found_room} } $job, jobs_it_waits_behind($job, @current))
+            ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
         : ('waiting', $job->{asked});
     return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
@@ -212,13 +217,14 @@ sub describe {
 # --- Running a job -----------------------------------------------------------
 
 sub join_queue {
-    my ($alone, @command) = @_;
+    my ($alone, $test, @command) = @_;
     return locked(sub {
         my $asked = time;
         my $job = {
             id => sprintf('%017.6f-%d', $asked, $$),
             asked => $asked,
             alone => $alone,
+            test => $test,
             command => \@command,
             cwd => getcwd() // '',
             berth => $ENV{BERTH_ID},
@@ -235,8 +241,48 @@ sub join_queue {
 sub is_there { return time - last_seen($_[0]) < 10 }
 
 sub is_waiting {
-    my ($job) = @_;
-    return !$job->{taken} && is_there($job) && time >= ($job->{tries_again} // 0);
+    my ($job, @current) = @_;
+    return !$job->{taken} && is_there($job)
+        && !jobs_it_waits_behind($job, @current)
+        && (time >= ($job->{tries_again} // 0) || is_called($job, @current));
+}
+
+sub is_ordinary_with_test { return !$_[0]{alone} && defined $_[0]{test} }
+
+sub asked_before { return $_[0]{id} lt $_[1]{id} }
+
+sub not_started { return grep { !$_->{started} && is_there($_) } @_ }
+
+# The same test needs the same room, so where the earlier job does not fit,
+# neither does this one.
+sub jobs_it_waits_behind {
+    my ($job, @current) = @_;
+    return unless is_ordinary_with_test($job);
+    return grep {
+        is_ordinary_with_test($_) && $_->{test} eq $job->{test} && asked_before($_, $job)
+    } not_started(@current);
+}
+
+# Two tests can differ and still need the same room, as where both find too
+# little idle CPU. So a job that finds room lets each earlier job look first.
+sub looks_before {
+    my ($earlier, $finder) = @_;
+    return $finder->{found_room}
+        && is_ordinary_with_test($earlier)
+        && asked_before($earlier, $finder)
+        && ($earlier->{failed} // 0) < $finder->{found_room};
+}
+
+sub is_called {
+    my ($job, @current) = @_;
+    return grep { looks_before($job, $_) } not_started(@current);
+}
+
+sub calls_earlier_jobs {
+    my ($job, @current) = @_;
+    return grep {
+        looks_before($_, $job) && !jobs_it_waits_behind($_, @current)
+    } not_started(@current);
 }
 
 sub holds_slot {
@@ -257,7 +303,7 @@ sub take_slot {
         if (-e file_of($job)) { seen($job) }
         else { save($job) }
         my @current = current_jobs();
-        my ($next) = grep { is_waiting($_) } @current;
+        my ($next) = grep { is_waiting($_, @current) } @current;
         if (!$next || $next->{id} ne $job->{id} || !has_free_slot($job, @current)) {
             delete $job->{first_check};
             return;
@@ -271,7 +317,7 @@ sub take_slot {
 sub wait_for_slot {
     my ($job) = @_;
     until (take_slot($job)) {
-        say_once('waiting for a slot. heavy-slot --list shows who holds them.')
+        say_once('waiting for a slot. heavy-slot --list shows what each job waits for.')
             unless $job->{tries_again};
         sleep 1;
     }
@@ -307,10 +353,15 @@ sub host_has_room {
     my $passed = passes($job, $test);
     my $starts = locked(sub {
         delete $job->{checking};
+        my @current = current_jobs();
+        $job->{found_room} //= time if $passed;
         # Another job may have started if this one was stopped during its test.
-        my $starts = $passed && has_free_slot($job, current_jobs());
+        my $starts = $passed && has_free_slot($job, @current)
+            && !calls_earlier_jobs($job, @current);
         delete $job->{taken} unless $starts;
         if (!$passed) {
+            $job->{failed} = time;
+            delete $job->{found_room};
             my $gives_way = gives_way($job);
             delete $job->{first_check} if $gives_way;
             $job->{tries_again} = time + ($gives_way ? 15 : 0);
@@ -444,7 +495,7 @@ while (@ARGV && $ARGV[0] =~ /^-/) {
     elsif ($option eq '--when' && @ARGV) { $test = shift @ARGV }
     elsif ($option eq '--list' && !@ARGV) {
         my @current = locked(\&current_jobs);
-        print slots(), " slots\n", map { describe($_) . "\n" } @current;
+        print slots(), " slots\n", map { describe($_, @current) . "\n" } @current;
         exit 0;
     }
     elsif ($option eq '--history' && !@ARGV) {
@@ -461,6 +512,6 @@ if (inside_a_job()) {
     become(@ARGV);
 }
 
-my $job = join_queue($alone, @ARGV);
+my $job = join_queue($alone, $test, @ARGV);
 do { wait_for_slot($job) } until !defined $test || host_has_room($job, $test);
 exit finish($job, start($job, @ARGV));

@@ -75,6 +75,9 @@ finish() { touch "$work/$1.finish"; }
 kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
 said() { grep -q "$2" "$work/$1.said" 2>/dev/null; }
 waits() { heavy-slot --list | grep -q "^waiting .*/project-$1\$"; }
+waits_for_room() { heavy-slot --list | grep -q "^waiting for room on the host .*/project-$1\$"; }
+which_run() { local name; for name in "$@"; do ! running "$name" || echo "$name"; done; }
+somebody_runs() { [ -n "$(which_run "$@")" ]; }
 holding() { heavy-slot --list | grep -c '^running '; }
 somebody_holds() { [ "$(holding)" = 1 ]; }
 nobody_holds() { [ "$(holding)" = 0 ]; }
@@ -207,6 +210,110 @@ soon "a check that is broken inside stops the job too" ended "$broken"
 kill "$broken" 2>/dev/null
 wait "$broken"
 check "and its status says so" 2 "$?"
+
+echo "# jobs with the same check, on a host with no room"
+echo 1 > "$config"
+rm "$work/room"
+room="[ -e '$work/room' ]"
+ask first --when "$room"
+soon "the first job's check fails" said first 'no room'
+ask second --when "$room"
+soon "a later job with the same check waits for room too" waits_for_room second
+ask smaller --when "[ -e '$work/little-room' ] || $room"
+soon "a later job with another check waits for room" said smaller 'no room'
+touch "$work/little-room"
+soon "it goes ahead once its own check passes" running smaller
+check "and the earlier jobs still wait" "" "$(which_run first second)"
+finish smaller
+wait "$(asker smaller)"
+rm "$work/little-room"
+finish first
+finish second
+touch "$work/room"
+wait "$(asker first)" "$(asker second)"
+rm "$work/room"
+
+echo "# a host that gets room just as another job asks"
+ask early --when "$room"
+soon "the first job's check fails" said early 'no room'
+ask middle --when "$room"
+soon "a later job with the same check waits for room too" waits_for_room middle
+touch "$work/room"
+ask last --when "$room"
+soon "a job starts" somebody_runs early middle last
+check "it is the first that asked" early "$(which_run early middle last)"
+finish early
+soon "then another starts" somebody_runs middle last
+check "it is the second that asked" middle "$(which_run middle last)"
+finish middle
+soon "then the last" running last
+finish last
+wait "$(asker early)" "$(asker middle)" "$(asker last)"
+rm "$work/room"
+
+echo "# the same, where the later job's check is another one"
+ask older --when "$room"
+soon "the older job's check fails" said older 'no room'
+touch "$work/room"
+ask newer --when "$room && true"
+soon "a job starts" somebody_runs older newer
+check "it is the older" older "$(which_run older newer)"
+finish older
+soon "then the newer starts" running newer
+finish newer
+wait "$(asker older)" "$(asker newer)"
+rm "$work/room"
+
+echo "# a job killed or stopped while it waits for room"
+ask gone --when "$room"
+soon "its check fails" said gone 'no room'
+ask halted --when "$room"
+ask follower --when "$room"
+soon "a job with the same check waits behind it" waits_for_room halted
+soon "and so does another" waits_for_room follower
+kill -9 "$(asker gone)"
+wait "$(asker gone)" 2>/dev/null
+soon "the next job checks the host when the first is killed" said halted 'no room'
+kill -STOP "$(asker halted)"
+touch "$work/room"
+soon "the last job starts while the one before it is stopped" running follower
+kill -CONT "$(asker halted)"
+finish follower
+soon "and the stopped one starts once it goes on" running halted
+finish halted
+wait "$(asker halted)" "$(asker follower)"
+rm "$work/room"
+
+echo "# a waiting job that does not say what its check is"
+ask silent --when "$room"
+soon "its check fails" said silent 'no room'
+kill -STOP "$(asker silent)"
+record=$(grep -l 'project-silent"' "$HOME"/.local/state/boatyard/heavy-slot/jobs/*.json)
+rewrite_record() { # <jq filter>
+  jq -c "$1" "$record" > "$work/record" && cp "$work/record" "$record"
+}
+rewrite_record 'with_entries(select(.key | IN("id", "asked", "alone", "command", "cwd", "berth", "session", "process", "tries_again"))) | .tries_again = now + 3600'
+while sleep 0.5; do touch -c "$record"; done &
+toucher=$!
+soon "it is listed" waits_for_room silent
+ask talker --when true
+soon "a later job does not wait for it to check the host" running talker
+finish talker
+wait "$(asker talker)"
+rewrite_record '.tries_again = 0'
+ask listener --when true
+soon "it keeps its place, so a later job waits" waits listener
+holds "and goes on waiting" stays_waiting listener
+kill "$toucher"
+wait "$toucher" 2>/dev/null
+touch "$work/room"
+kill -CONT "$(asker silent)"
+soon "it starts first" running silent
+finish silent
+soon "and then the later job" running listener
+finish listener
+wait "$(asker silent)" "$(asker listener)"
+rm "$work/room" "$config"
 
 echo "# a job that must run alone, on a host with no room for it"
 ask lone --alone --when "$quiet"
