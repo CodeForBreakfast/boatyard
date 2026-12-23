@@ -75,9 +75,11 @@ finish() { touch "$work/$1.finish"; }
 kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
 waits() { heavy-slot --list | grep -q "^waiting .*/project-$1\$"; }
 holding() { heavy-slot --list | grep -c '^running '; }
+somebody_holds() { [ "$(holding)" = 1 ]; }
 nobody_holds() { [ "$(holding)" = 0 ]; }
 history_of() { heavy-slot --history | jq -c --arg cwd "project-$1" 'select(.cwd | endswith($cwd))'; }
 in_history() { [ -n "$(history_of "$1")" ]; }
+ended() { ! kill -0 "$1" 2>/dev/null; }
 stays_waiting() { sleep 2.5; ! running "$1" && waits "$1"; }
 
 echo "# two slots where nothing is configured, shared across projects"
@@ -177,17 +179,29 @@ soon "and then starts" running ten
 finish ten
 wait "$(asker eight)" "$(asker nine)" "$(asker ten)"
 
-echo "# a check of the host after the slot is taken"
+echo "# a check of the host before the job starts"
+echo 1 > "$config"
 ask eleven --when "[ -e '$work/room' ]"
-sleep 2
-holds "the job does not start while the check fails" [ ! -e "$work/eleven.pid" ]
-check "but it holds its slot" 1 "$(holding)"
+soon "a job whose check fails waits" waits eleven
+ask later
+soon "a later job goes ahead of it" running later
 touch "$work/room"
-soon "the job starts once the check passes" running eleven
+holds "it takes no second slot when its check would pass" stays_waiting eleven
+finish later
+soon "and starts once a slot is free and the check passes" running eleven
 finish eleven
-wait "$(asker eleven)"
+wait "$(asker eleven)" "$(asker later)"
+check "its wait for the host counts as waiting" true "$(history_of eleven | jq '.waited_seconds >= 2.5')"
+check "it says what it waits for" 1 "$(grep -c 'no room' "$work/eleven.said")"
+rm "$config"
 heavy-slot --when no-such-check true 2>/dev/null
 check "a check that cannot run stops the job" 2 "$?"
+heavy-slot --when "[ \"\$(no-such-check)\" -ge 20 ]" true 2>/dev/null &
+broken=$!
+soon "a check that is broken inside stops the job too" ended "$broken"
+kill "$broken" 2>/dev/null
+wait "$broken"
+check "and its status says so" 2 "$?"
 
 echo "# a job that gives up its place"
 ask twelve
@@ -208,6 +222,48 @@ finish thirteen
 finish fifteen
 wait "$(asker twelve)" "$(asker thirteen)" "$(asker fifteen)"
 
+echo "# a waiting job that stands still"
+echo 1 > "$config"
+ask seventeen
+soon "a job starts" running seventeen
+ask eighteen
+soon "a job waits" waits eighteen
+ask nineteen
+soon "another waits behind it" waits nineteen
+kill -STOP "$(asker eighteen)"
+finish seventeen
+soon "the one behind starts while the first is stopped" running nineteen
+kill -CONT "$(asker eighteen)"
+finish nineteen
+soon "and the first starts once it goes on" running eighteen
+finish eighteen
+wait "$(asker seventeen)" "$(asker eighteen)" "$(asker nineteen)"
+
+echo "# records that are damaged, lost or cannot be written"
+state="$HOME/.local/state/boatyard/heavy-slot"
+: > "$state/jobs/0-damaged.json"
+check "a damaged record is reported" 1 "$(heavy-slot true 2>&1 | grep -c 'damaged')"
+check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
+rm -f "$state/jobs/0-damaged.json"
+ask twenty
+soon "a job starts" running twenty
+ask twenty-one
+soon "a job waits" waits twenty-one
+rm "$(grep -l 'project-twenty-one"' "$state"/jobs/*.json)"
+finish twenty
+soon "a waiting job whose record is lost still starts" running twenty-one
+finish twenty-one
+wait "$(asker twenty)"
+mv "$state/history.jsonl" "$work/history.jsonl"
+mkdir "$state/history.jsonl"
+heavy-slot sh -c 'exit 7' 2>"$work/unwritten.said"
+check "a job passes on its status where the history cannot be written" 7 "$?"
+holds "and the loss is reported" grep -q history "$work/unwritten.said"
+check "and the slot is free" 0 "$(holding 2>/dev/null)"
+rmdir "$state/history.jsonl"
+mv "$work/history.jsonl" "$state/history.jsonl"
+rm "$config"
+
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"
@@ -215,6 +271,8 @@ check "the job's output is passed on, and nothing is added" "hello there" "$(hea
 check "the job reads the caller's input" "from here" "$(echo 'from here' | heavy-slot cat)"
 heavy-slot no-such-command 2>/dev/null
 check "a command that is not there is reported" 127 "$?"
+heavy-slot heavy-slot no-such-command 2>/dev/null
+check "and so it is inside a job" 127 "$?"
 heavy-slot 2>/dev/null
 check "no command is a misuse" 2 "$?"
 ask sixteen
@@ -222,6 +280,15 @@ soon "a job starts" running sixteen
 kill -TERM "$(asker sixteen)"
 wait "$(asker sixteen)"
 check "a signal to the command reaches the job" 143 "$?"
+check "and the slot is free" 0 "$(holding)"
+# The shell ignores a request to quit, and so does what it starts in the
+# background.
+(ulimit -c 0 && exec perl -e '$SIG{QUIT} = "DEFAULT"; exec @ARGV' heavy-slot sleep 60) &
+asked_quits=$!
+soon "a job starts" somebody_holds
+kill -QUIT "$asked_quits"
+wait "$asked_quits"
+check "a request to quit reaches the job" 131 "$?"
 check "and the slot is free" 0 "$(holding)"
 echo 1 > "$config"
 check "a job inside a job shares its slot" inner "$(heavy-slot heavy-slot echo inner)"

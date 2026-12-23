@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""heavy-slot at a terminal, under a shell with job control.
+
+A job has a process group of its own, so heavy-slot has to pass the terminal
+to it and back. See docs/design.md, "Heavy-job slots".
+
+Run it with heavy-slot on the path. It keeps its slots in a throwaway home.
+
+Needs: python3, bash, heavy-slot.
+"""
+import os
+import pty
+import select
+import signal
+import sys
+import tempfile
+import time
+
+home = tempfile.TemporaryDirectory()
+shell, terminal = pty.fork()
+if shell == 0:
+    for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "HEAVY_SLOT_JOB"):
+        os.environ.pop(name, None)
+    os.environ.update(HOME=home.name, PS1="ready> ", TERM="dumb")
+    os.execvp("bash", ["bash", "--norc", "--noprofile", "-i"])
+
+screen = ""
+
+
+def types(text):
+    return lambda: os.write(terminal, text.encode())
+
+
+def sees(text):
+    """Reads on until the text shows, and drops all up to its end."""
+
+    def step():
+        global screen
+        end = time.time() + 20
+        while text not in screen:
+            left = end - time.time()
+            if left <= 0 or not select.select([terminal], [], [], left)[0]:
+                return False
+            screen += os.read(terminal, 4096).decode(errors="replace")
+        screen = screen.split(text, 1)[1]
+        return True
+
+    return step
+
+
+def pauses():
+    time.sleep(2)
+    return True
+
+
+def check(what, *steps):
+    for step in steps:
+        if not step():
+            print(f"FAIL: {what}. The screen then held {screen!r}")
+            os.kill(shell, signal.SIGKILL)
+            sys.exit(1)
+    print(f"ok: {what}")
+
+
+# What is typed shows on the screen too, so the quotes in "u''p" keep it from
+# looking like what the job prints.
+asks = "heavy-slot bash -c \"echo u''p; read line; echo got-\\$line\""
+prompt = sees("ready> ")
+
+check("the shell is up", prompt)
+check("a job reads what is typed",
+      types(asks + "\n"), sees("up"), types("one\n"), sees("got-one"), prompt)
+check("Ctrl-Z gives the shell back",
+      types(asks + "\n"), sees("up"), types("\x1a"), prompt)
+check("and fg goes on with the job",
+      types("fg\n"), pauses, types("two\n"), sees("got-two"), prompt)
+check("a job that reads in the background goes on after fg",
+      types(asks + " &\n"), sees("up"), pauses,
+      types("fg\n"), pauses, types("three\n"), sees("got-three"), prompt)
+check("the end of a pipeline reads what is typed while the job runs",
+      types("heavy-slot sleep 5 | { read line </dev/tty; echo got-$line; }\n"),
+      pauses, types("four\n"), sees("got-four"), prompt)
+check("Ctrl-C ends the script around the job too",
+      types("bash -c 'for n in 1 2; do heavy-slot sleep 60; echo aft\"\"er; done'\n"),
+      pauses, types("\x03"), prompt, lambda: "after" not in screen)
+types("exit\n")()
+print("all passed")

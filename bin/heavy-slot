@@ -26,8 +26,10 @@ it in the background where your tools limit how long a command may take.
 The job keeps its slot for as long as any process of it runs, and nothing has
 to be cleaned up after it. heavy-slot exits with the job's own status.
 
---when runs a shell test once the slot is taken, and again every few seconds
-until it passes. Only then does the job start.
+--when runs a shell test once the job has a slot, and starts the job where it
+passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
+and tries again a little later. Any higher status stops the job, because
+the test itself is broken.
 --alone waits until no other heavy job runs, and lets none start beside it.
 
 --list prints the jobs that run and wait now. --history prints a line of JSON
@@ -47,6 +49,12 @@ my $json = JSON::PP->new->canonical;
 sub refuse {
     print STDERR "heavy-slot: $_[0]\n";
     exit 2;
+}
+
+sub say_once {
+    my ($text) = @_;
+    our %said;
+    print STDERR "heavy-slot: $text\n" unless $said{$text}++;
 }
 
 sub misuse {
@@ -84,8 +92,11 @@ sub ps_start_of {
 
 sub process {
     my ($pid) = @_;
-    return { pid => $pid, start => start_of($pid) };
+    my $start = start_of($pid) // refuse("cannot read when process $pid started");
+    return { pid => $pid, start => $start };
 }
+
+sub exists_now { return kill(0, $_[0]) || $!{EPERM} }
 
 # A job runs in a process group of its own, which lasts while any process in it
 # does. The system gives no new process the id of a group that still exists.
@@ -93,9 +104,10 @@ sub is_running {
     my ($job) = @_;
     my $process = $job->{process};
     my $start = start_of($process->{pid});
-    return $start eq ($process->{start} // '') if defined $start;
-    return 0 unless $job->{started};
-    return kill(0, -$process->{pid}) || $!{EPERM};
+    return $start eq $process->{start} if defined $start;
+    # A busy host can fail to run ps, which says nothing about the job.
+    return 1 if exists_now($process->{pid});
+    return $job->{started} && exists_now(-$process->{pid});
 }
 
 # --- The jobs that hold a slot or wait for one -------------------------------
@@ -133,13 +145,15 @@ sub seen {
     utime undef, undef, file_of($job);
 }
 
+sub last_seen { return (Time::HiRes::stat(file_of($_[0])))[9] }
+
 sub seconds { return 0 + sprintf '%.1f', $_[0] }
 
 sub stamp { return POSIX::strftime('%Y-%m-%dT%H:%M:%SZ', gmtime $_[0]) }
 
 sub record_end {
     my ($job) = @_;
-    my $ended = (Time::HiRes::stat(file_of($job)))[9];
+    my $ended = last_seen($job);
     my %line = (
         (map { $_ => $job->{$_} } qw(command cwd berth session)),
         alone => $job->{alone} ? JSON::PP::true : JSON::PP::false,
@@ -148,9 +162,9 @@ sub record_end {
         waited_seconds => seconds(($job->{taken} // $ended) - $job->{asked}),
         held_seconds => $job->{taken} && seconds($ended - $job->{taken}),
     );
-    open my $out, '>>', $history or refuse("cannot write $history: $!");
-    print $out $json->encode(\%line), "\n";
-    close $out or refuse("cannot write $history: $!");
+    my $out;
+    open($out, '>>', $history) && print($out $json->encode(\%line), "\n") && close $out
+        or print STDERR "heavy-slot: cannot write $history, so it lacks a job that ended: $!\n";
     unlink file_of($job);
 }
 
@@ -159,8 +173,13 @@ sub record_end {
 sub current_jobs {
     my @current;
     for my $file (sort glob "'$state/jobs/*.json'") {
-        my $job = $json->decode(slurp($file) // next);
-        if (is_running($job)) { push @current, $job }
+        my $text = slurp($file) // next;
+        my $job = eval { $json->decode($text) };
+        if (!$job) {
+            print STDERR "heavy-slot: removed $file, which was damaged\n";
+            unlink $file;
+        }
+        elsif (is_running($job)) { push @current, $job }
         else { record_end($job) }
     }
     return @current;
@@ -169,9 +188,7 @@ sub current_jobs {
 sub slots {
     my $text = slurp($slots_file) // return $default_slots;
     return $1 if $text =~ /^\s*([1-9][0-9]*)\s*$/;
-    our $told;
-    print STDERR "heavy-slot: $slots_file does not hold a whole number above 0, so this host has $default_slots slots\n"
-        unless $told++;
+    say_once("$slots_file does not hold a whole number above 0, so this host has $default_slots slots");
     return $default_slots;
 }
 
@@ -180,8 +197,9 @@ sub describe {
     my $since = $job->{taken} // $job->{asked};
     my $command = join ' ', @{ $job->{command} };
     $command =~ s/\s+/ /g;
-    return sprintf '%s %ds%s: %s, in %s',
-        $job->{taken} ? 'running' : 'waiting', time - $since,
+    my $doing = $job->{started} ? 'running' : $job->{taken} ? 'checking the host'
+        : $job->{tries_again} ? 'waiting for room on the host' : 'waiting';
+    return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
         $job->{alone} ? ' alone' : '', $command, $job->{cwd};
 }
 
@@ -206,13 +224,22 @@ sub join_queue {
     });
 }
 
+# A waiting job says each second that it is there. One that has stopped, as
+# after Ctrl-Z, or that found no room on the host, keeps its place but holds
+# nobody up.
+sub is_waiting {
+    my ($job) = @_;
+    return !$job->{taken} && time - last_seen($job) < 10 && time >= ($job->{tries_again} // 0);
+}
+
 sub take_slot {
     my ($job) = @_;
     return locked(sub {
+        if (-e file_of($job)) { seen($job) }
+        else { save($job) }
         my @current = current_jobs();
         my @running = grep { $_->{taken} } @current;
-        my ($next) = grep { !$_->{taken} } @current;
-        seen($job);
+        my ($next) = grep { is_waiting($_) } @current;
         return if !$next || $next->{id} ne $job->{id};
         return if $job->{alone} ? @running : @running >= slots() || grep { $_->{alone} } @running;
         $job->{taken} = time;
@@ -223,21 +250,43 @@ sub take_slot {
 
 sub wait_for_slot {
     my ($job) = @_;
-    my $told;
     until (take_slot($job)) {
-        print STDERR "heavy-slot: waiting for a slot. heavy-slot --list shows who holds them.\n" unless $told++;
+        say_once('waiting for a slot. heavy-slot --list shows who holds them.')
+            unless $job->{tries_again};
         sleep 1;
     }
 }
 
-sub wait_for_host {
+# The test runs with the slot taken, because a reading from before a long wait
+# says nothing about the host now.
+sub host_has_room {
     my ($job, $test) = @_;
-    while (system '/bin/sh', '-c', 'eval "$1" >/dev/null', 'sh', $test) {
-        exit 128 + ($? & 127) if $? & 127;
-        refuse("the --when test could not run: $test") if $? >> 8 >= 126;
-        seen($job);
-        sleep 5;
-    }
+    system '/bin/sh', '-c', 'eval "$1" >/dev/null', 'sh', $test or return 1;
+    exit 128 + ($? & 127) if $? & 127;
+    refuse("the --when test is broken: $test") if $? >> 8 > 1;
+    say_once('the host has no room for this job yet, so later jobs may go ahead of it');
+    locked(sub {
+        delete $job->{taken};
+        $job->{tries_again} = time + 15;
+        save($job);
+    });
+    return 0;
+}
+
+sub become {
+    my @command = @_;
+    no warnings 'exec';
+    exec { $command[0] } @command;
+    print STDERR "heavy-slot: cannot run $command[0]: $!\n";
+    POSIX::_exit($!{ENOENT} ? 127 : 126);
+}
+
+sub has_terminal { return -t STDIN && POSIX::tcgetpgrp(0) == $_[0] }
+
+sub give_terminal {
+    my ($group) = @_;
+    local $SIG{TTOU} = 'IGNORE';
+    POSIX::tcsetpgrp(0, $group);
 }
 
 # The job waits for a word from here before it becomes the command, so it never
@@ -245,22 +294,17 @@ sub wait_for_host {
 # never comes and the job ends.
 sub start {
     my ($job, @command) = @_;
-    my $has_terminal = -t STDIN && POSIX::tcgetpgrp(0) == getpgrp;
+    # Further down a pipeline, another command may be reading the terminal.
+    my $gives_terminal = has_terminal(getpgrp) && -t STDOUT;
     pipe my $word, my $say or refuse("cannot start the job: $!");
     my $pid = fork // refuse("cannot start the job: $!");
     if (!$pid) {
         close $say;
         setpgrp 0, 0;
-        if ($has_terminal) {
-            local $SIG{TTOU} = 'IGNORE';
-            POSIX::tcsetpgrp(0, $$);
-        }
+        give_terminal($$) if $gives_terminal;
         sysread $word, my $heard, 1 or POSIX::_exit(1);
         $ENV{HEAVY_SLOT_JOB} = $job->{id};
-        no warnings 'exec';
-        exec { $command[0] } @command;
-        print STDERR "heavy-slot: cannot run $command[0]: $!\n";
-        POSIX::_exit($!{ENOENT} ? 127 : 126);
+        become(@command);
     }
     close $word;
     setpgrp $pid, $pid;
@@ -269,13 +313,13 @@ sub start {
         $job->{started} = time;
         save($job);
     });
-    for my $signal (qw(HUP INT TERM)) {
+    for my $signal (qw(HUP INT QUIT TERM)) {
         next if ($SIG{$signal} // '') eq 'IGNORE';
         $SIG{$signal} = sub { kill $signal, -$pid };
     }
     keep_time($job);
     syswrite $say, '.';
-    return ($pid, $has_terminal);
+    return $pid;
 }
 
 # Stands apart from the seat, so that a job which outlives this command, or is
@@ -300,16 +344,35 @@ sub keep_time {
     POSIX::_exit(0);
 }
 
-sub finish {
-    my ($job, $pid, $has_terminal) = @_;
-    waitpid $pid, 0;
-    my $status = $?;
-    if ($has_terminal) {
-        local $SIG{TTOU} = 'IGNORE';
-        POSIX::tcsetpgrp(0, getpgrp);
+# A shell sees only this process and those beside it. So where the job stops at
+# a terminal, they stop as well, and the shell's fg or bg wakes the job through
+# them.
+sub wait_for_end {
+    my ($pid) = @_;
+    while (1) {
+        waitpid $pid, POSIX::WUNTRACED();
+        my $status = $?;
+        my $stopped = POSIX::WIFSTOPPED(${^CHILD_ERROR_NATIVE});
+        my $had_terminal = has_terminal($pid);
+        give_terminal(getpgrp) if $had_terminal;
+        return ($status, $had_terminal) unless $stopped;
+        next unless -t STDIN;
+        kill 'STOP', 0;
+        give_terminal($pid) if has_terminal(getpgrp);
+        kill 'CONT', -$pid;
     }
+}
+
+sub finish {
+    my ($job, $pid) = @_;
+    my ($status, $had_terminal) = wait_for_end($pid);
     seen($job);
     locked(\&current_jobs);
+    if ($had_terminal && ($status & 127) == POSIX::SIGINT()) {
+        # Ctrl-C reached the job alone, and a script around it should end too.
+        $SIG{INT} = 'DEFAULT';
+        kill 'INT', 0;
+    }
     return $status & 127 ? 128 + ($status & 127) : $status >> 8;
 }
 
@@ -344,10 +407,9 @@ misuse() unless @ARGV;
 
 if (inside_a_job()) {
     refuse('this already runs inside a heavy job, so it cannot wait to run alone') if $alone;
-    exec { $ARGV[0] } @ARGV or refuse("cannot run $ARGV[0]: $!");
+    become(@ARGV);
 }
 
 my $job = join_queue($alone, @ARGV);
-wait_for_slot($job);
-wait_for_host($job, $test) if defined $test;
+do { wait_for_slot($job) } until !defined $test || host_has_room($job, $test);
 exit finish($job, start($job, @ARGV));
