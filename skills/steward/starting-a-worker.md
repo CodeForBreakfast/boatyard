@@ -40,7 +40,7 @@ For each bead that is ready, or each set of beads you brief together where every
    - **Deliverable**: the concrete outcome, in the project's terms.
    - **Definition of done**: how the worker, and you, know it is finished.
    - **Out of scope**: the edges of the lane, stated as explicit negatives.
-   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a full test suite or a flake check, and to follow `references/heavy-jobs.md` under the plugin's root, two directories above the worker skill's base directory, before each one. That file says how to read the host's idle CPU and available memory, and when a job starts or waits. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
+   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a full test suite or a flake check, and to follow `references/heavy-jobs.md` under the plugin's root, two directories above the worker skill's base directory, before each one. That file says how a job takes one of the slots that every seat on the host shares, and how it checks the host's idle CPU and available memory before it starts. Light work needs neither. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
    - **Report in**: this working topic.
    - **Seat**: the berth id `sign-on` prints in step 3.
 
@@ -100,7 +100,7 @@ When steering an undersized worker has stopped working, post `stand down: restar
 
 ## Pacing to the host
 
-**Available memory decides when a seat starts. Idle CPU and available memory decide when a heavy job starts.** Your workers share the host with other stewards' workers and with the human's own work. A seat's Claude Code session is light on its own, and the load comes from the builds, test suites and flake checks it runs. Each worker checks the host before each of those, as `references/heavy-jobs.md` under the plugin's root says, so a busy CPU is no reason to hold a seat back. Never judge a host by its load average, which can sit above the core count while much of the CPU is idle.
+**Available memory decides when a seat starts. Idle CPU and available memory decide when a heavy job starts.** Your workers share the host with other stewards' workers and with the human's own work. A seat's Claude Code session is light on its own, and the load comes from the builds, test suites and flake checks it runs. Each worker runs each of those in one of the few slots that the whole host shares, and checks the host first, as `references/heavy-jobs.md` under the plugin's root says. So neither a busy CPU nor a full set of slots is a reason to hold a seat back. Never judge a host by its load average, which can sit above the core count while much of the CPU is idle.
 
 1. **Read the memory available now,** with the command for your host in `references/heavy-jobs.md`.
 2. **Start each ready strand the effort needs while the host has the memory for a seat,** however busy the CPU is and whatever heavy jobs the seat will run later. The host has the memory while what is available is at or above `sign-on`'s floor. The floor is `SIGN_ON_MIN_MEMORY` GiB where the host sets it, and 8 GiB otherwise. Read again before each further seat. Below the floor, start nothing and do as step 3 of *The steps* says for a seat that `sign-on` refuses.
