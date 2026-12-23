@@ -73,6 +73,7 @@ asker() { cat "$work/$1.asker"; }
 running() { [ -e "$work/$1.pid" ]; }
 finish() { touch "$work/$1.finish"; }
 kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
+said() { grep -q "$2" "$work/$1.said" 2>/dev/null; }
 waits() { heavy-slot --list | grep -q "^waiting .*/project-$1\$"; }
 holding() { heavy-slot --list | grep -c '^running '; }
 somebody_holds() { [ "$(holding)" = 1 ]; }
@@ -81,6 +82,10 @@ history_of() { heavy-slot --history | jq -c --arg cwd "project-$1" 'select(.cwd 
 in_history() { [ -n "$(history_of "$1")" ]; }
 ended() { ! kill -0 "$1" 2>/dev/null; }
 stays_waiting() { sleep 2.5; ! running "$1" && waits "$1"; }
+
+# A test of the host. It passes at once where the file is there, and otherwise
+# takes long enough to fail that a job can be caught in the middle of it.
+quiet="[ -e '$work/quiet' ] || { touch '$work/testing'; sleep 1; false; }"
 
 echo "# two slots where nothing is configured, shared across projects"
 ask one
@@ -202,6 +207,80 @@ soon "a check that is broken inside stops the job too" ended "$broken"
 kill "$broken" 2>/dev/null
 wait "$broken"
 check "and its status says so" 2 "$?"
+
+echo "# a job that must run alone, on a host with no room for it"
+ask lone --alone --when "$quiet"
+soon "its check fails" said lone 'no room'
+ask behind-one
+ask behind-two
+soon "a later job waits" waits behind-one
+soon "another later job waits" waits behind-two
+sleep 18
+check "no later job starts, however often the check fails" "" "$(running behind-one || running behind-two && echo started)"
+check "the list says what the lone job waits for" 1 "$(heavy-slot --list | grep -c '^waiting for room on the host [0-9]*s alone: .*/project-lone$')"
+touch "$work/quiet"
+soon "it starts once its check passes" running lone
+check "and it starts before the later jobs" "" "$(running behind-one || running behind-two && echo started)"
+finish lone
+soon "a later job then starts" running behind-one
+soon "and so does the other" running behind-two
+finish behind-one
+finish behind-two
+wait "$(asker lone)" "$(asker behind-one)" "$(asker behind-two)"
+check "its wait for the host counts as waiting" true "$(history_of lone | jq '.waited_seconds >= 18 and .held_seconds < 10')"
+rm "$work/quiet"
+
+echo "# a job that must run alone, killed or stopped while it waits for room"
+ask killed --alone --when "$quiet"
+soon "its check fails" said killed 'no room'
+ask after-killed
+soon "a later job waits" waits after-killed
+kill -9 "$(asker killed)"
+wait "$(asker killed)" 2>/dev/null
+soon "the later job starts when the lone one is killed" running after-killed
+finish after-killed
+wait "$(asker after-killed)"
+ask stopped --alone --when "$quiet"
+soon "its check fails" said stopped 'no room'
+ask after-stopped
+soon "a later job waits" waits after-stopped
+rm -f "$work/testing"
+soon "the lone job is in the middle of its check" test -e "$work/testing"
+kill -STOP "$(asker stopped)"
+soon "the later job starts while the lone one is stopped" running after-stopped
+touch "$work/quiet"
+kill -CONT "$(asker stopped)"
+holds "the lone job does not start beside it once it goes on" stays_waiting stopped
+finish after-stopped
+soon "and starts once it can run alone" running stopped
+finish stopped
+wait "$(asker stopped)" "$(asker after-stopped)"
+rm "$work/quiet"
+
+echo "# a job that must run alone, on a host that never has room"
+mkdir "$work/impatient"
+# shellcheck disable=SC2016 # The dollar sign belongs to Perl.
+sed 's/^my [$]longest_hold = .*/my $longest_hold = 4;/' "$(command -v heavy-slot)" > "$work/impatient/heavy-slot"
+chmod +x "$work/impatient/heavy-slot"
+check "the test shortens how long it holds the slots" 1 "$(grep -c 'longest_hold = 4;' "$work/impatient/heavy-slot")"
+(PATH="$work/impatient:$PATH" && ask hopeless --alone --when "$quiet")
+soon "its check fails" said hopeless 'no room'
+ask patient
+soon "a later job waits" waits patient
+soon "the later job starts once the lone one has held the slots for long enough" running patient
+sleep 16
+ask late
+soon "the lone job is then first again, so a job that asks after it waits" waits late
+holds "and goes on waiting" stays_waiting late
+touch "$work/quiet"
+finish patient
+soon "the lone job starts" running hopeless
+finish hopeless
+soon "and the last job starts after it" running late
+finish late
+wait "$(asker patient)" "$(asker late)"
+soon "nothing holds a slot" nobody_holds
+rm "$work/quiet"
 
 echo "# a job that gives up its place"
 ask twelve

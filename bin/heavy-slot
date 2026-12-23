@@ -31,6 +31,10 @@ passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
 and tries again a little later. Any higher status stops the job, because
 the test itself is broken.
 --alone waits until no other heavy job runs, and lets none start beside it.
+Later jobs wait behind it. Where its --when test exits 1, it keeps the slots
+empty and tries again at once, for up to 5 minutes. Then it lets later jobs go
+ahead for 15 seconds, waits for the slots to empty again, and has another 5
+minutes.
 
 --list prints the jobs that run and wait now. --history prints a line of JSON
 for each job that has ended, with how long it waited and held its slot.
@@ -40,6 +44,7 @@ A host has two slots. To change that, write the number to
 USAGE
 
 my $default_slots = 2;
+my $longest_hold = 5 * 60;
 my $home = $ENV{HOME} || (getpwuid $<)[7];
 my $slots_file = ($ENV{XDG_CONFIG_HOME} || "$home/.config") . '/boatyard/heavy-slots';
 my $state = ($ENV{XDG_STATE_HOME} || "$home/.local/state") . '/boatyard/heavy-slot';
@@ -194,11 +199,12 @@ sub slots {
 
 sub describe {
     my ($job) = @_;
-    my $since = $job->{taken} // $job->{asked};
     my $command = join ' ', @{ $job->{command} };
     $command =~ s/\s+/ /g;
-    my $doing = $job->{started} ? 'running' : $job->{taken} ? 'checking the host'
-        : $job->{tries_again} ? 'waiting for room on the host' : 'waiting';
+    my ($doing, $since) = $job->{started} ? ('running', $job->{taken})
+        : $job->{tries_again} ? ('waiting for room on the host', $job->{asked})
+        : $job->{taken} ? ('checking the host', $job->{taken})
+        : ('waiting', $job->{asked});
     return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
         $job->{alone} ? ' alone' : '', $command, $job->{cwd};
 }
@@ -224,12 +230,25 @@ sub join_queue {
     });
 }
 
-# A waiting job says each second that it is there. One that has stopped, as
-# after Ctrl-Z, or that found no room on the host, keeps its place but holds
-# nobody up.
+# A job that waits or checks the host says each second that it is there. One
+# that has stopped, as after Ctrl-Z, keeps its place but holds nobody up.
+sub is_there { return time - last_seen($_[0]) < 10 }
+
 sub is_waiting {
     my ($job) = @_;
-    return !$job->{taken} && time - last_seen($job) < 10 && time >= ($job->{tries_again} // 0);
+    return !$job->{taken} && is_there($job) && time >= ($job->{tries_again} // 0);
+}
+
+sub holds_slot {
+    my ($job) = @_;
+    return $job->{taken} && (!$job->{checking} || is_there($job));
+}
+
+sub has_free_slot {
+    my ($job, @current) = @_;
+    my @others = grep { $_->{id} ne $job->{id} && holds_slot($_) } @current;
+    return !@others if $job->{alone};
+    return @others < slots() && !grep { $_->{alone} } @others;
 }
 
 sub take_slot {
@@ -238,10 +257,11 @@ sub take_slot {
         if (-e file_of($job)) { seen($job) }
         else { save($job) }
         my @current = current_jobs();
-        my @running = grep { $_->{taken} } @current;
         my ($next) = grep { is_waiting($_) } @current;
-        return if !$next || $next->{id} ne $job->{id};
-        return if $job->{alone} ? @running : @running >= slots() || grep { $_->{alone} } @running;
+        if (!$next || $next->{id} ne $job->{id} || !has_free_slot($job, @current)) {
+            delete $job->{first_check};
+            return;
+        }
         $job->{taken} = time;
         save($job);
         return 1;
@@ -257,20 +277,51 @@ sub wait_for_slot {
     }
 }
 
+sub passes {
+    my ($job, $test) = @_;
+    my $pid = fork // refuse("cannot run the --when test: $!");
+    become('/bin/sh', '-c', 'eval "$1" >/dev/null', 'sh', $test) if !$pid;
+    until (waitpid $pid, POSIX::WNOHANG()) {
+        seen($job);
+        sleep 0.1;
+    }
+    exit 128 + ($? & 127) if $? & 127;
+    refuse("the --when test is broken: $test") if $? >> 8 > 1;
+    return $? == 0;
+}
+
+sub gives_way {
+    my ($job) = @_;
+    return !$job->{alone} || time - $job->{first_check} >= $longest_hold;
+}
+
 # The test runs with the slot taken, because a reading from before a long wait
 # says nothing about the host now.
 sub host_has_room {
     my ($job, $test) = @_;
-    system '/bin/sh', '-c', 'eval "$1" >/dev/null', 'sh', $test or return 1;
-    exit 128 + ($? & 127) if $? & 127;
-    refuse("the --when test is broken: $test") if $? >> 8 > 1;
-    say_once('the host has no room for this job yet, so later jobs may go ahead of it');
     locked(sub {
-        delete $job->{taken};
-        $job->{tries_again} = time + 15;
+        $job->{checking} = 1;
+        $job->{first_check} //= time;
         save($job);
     });
-    return 0;
+    my $passed = passes($job, $test);
+    my $starts = locked(sub {
+        delete $job->{checking};
+        # Another job may have started if this one was stopped during its test.
+        my $starts = $passed && has_free_slot($job, current_jobs());
+        delete $job->{taken} unless $starts;
+        if (!$passed) {
+            my $gives_way = gives_way($job);
+            delete $job->{first_check} if $gives_way;
+            $job->{tries_again} = time + ($gives_way ? 15 : 0);
+            say_once('the host has no room for this job yet, so '
+                . ($gives_way ? 'later jobs may go ahead of it' : 'it keeps the slots empty and tries again'));
+        }
+        save($job);
+        return $starts;
+    });
+    sleep 1 unless $starts;
+    return $starts;
 }
 
 sub become {
