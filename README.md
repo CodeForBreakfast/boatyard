@@ -12,6 +12,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 - **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
 - **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
 - **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once. It comes with the plugin, not as a package.
+- **`mac-has-room`** says whether a Mac has the idle CPU and the memory for a heavy job. It comes with the plugin, and the `sign-on` package carries its own copy.
 - **The Claude Code plugin** carries five skills and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
   - `file-beads` files work as beads, one per outcome, sets what each depends on, and checks them. It starts none of the work.
   - `muster` turns a body of work into an effort a steward can drive.
@@ -87,7 +88,7 @@ Compaction is off unless a session opts in. `sign-on` opts in every seat it laun
 
 `sign-on` launches a seat only in a folder that Claude Code already trusts. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
 
-Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`. Don't allow every `heavy-slot` command the same way, because it runs whatever command it is given.
+Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` command the same way, because it runs whatever command it is given.
 
 A host runs two heavy jobs at once. To change that, write the number to `~/.config/boatyard/heavy-slots`. It takes effect at once. `heavy-slot --history` prints how long each job waited and how long it held its slot.
 

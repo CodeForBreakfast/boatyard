@@ -17,7 +17,7 @@ stdenvNoCC.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ../../bin;
-    fileset = ../../bin/sign-on;
+    fileset = lib.fileset.unions [ ../../bin/sign-on ../../bin/mac-has-room ];
   };
 
   nativeBuildInputs = [ makeWrapper ];
@@ -27,7 +27,8 @@ stdenvNoCC.mkDerivation {
   # macOS has one in /usr/bin.
   installPhase = ''
     install -Dm755 -t $out/bin sign-on
-    wrapProgram $out/bin/sign-on --prefix PATH : ${lib.makeBinPath [ coreutils flock git jq ]} \
+    install -Dm755 -t $out/libexec mac-has-room
+    wrapProgram $out/bin/sign-on --prefix PATH : $out/libexec:${lib.makeBinPath [ coreutils flock git jq ]} \
       ${lib.optionalString stdenvNoCC.hostPlatform.isLinux "--suffix PATH : ${lib.makeBinPath [ util-linux ]}"} \
       --set-default SIGN_ON_CLAUDE ${lib.escapeShellArg claudeCommand} \
       --set-default SIGN_ON_START_TIMEOUT ${toString startupTimeout} \
