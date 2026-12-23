@@ -25,18 +25,18 @@ vm_stat | awk '/page size/ {size = $8} /^(Pages free|Pages purgeable|File-backed
 Start the job when both of these hold:
 
 - **At least 25% of the CPU is idle.**
-- **Enough memory is available.** That is what the job takes at its peak plus 8 GiB, where you know its peak from an earlier run. Where you don't, it is 20 GiB.
+- **Enough memory is available.** That is what the job takes at its peak plus 8 GiB, where you know its peak from an earlier run. Where you don't, it is 14 GiB.
 
-One command tests both, and exits 0 when the job may start. Put the memory your job needs in place of 20. On Linux:
+One command tests both, and exits 0 when the job may start. Put the memory your job needs in place of 14. On Linux:
 
 ```bash
-vmstat 5 2 | awk "END {exit \$15 < 25}" && free -g | awk "/^Mem/ {gib = \$7} END {exit gib < 20}"
+vmstat 5 2 | awk "END {exit \$15 < 25}" && free -g | awk "/^Mem/ {gib = \$7} END {exit gib < 14}"
 ```
 
 On macOS:
 
 ```bash
-top -l 2 -s 5 -n 0 | awk "/CPU usage/ {idle = \$7} END {exit idle + 0 < 25}" && vm_stat | awk "/page size/ {size = \$8} /^(Pages free|Pages purgeable|File-backed pages)/ {pages += \$NF} END {exit pages * size / 2^30 < 20}"
+top -l 2 -s 5 -n 0 | awk "/CPU usage/ {idle = \$7} END {exit idle + 0 < 25}" && vm_stat | awk "/page size/ {size = \$8} /^(Pages free|Pages purgeable|File-backed pages)/ {pages += \$NF} END {exit pages * size / 2^30 < 14}"
 ```
 
 Where either is short, wait a minute and read both again. Do your light work in the meantime, such as reading, editing or running a single test, because it needs no check. If the wait will carry you past your checkpoint, post what the host is short of and a new checkpoint.
