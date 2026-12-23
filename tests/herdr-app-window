@@ -10,7 +10,8 @@
 # its place. A stand-in window lists the terminals that hc labels with a
 # herdr.space, as the app does, and keeps every command it is sent. It shows
 # its own yard, and any yard it shows as a machine, whose ids it prefixes
-# with the machine's name, as the app does.
+# with the machine's name, as the app does. The file on-show in a window's home
+# names the tab it has on show.
 #
 # Needs: bash, coreutils, grep, herdr-core, jq, berth.
 set -uo pipefail
@@ -49,7 +50,7 @@ listing() {
     tabs: group_by(.tab) | map({id: .[0].tab, terminals: map({terminal, pane})})})}'
 }
 case $1 in
-  status) echo '{}' ;;
+  status) jq -n --arg tab "$(cat "$home/on-show" 2>/dev/null)" '{tab: $tab}' ;;
   ls) listing ;;
   do)
     shift
@@ -245,6 +246,48 @@ check "it focuses a berth of its own yard" yes \
   "$(sent "$default_window" "pane.focus --pane far/p$(cat "$work/seen")")"
 check "it focuses a berth of another yard" yes \
   "$(sent "$default_window" "pane.focus --pane p$(cat "$work/away")")"
+
+echo "# a berth in a tab that is not on show has the room it takes once shown"
+
+own_core() { # <method> <params>
+  jq -cn --arg method "$1" --argjson params "$2" '{jsonrpc: "2.0", id: 1, method: $method, params: $params}' |
+    env -u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID HC_SESSION=default hc connect
+}
+
+tab_of() { # <berth>
+  own_core terminal.list '{}' |
+    jq -r --arg id "$1" '.result.terminals[] | select(.address == $id) | .labels["herdr.tab"]'
+}
+
+# Keeps the document of a window that has two tabs, each with a berth above or
+# beside another.
+keep_tabs() { # <shown berth> <other> <hidden berth> <its tender>
+  own_core doc.set "$(jq -cn --argjson version "$(own_core doc.get '{"name": "herdr-app"}' | jq .result.version)" \
+    --arg shown "$1" --arg beside "$2" --arg hidden "$3" --arg tender "$4" \
+    --arg shown_tab "$(tab_of "$1")" --arg hidden_tab "$(tab_of "$3")" '
+    def pane($id; $weight): {type: "block", id: "p\($id)", content: {terminal: $id}, size: {weight: $weight}};
+    {name: "herdr-app", version: $version, value: {spaces: [{id: "sp1", tabs: [
+      {id: $shown_tab, root: {type: "row", id: "r1", children: [pane($shown; 0.5), pane($beside; 0.5)]}},
+      {id: $hidden_tab, root: {type: "row", id: "r2", children: [
+        {type: "column", id: "c2", children: [pane($hidden; 3), pane($tender; 1)]}]}}]}]}}')" >/dev/null
+}
+
+show "$default_window" -:default
+export BERTH_YARD=default
+on_show=$(berth open --as independent --cwd "$work" -- sleep 600)
+neighbour=$(BERTH_ID=$on_show berth open --as tender --cwd "$work" -- sleep 600)
+hidden=$(berth open --as independent --cwd "$work" -- sleep 600)
+strip=$(BERTH_ID=$hidden berth open --as tender --cwd "$work" -- sleep 600)
+tab_of "$on_show" >"$default_window/on-show"
+check "its room is not known while the window has placed neither" unknown "$(berth size "$hidden")"
+keep_tabs "$on_show" "$neighbour" "$hidden" "$strip"
+read -r cols rows <<<"$(berth size "$on_show")"
+check "it has its share of the room that the tab on show has" "$((cols * 2)) $((rows * 3 / 4))" "$(berth size "$hidden")"
+check "so has its tender" "$((cols * 2)) $((rows / 4))" "$(berth size "$strip")"
+echo tb-with-no-terminal >"$default_window/on-show"
+check "its room is not known while the tab on show has no terminal" unknown "$(berth size "$hidden")"
+rm "$default_window/on-show"
+unset BERTH_YARD
 
 echo "# no window shows the yard"
 

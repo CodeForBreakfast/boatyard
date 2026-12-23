@@ -177,6 +177,13 @@ else
   check "a tender lays itself out with no id" "$moved" "$(BERTH_ID=$moved berth layout --below --share 40)"
   check "it has that share" true "$(about_share "$lead" "$moved" below 40)"
 
+  unseen=$(BERTH_ID=$lead berth open --as independent --tab --cwd "$work" --label unseen -- sleep 600)
+  strip=$(BERTH_ID=$unseen berth open --as tender --below --share 30 --cwd "$work" --label strip -- sleep 600)
+  check "in a tab that is not on show, a tender still lies below its opener" below "$(side "$unseen" "$strip" below)"
+  check "it has its share there" true "$(about_share "$unseen" "$strip" below 30)"
+  check "the two are as wide as the berths on show" below "$(side "$lead" "$strip" below)"
+  berth close "$unseen"
+
   next=$(BERTH_ID=$lead berth open --as independent --tab --focus --cwd "$work" --label next -- sleep 600)
   BERTH_ID=$next berth open --as tender --cwd "$work" --label laid -- true >/dev/null
   moved=$(berth layout "$moved" --below --share 40)

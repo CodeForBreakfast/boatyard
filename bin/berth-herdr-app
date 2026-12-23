@@ -689,18 +689,47 @@ settled_size() { # <id>
   printf '%s\n' "$last"
 }
 
+# Prints the size a berth takes once its tab is on show, or nothing where that
+# cannot be told. Every tab of a window has the same room, so the panes on show
+# give the room, and the berth's splits give its share. The app's headers and
+# borders are left out, so it can be a few cells off. A zoomed pane has more
+# than its share, so the least room that any pane gives is the one.
+# shellcheck disable=SC2016 # jq expands it
+size_once_shown() { # <id> <the tab on show>
+  local +x all
+  all=$(terminals)
+  read_document | jq -r --arg id "$1" --arg on_show "$2" --slurpfile terminals <(printf '%s' "$all") "$known_tree"'
+    def shares($width; $height):
+      if container then .type as $type | (.children | map(weight) | add) as $whole
+        | .children[] | (weight / $whole) as $share
+        | if $type == "row" then shares($width * $share; $height) else shares($width; $height * $share) end
+      else {terminal: .content.terminal, $width, $height} end;
+    def panes_of(f): first(.result.value.spaces[].tabs[] | select(f) | .root | select(known)) | [shares(1; 1)];
+    ($terminals[0] | map({key: .address, value: .}) | from_entries) as $sizes
+    | [panes_of(.id == $on_show)[] | ($sizes[.terminal // ""] // empty) as $size
+        | {cols: ($size.cols / .width), rows: ($size.rows / .height)}] as $room
+    | select($room != [])
+    | first(panes_of(any(.root | panes; shows($id)))[] | select(.terminal == $id)) as $own
+    | "\(($room | map(.cols) | min) * $own.width | round) \(($room | map(.rows) | min) * $own.height | round)"
+  ' 2>/dev/null || true
+}
+
 # A terminal has a real size only while its tab is on show. Otherwise it keeps
 # the last one it had, or one that herdr-core made up.
 size() {
-  local id terminal shown_at
+  local id terminal shown_at on_show size=""
   id=$(berth_id "$1")
   terminal=$(existing_terminal "$id" "it has no size")
-  if window_wait_seconds=0 shown "$terminal" &&
-    [ "$(HERDR_APP_HOME=${shown_at[0]} herdr-app status | jq -r .tab)" = "${shown_at[2]}" ]; then
-    settled_size "$id"
-  else
-    echo unknown
+  if window_wait_seconds=0 shown "$terminal"; then
+    on_show=$(HERDR_APP_HOME=${shown_at[0]} herdr-app status | jq -r .tab)
+    if [ "$on_show" = "${shown_at[2]}" ]; then
+      size=$(settled_size "$id")
+    else
+      # The window prefixes the ids of a yard it shows as a machine.
+      size=$(size_once_shown "$id" "${on_show##*/}")
+    fi
   fi
+  printf '%s\n' "${size:-unknown}"
 }
 
 open() {

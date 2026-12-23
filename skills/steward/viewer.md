@@ -22,14 +22,14 @@ Otherwise choose a layout, and ask for it as you open the viewer:
 berth open --as tender --beside|--below --share <percent> --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
 ```
 
-Where an earlier steward left a viewer with that label in your line of work, `berth` hands it to you as it lies. A viewer opened while no window shows the yard gets no layout either. `berth` says so each time, and the check in `waking.md` comes back to the layout.
+Where an earlier steward left a viewer with that label in your line of work, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and the check in `waking.md` comes back to the layout.
 
 ## Choose a layout
 
 `--beside` gives the viewer your berth's full height and a share of its width. `--below` gives it the full width and a share of the height. Weigh these:
 
-- **The room.** Before the viewer opens, `berth size` gives what the two of you will share. Afterwards, add your berth's size to the viewer's. It prints `unknown` while nobody is shown your berth. Then go by the tree, and by any size you read earlier.
-- **The tree.** A deep tree or long titles need width, because each level indents a row further. A tree of many beads needs height. The viewer folds most closed beads away, so count the open ones:
+- **The room.** Before the viewer opens, `berth size` gives what the two of you will share. Afterwards, add your berth's size to the viewer's. It prints `unknown` while no window shows the yard. Then go by the tree, and by any size you read earlier.
+- **The tree.** A deep tree or long titles need width, because each level indents a row further. A tree of many beads needs height: the viewer draws a row for each open bead, and about ten more around the tree. Height beyond that stays blank, so in a tall window a tree of a few beads belongs below you, with a share that just holds its rows. The viewer folds most closed beads away, so count the open ones:
 
   ```bash
   bdi --json --all <project>:<top-bead> | jq -c --arg id <top-bead> '
@@ -41,10 +41,10 @@ Where an earlier steward left a viewer with that label in your line of work, `be
 
 ## Refit it
 
-Read what the viewer shows with `berth read <viewer>`. **Leave a layout that reads well.** A long title that loses its end still reads well. Change the layout only where titles are cut so short that beads can't be told apart, or where much of the viewer is blank while your own berth is cramped:
+Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
 
 ```bash
 berth layout <viewer> --beside|--below --share <percent>
 ```
 
-Then read the viewer again. Where `berth` could not apply the layout, such as while a pane is zoomed, leave it until your next wake.
+Then read both again. Where `berth` could not apply the layout, such as while a pane is zoomed, leave it until your next wake.
