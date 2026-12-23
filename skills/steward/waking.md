@@ -30,13 +30,7 @@ This holds because a steward acquires its commy identity lazily, on its first po
      ```
 
      A steward that closed or died leaves a claim whose lease has lapsed, and `bd reclaim` hands that claim back so yours can take it. If the claim still refuses, another steward holds the effort live. Say so in the coordination topic and close your berth. A replacement steward overwrites the berth and session when it binds. A `/clear` starts a new session, so a steward that keeps the effort after one writes its new `agent_session` on the top bead. **Release the claim and clear the berth and session when you finish.**
-   - **Keep one bead viewer for the effort beside you**, focused on the top bead and labelled with the effort:
-
-     ```bash
-     berth open --as tender --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
-     ```
-
-     Run it at every start-up. Where an earlier steward left a viewer with that label in your line of work, it hands that viewer to you instead of opening another. Leave alone any viewer you find elsewhere.
+   - **Keep one bead viewer for the effort beside you**, focused on the top bead and labelled with the effort. Open it at every start-up, as `viewer.md` says. Where an earlier steward left one in your line of work, that hands it to you instead of opening another. Leave alone any viewer you find elsewhere.
 2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to the host's topic `general/host-<host>`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You subscribe to each later working topic as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
 
    ```bash
@@ -114,5 +108,16 @@ This holds because a steward acquires its commy identity lazily, on its first po
    Name the project for a foreign bead. Compare beady-eye's `watching` list against those waits. Watch what is missing, which after a fresh start is all of them, and `unwatch` what no longer holds anything up.
 8. **Read the topics.** Read each active worker's working topic: who is mid-flight, who is blocked, and what it has asked of you. After a compaction you are still subscribed to every topic an earlier you created. The only subscription you might still owe is to a topic someone else created.
 9. **Read the host again while any seat runs,** and record what you saw, as step 4 of *Pacing to the host* in `starting-a-worker.md` says.
+10. **Check that the bead viewer still fits,** unless the top bead's metadata holds `viewer_rearranged`. The human has then taken over its layout, so leave it alone:
+
+    ```bash
+    viewer=$(berth list | jq -r --arg me "$(berth id)" --arg label "<effort>" \
+      '.[] | select(.parent == $me and .relationship == "tender" and .label == $label) | .id')
+    [ -z "$viewer" ] || { echo "$viewer"; berth rearranged "$viewer"; berth size "$viewer"; }
+    ```
+
+    - **`yes`** means the human changed it. Record that with `bd update <top-bead> --set-metadata viewer_rearranged=yes`, and never lay it out again.
+    - **`no`, with a size,** leaves the layout to you. Where the tree or the size has changed since you last looked, or you can't tell, judge it as *Refit it* in `viewer.md` says.
+    - **Anything else** leaves it as it is until your next wake. Record nothing.
 
 You are now bound, reachable, and hold the whole state. Run the push gate before you rest.
