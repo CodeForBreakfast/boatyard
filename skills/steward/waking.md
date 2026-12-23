@@ -107,7 +107,7 @@ This holds because a steward acquires its commy identity lazily, on its first po
 
    Name the project for a foreign bead. Compare beady-eye's `watching` list against those waits. Watch what is missing, which after a fresh start is all of them, and `unwatch` what no longer holds anything up.
 8. **Read the topics.** Read each active worker's working topic: who is mid-flight, who is blocked, and what it has asked of you. After a compaction you are still subscribed to every topic an earlier you created. The only subscription you might still owe is to a topic someone else created.
-9. **Read the host again while any seat runs,** and record what you saw, as step 4 of *Pacing to the host* in `starting-a-worker.md` says.
+9. **Read the host again while any seat runs,** and record what you saw, as step 3 of *Pacing to the host* in `starting-a-worker.md` says.
 10. **Check that the bead viewer still fits,** unless the top bead's metadata holds `viewer_rearranged`. The human has then taken over its layout, so leave it alone:
 
     ```bash
