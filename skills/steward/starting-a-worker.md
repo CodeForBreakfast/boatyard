@@ -13,6 +13,22 @@ How many beads one worker takes is your staffing choice, and you make it in the 
 
 Beads that go together are finished by one worker, under one pull request. Where together they deliver an outcome you can describe, that outcome is a bead that meets the bar, and it depends on each of them through a dependency edge, never a parent link. Brief that bead, and the worker takes its small beads with it. Where they deliver no outcome you can name, list them all in the brief's **Bead** field, and file no bead to group them. The worker takes the first as its bead and the rest with it. Never file a bead only to group others for a seat, such as one that names a batch of beads in its title.
 
+## Brief only reviewed beads
+
+**Every bead a worker takes has passed the review in the `file-beads` skill, on the text it holds now.** Check that before you write the brief, a rework seat's included:
+
+```bash
+bead-reviewed <bead>...
+```
+
+- **A bead that reads `reviewed` needs no second review.** The record covers its text and not its edges, so still read from the graph whether it is ready. Where you can see that the text is wrong all the same, treat the bead as not reviewed.
+- **Review any other bead yourself before you brief it.** Load the skill with the Skill tool, naming `boatyard:file-beads`, and follow it from *Review the beads* to the end of *Record the review*.
+- **Read another project's bead as `<project>:<bead>`.** You can't record its review, because you write only your own tracker. Ask in that project's channel for whoever answers there to review it with `file-beads` and record it. Read it again once they reply. Where nobody answers, reach the project as your host asks.
+
+**Check the beads the brief's Bead field names, and the small beads the worker takes with one of them.** Leave out questions, actions for the human, gates and steps poured from a formula, because they never get this review.
+
+**A bead filed before reviews were recorded reads as not reviewed.** Review it when you are about to brief it, and leave the rest of the backlog alone. A bead a seat already works, or one in delivery, needs no review unless you brief a new seat on it.
+
 ## The steps
 
 For each bead that is ready, or each set of beads you brief together where every bead is ready or waits only on others in the set:

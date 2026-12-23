@@ -57,7 +57,7 @@ Every topic you use is named from the top bead's `effort_slug` metadata. Never i
 Then walk **every strand of work the top bead needs, in your project and in every other project the effort touches**, and confirm each is in exactly one of seven states:
 
 1. **Done.** It has landed on the repo's default branch, which with pull requests means merged rather than opened, and its bead says so.
-2. **Staffed and live.** An accountable worker is on it and has reported recently, through a post, a commit or a bead update. Under a delivery formula the worker sits on a step of the bead's molecule. A worker that has gone dark is not this state, and neither is a bead handed to a channel nobody picked up. **Nor is a foreign bead that another project accepted and promised to report back on**, unless a seat runs on it right now. If none does, start one born in that project, and say so in that project's channel so whoever answers there can stand it down if that project would rather own the scheduling.
+2. **Staffed and live.** An accountable worker is on it and has reported recently, through a post, a commit or a bead update. Under a delivery formula the worker sits on a step of the bead's molecule. A worker that has gone dark is not this state, and neither is a bead handed to a channel nobody picked up. **Nor is a foreign bead that another project accepted and promised to report back on**, unless a seat runs on it right now. If none does, start one born in that project, and say so in that project's channel so whoever answers there can stand it down if that project would rather own the scheduling. The one exception is a foreign bead whose review an agent there has taken up, which is in this state until the review is recorded.
 3. **A surfaced ask.** It waits only on the human, as an open bead labelled `human` that the strand depends on, or as an action filed where your host keeps the human's actions.
 4. **In delivery.** The bead sits behind the open `gh:pr` gate of its own pull request, or behind the open outcome step of a delivery molecule where no seat sits on a step and the ready steps are not the worker's. It needs no new seat, though the seat that delivered it may still wait on it for your word. You owe it the reading in `delivery.md` and the watch in `pull-requests.md`.
 5. **Capped.** The strand could start, but its repo already holds this effort's limit of unmerged pull requests, as `delivery.md` says, or the host has no room for another seat, as `starting-a-worker.md` says.
@@ -94,7 +94,7 @@ Each bead is one outcome, as the bar says. The bead graph is your plan for paral
 
 ## Starting a worker
 
-**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** Read `starting-a-worker.md` before each start, rework seats and strands in other projects included.
+**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** Read `starting-a-worker.md` before each start, rework seats and strands in other projects included. **Brief a worker only on beads that `bead-reviewed` reads as reviewed,** and have any other bead reviewed first, as that file says.
 
 Starting workers is a **loop**, not a kickoff: start one whenever a bead goes ready. Never brief a seat that is already up, even one waiting for your word. **Seats are a real cost** against the account's usage limits, so start what the critical path needs, not a worker for every ready bead by reflex.
 

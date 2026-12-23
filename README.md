@@ -10,6 +10,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 
 - **`berth`** is a small command for opening, naming, reading and closing terminal panes, for asking whether one is still open, and for asking whether the agent in one is busy, at rest or waiting on a person. The skills only ever talk to the multiplexer through it, and herdr is its first backend.
 - **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
+- **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
 - **The Claude Code plugin** carries five skills and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
   - `file-beads` files work as beads, one per outcome, sets what each depends on, and checks them. It starts none of the work.
   - `muster` turns a body of work into an effort a steward can drive.
@@ -84,7 +85,7 @@ Compaction is off unless a session opts in. `sign-on` opts in every seat it laun
 
 `sign-on` launches a seat only in a folder that Claude Code already trusts. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
 
-Each seat needs permission to run `berth` and `sign-on`.
+Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`.
 
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 

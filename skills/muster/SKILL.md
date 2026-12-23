@@ -73,6 +73,11 @@ Once the review's findings are fixed, confirm that the graph can be driven. All 
   bdi --beads --brief <project>:<top-bead> | jq -r '.ready[] | "\(.project):\(.id) \(.labels | join(",")) \(.title)"'
   ```
 - Every bead, the graph and the top bead meet every rule in the bar.
+- `bead-reviewed` reads each bead that holds work as reviewed, the top bead and other projects' beads included. Leave out questions, actions for the human, gates and steps poured from a formula. An edit since the review, such as one this gate asks for, needs the review and its record again.
+
+  ```bash
+  bead-reviewed <bead>... <project>:<bead>...
+  ```
 - Every piece of work the top bead's description names is a bead in the top bead's tree, as the bar's rule for the top bead says. Read the description against the tree bdi printed, and file and wire each bead that is missing.
 - Each piece of code work reaches its evidence, as the bar's rule on where the graph ends says. For each bead that merges code, follow the beads that depend on it up to the evidence. Either a release or deployment bead sits on that path, or the top bead's description says why the outcome can be seen at the merge. Where neither holds, file and wire the missing bead, or add the reason to the top bead.
 - Every foreign strand is confirmed in good shape by its home project, and wired into the graph as an edge on its home-project id.

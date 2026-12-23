@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# bead-reviewed: says whether each bead's current text has passed the review
+# the file-beads skill gives it, and records that it has. See docs/design.md,
+# "The review record".
+#
+# Needs: bash, coreutils or macOS's own tools, jq, bd, and bdi for another
+# project's bead.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: bead-reviewed <bead>...
+       bead-reviewed --fingerprint <bead>...
+       bead-reviewed --record <bead>=<fingerprint>...
+
+Prints one line for each bead: "<bead> reviewed", or "<bead> not reviewed: "
+and why. A review counts only while the bead's title, description, design and
+acceptance criteria stay as they were when it was reviewed.
+
+Name another project's bead as <project>:<bead>. It is read through bdi.
+
+--fingerprint prints <bead>=<fingerprint> for each bead's text as it is now.
+Take it before you read the bead to review it.
+
+--record records that the text with that fingerprint has passed its review. It
+refuses where the bead's text is no longer that text, and it writes only to
+your own tracker.
+
+Exits 0 where every bead is reviewed, 1 where one is not, and 2 where one
+could not be read or recorded.
+USAGE
+  exit 2
+}
+
+errors=$(mktemp) || exit 2
+trap 'rm -f "$errors" || :' EXIT
+
+show() { # <bead>
+  case "$1" in
+    *:*) bdi read "${1%%:*}" show "${1#*:}" ;;
+    *) bd show "$1" --json ;;
+  esac
+}
+
+# macOS has shasum, and only its later versions have sha256sum.
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi
+}
+
+fingerprint_of() { # <bead's json>
+  local sum
+  sum=$(jq -c '[.title, .description, .design, .acceptance_criteria] | map(. // "")' <<<"$1" | sha256) || return 2
+  printf 'sha256:%s\n' "${sum:0:16}"
+}
+
+# bd takes a shortened id for the one bead it could mean, so an id that is
+# mistyped, or that its tracker no longer holds, can reach another bead.
+read_bead() { # <bead>
+  local bead found
+  if ! bead=$(show "$1" 2>"$errors" | jq -ce '.[0]' 2>>"$errors") ||
+    ! found=$(jq -er '.id' <<<"$bead" 2>>"$errors"); then
+    echo "bead-reviewed: could not read $1" >&2
+    cat "$errors" >&2
+    return 2
+  fi
+  if [ "$found" != "${1#*:}" ]; then
+    echo "bead-reviewed: $1 is not a bead's whole id. The nearest bead is $found." >&2
+    return 2
+  fi
+  printf '%s\n' "$bead"
+}
+
+report() { # <bead>
+  local bead recorded current
+  bead=$(read_bead "$1") || return
+  current=$(fingerprint_of "$bead") || return
+  recorded=$(jq -r '.metadata.reviewed_text // ""' <<<"$bead") || return 2
+  if [ -z "$recorded" ]; then
+    echo "$1 not reviewed: no review is recorded"
+  elif [ "$recorded" != "$current" ]; then
+    echo "$1 not reviewed: its text has changed since its review"
+  else
+    echo "$1 reviewed"
+    return 0
+  fi
+  return 1
+}
+
+fingerprint() { # <bead>
+  local bead current
+  bead=$(read_bead "$1") || return
+  current=$(fingerprint_of "$bead") || return
+  echo "$1=$current"
+}
+
+record() { # <bead>=<fingerprint>
+  local id=${1%%=*} reviewed=${1#*=} bead current
+  case "$id" in
+    *:*)
+      echo "bead-reviewed: $id is recorded by a seat in its own project, because you write only your own tracker" >&2
+      return 2
+      ;;
+  esac
+  bead=$(read_bead "$id") || return
+  current=$(fingerprint_of "$bead") || return
+  if [ "$reviewed" != "$current" ]; then
+    echo "bead-reviewed: $id is not recorded, because its text is not the text with that fingerprint. Review it as it is now." >&2
+    return 2
+  fi
+  if ! bd update "$id" --set-metadata "reviewed_text=$reviewed" >/dev/null 2>"$errors"; then
+    echo "bead-reviewed: could not record the review of $id" >&2
+    cat "$errors" >&2
+    return 2
+  fi
+  report "$id"
+}
+
+act=report
+case "${1-}" in
+  --fingerprint) act=fingerprint; shift ;;
+  --record) act=record; shift ;;
+esac
+[ "$#" -gt 0 ] || usage
+for argument in "$@"; do
+  case "$act $argument" in
+    *" -"*) usage ;;
+    "record "?*=?*) ;;
+    "record "*) usage ;;
+  esac
+done
+
+worst=0
+for argument in "$@"; do
+  status=0
+  case "$act" in
+    report) report "$argument" || status=$? ;;
+    fingerprint) fingerprint "$argument" || status=$? ;;
+    record) record "$argument" || status=$? ;;
+  esac
+  [ "$status" -le "$worst" ] || worst=$status
+done
+exit "$worst"

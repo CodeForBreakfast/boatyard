@@ -92,6 +92,14 @@
           touch $out
         '';
 
+        beadReviewedTest = pkgs.runCommand "bead-reviewed-test"
+          { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.jq pkgs.perl ]; } ''
+          install -D ${./bin/bead-reviewed} "$TMPDIR/bin/bead-reviewed"
+          patchShebangs "$TMPDIR/bin"
+          PATH="$TMPDIR/bin:$PATH" bash ${./tests/bead-reviewed}
+          touch $out
+        '';
+
         # The subject main carries comes from the pull request's title, because
         # this repository squash-merges. A title is not in a tree, so this
         # cannot be a `checks` entry: the workflow hands it the string. The
@@ -420,6 +428,7 @@ and a second line"
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
           muster-go-ahead-test = musterGoAheadTest;
+          bead-reviewed-test = beadReviewedTest;
           maintainer-shell-test = maintainerShellTest;
         };
       }
