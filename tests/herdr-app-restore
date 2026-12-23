@@ -169,7 +169,7 @@ view=$(viewer "$seat")
 eventually test "$(wc -l <"$work/viewer-runs" 2>/dev/null)" = 1
 
 yard_down() {
-  ! berth yards | grep -qx "$BERTH_YARD"
+  ! berth yards | grep -x "$BERTH_YARD" >/dev/null
 }
 yard_up() {
   ! yard_down
@@ -312,7 +312,7 @@ chmod +x "$HOME/seat/systemctl"
 restart
 eventually yard_up
 check "a berth call says that the seats wait for sign-on" true \
-  "$(berth list 2>&1 >/dev/null | grep -q "restored seats wait" && echo true || echo false)"
+  "$(berth list 2>&1 >/dev/null | grep "restored seats wait" >/dev/null && echo true || echo false)"
 check "and the seat is not started" 3 "$(starts "$work/seat.log")"
 mv "$work/systemctl" "$HOME/seat/systemctl"
 eventually test "$(passed "$work/seat.log")" = 4
