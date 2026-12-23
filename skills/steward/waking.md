@@ -108,16 +108,5 @@ This holds because a steward acquires its commy identity lazily, on its first po
    Name the project for a foreign bead. Compare beady-eye's `watching` list against those waits. Watch what is missing, which after a fresh start is all of them, and `unwatch` what no longer holds anything up.
 8. **Read the topics.** Read each active worker's working topic: who is mid-flight, who is blocked, and what it has asked of you. After a compaction you are still subscribed to every topic an earlier you created. The only subscription you might still owe is to a topic someone else created.
 9. **Read the host again while any seat runs,** and record what you saw, as step 3 of *Pacing to the host* in `starting-a-worker.md` says.
-10. **Check that the bead viewer still fits,** unless the top bead's metadata holds `viewer_rearranged`. The human has then taken over its layout, so leave it alone:
-
-    ```bash
-    viewer=$(berth list | jq -r --arg me "$(berth id)" --arg label "<effort>" \
-      '.[] | select(.parent == $me and .relationship == "tender" and .label == $label) | .id')
-    [ -z "$viewer" ] || { echo "$viewer"; berth rearranged "$viewer"; berth size "$viewer"; berth size; }
-    ```
-
-    - **`yes`** means the human changed it. Record that with `bd update <top-bead> --set-metadata viewer_rearranged=yes`, and never lay it out again.
-    - **`no`, with a size,** leaves the layout to you. Where the tree or the size has changed since you last looked, the viewer has not had the layout you asked for, or you can't tell, judge it as *Refit it* in `viewer.md` says.
-    - **Anything else** leaves it as it is until your next wake. Record nothing.
 
 You are now bound, reachable, and hold the whole state. Run the push gate before you rest.

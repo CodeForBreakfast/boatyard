@@ -22,7 +22,7 @@ Otherwise choose a layout, and ask for it as you open the viewer:
 berth open --as tender --beside|--below --share <percent> --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
 ```
 
-Where an earlier steward left a viewer with that label in your line of work, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and the check in `waking.md` comes back to the layout.
+Where an earlier steward left a viewer with that label in your line of work, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and *Refit it* below comes back to the layout.
 
 ## Choose a layout
 
@@ -41,10 +41,12 @@ Where an earlier steward left a viewer with that label in your line of work, `be
 
 ## Refit it
 
+**The plugin checks the viewer each time you end a turn, and wakes you when it no longer suits the effort.** It says nothing while the viewer reads well, or while no window shows the yard. It also records the human's change on the top bead, and says nothing from then on. So you never check the viewer yourself, but **refit it as soon as you are told**, because nobody else will. A viewer that lies where you didn't put it is not proof that the human moved it, because a window can place one too. Only `berth rearranged` tells.
+
 Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
 
 ```bash
 berth layout <viewer> --beside|--below --share <percent>
 ```
 
-Then read both again. Where `berth` could not apply the layout, such as while a pane is zoomed, leave it until your next wake.
+Then read both again. Where `berth` could not apply the layout, such as while a pane is zoomed, try again at your next wake, because you are told only once until the tree or the size changes.

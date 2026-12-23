@@ -13,7 +13,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 - **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
 - **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once. It comes with the plugin, not as a package.
 - **`mac-has-room`** says whether a Mac has the idle CPU and the memory for a heavy job. It comes with the plugin, and the `sign-on` package carries its own copy.
-- **The Claude Code plugin** carries five skills and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
+- **The Claude Code plugin** carries five skills, a hook that tells a steward when its bead viewer no longer suits its effort, and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
   - `file-beads` files work as beads, one per outcome, sets what each depends on, and checks them. It starts none of the work.
   - `muster` turns a body of work into an effort a steward can drive.
   - `steward` drives one effort.

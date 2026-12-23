@@ -25,6 +25,7 @@ Later: the integrations that serve interactive panes only, such as a statusline,
 | Compaction mod | Compacts a session at rest before it runs low on context | Claude Code |
 | Resume hook | Sends a resumed steward through its whole wake ritual | Claude Code |
 | Skill reload hook | Has a compacted steward or worker read its whole skill again | Claude Code |
+| Viewer hook | Tells a steward that its bead viewer no longer suits its effort | `berth`, `bd`, `bdi`, Claude Code |
 | App status hook | Reports a session's agent state and session id to its herdr app terminal | Claude Code |
 | Pane header mod | Shows a berth's status text beside its pane's name in the herdr app | the herdr app |
 | `bead-reviewed` | Says whether a bead's current text has passed its review, and records that it has | `bd`, `bdi` |
@@ -293,6 +294,17 @@ Claude Code keeps only the start of a loaded skill when it compacts a session, a
 - **The mod records a seat's skill when the steward or worker skill loads.** It keeps the skill file's path in the plugin's own store under the session's id.
 - **On a compaction of a recorded session, the mod adds one line of context.** The line tells the seat to read the whole skill file again with the Read tool before it acts. The line arrives with the compaction, so it needs no new turn. Any other session gets nothing.
 
+## A viewer its effort has outgrown
+
+A steward answers most messages without running its wake ritual, so it doesn't notice that its bead viewer has stopped suiting the effort. The plugin notices for it, and the steward still chooses the layout.
+
+- **A command hook judges the viewer as each turn ends.** It runs in the background, so a slow or missing `berth`, `bd` or `bdi` never holds up a turn or fails one. Where it cannot read something, it says nothing. It is not part of the mod, so it also runs where a host's managed settings keep the mod from loading.
+- **It acts only for a steward with a viewer.** The session is a steward where a bead in progress names it in `agent_session` and carries an `effort_slug`. The viewer is the steward's tender with the steward's own label.
+- **It works out what the viewer can show from its size and the effort's tree.** It counts the titles cut too short to tell their beads apart and the open beads that do not fit, and sees whether most of the viewer is blank. It reads no screen, because a viewer in a hidden tab may still be drawn at an old size. The widths it allows for branch lines, ids and counts are how bdi draws a tree, and need to follow bdi if that changes.
+- **It speaks only where another layout would do better,** so a tree that no layout can hold does not nag. The steward then gets one message with what does not read, which wakes it if it is at rest.
+- **It says the same thing once.** It speaks again once the tree or the viewer's size has changed by more than a few beads or cells.
+- **A person's layout is never judged.** Where `berth rearranged` prints `yes`, the hook records that on the top bead as `viewer_rearranged`, and is silent for the rest of the effort. It is silent too on `unknown`, and where no size is known.
+
 ## Agent state under the herdr app
 
 The herdr app's backend, herdr-core, takes a terminal's agent state only from what its program reports over OSC 7501. It never reads the screen. Claude Code reports its own state, but only when the terminal answers its startup probe within two seconds. A slow start, such as a resume with a large transcript, misses the probe, and the session reports nothing for its whole life. So the plugin's mod reports for it.
@@ -323,7 +335,7 @@ The slash-only skill sets `disable-model-invocation: true`, because plugin skill
 
 The skills contain no multiplexer syntax. They call only `sign-on` and `berth`. Coordination runs over [commy](https://github.com/CodeForBreakfast/commy), with each effort indexed in a `boatyard` topic in its project's channel, and the [beads](https://github.com/gastownhall/beads) graph is the system of record. A worker records its berth id as `agent_pane` and its Claude Code session as `agent_session` on the bead it is working, so bead viewers can draw the seat against its work. A steward claims its top bead, so `tally` on any machine can tell a running effort from a parked one. A steward paces its seats to the host's available memory, with no fixed limit on seats. Each heavy job takes a slot, as *Heavy-job slots* says, and also finds idle CPU and available memory before it starts. Stewards that share a host coordinate in one topic per host in `#general`.
 
-A steward fits its bead viewer to its effort's tree by judgement, with no table of sizes, until a person moves or resizes the viewer. Closing a steward's berth closes the viewer and what `berth` knew of it, so the steward records a person's change as `viewer_rearranged` on the top bead. Every later steward of the effort reads that before it opens a viewer, and then asks for no layout. An `unknown` from `berth rearranged` is not recorded, because a record lasts for the whole effort.
+A steward fits its bead viewer to its effort's tree by judgement, with no table of sizes, until a person moves or resizes the viewer. Closing a steward's berth closes the viewer and what `berth` knew of it, so a person's change is recorded as `viewer_rearranged` on the top bead. Every later steward of the effort reads that before it opens a viewer, and then asks for no layout. An `unknown` from `berth rearranged` is not recorded, because a record lasts for the whole effort.
 
 Readiness comes from `bdi`, the reader in [beady-eye](https://github.com/CodeForBreakfast/beady-eye), because an effort's edges cross trackers and `bd ready` and `bd blocked` do not follow an edge into another tracker. The steward and `muster` judge from the top bead's tree in `bdi` what can start, what waits and what is in delivery, and `tally` reads every effort through it. `bd` stays for looking a record up by id, label, metadata or closed status.
 
@@ -392,7 +404,7 @@ A heavy job is a build, a full test suite or a flake check. Each seat reads the 
 - **Room on a Mac.** A test runs `mac-has-room` against stand-ins for macOS's commands: a Mac with room, one that is short, one under memory pressure and one that cannot be read. For a change to it, run it on a Mac by hand too, with Nix's `top` first on the path.
 - **Choosing a backend.** The front end's usage test covers a host that runs both backends. A caller in an app terminal reaches the app's adapter, one in a herdr pane reaches herdr's, and one in both or in neither is refused.
 - **Who may stop a yard.** The same test runs the stop guard against a recording adapter, from no pane, from each multiplexer's pane, and from a pane whose adapter cannot name the yard's server.
-- **Unit tests.** The mod's compaction rule, its rules for a resumed steward and a compacted seat, and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections.
+- **Unit tests.** The mod's compaction rule, its rules for a resumed steward and a compacted seat, and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections. The hook that judges a steward's viewer has a test of its own, with stand-ins for `berth`, `bd` and `bdi`.
 - **End to end.** One real effort runs on `steward` and `worker`.
 
 ## Open decisions
