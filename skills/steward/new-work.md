@@ -4,11 +4,9 @@ Work you discover mid-effort, such as a follow-up a worker raises or a dependenc
 
 ## Track discovered work
 
-1. **Open the bead in its home project**, the tracker that owns the work. Your own effort's sub-work is a bead in your project. Where that project has already filed the work, use its bead rather than file a second.
-2. **Hang it off the outcome it serves.** Wire it with `bd dep add <waiting-bead> <id>` on the intermediate outcome that needs it, as the bar's rule on intermediate outcomes says. It goes on the top bead only where it is an outcome of the effort in its own right. Where no bead in the graph states the outcome it serves, that outcome is missing too, so file it, hang it where it belongs, and hang the new work off it. Wire a foreign bead by its home-project id. The edge is stored in your tracker, so it is your write. No local bead stands in for the foreign one: a stand-in reads as ready whether or not the foreign work can start. Where the bead needs a pull request from outside the effort, or merely has to land later, wire it as `delivery.md` says.
-3. **Hold it to the bar before any seat takes it.** Judge the bead and the edges you wired for it against `references/good-bead.md` under the plugin's root, two directories above this skill's base directory. Then give one throwaway subagent the bar's full path and the ids of the bead and of each bead at the other end of its edges. Its brief is to hunt for every breach of the bar in that bead and those edges, missing blockers included. Keep only its verdict, and fix what it finds. A bead you rewrite gets the same, whether you split it or edit its description.
-
-Then push the home-project bead onto a seat born in that project.
+1. **File it with the `file-beads` skill before any seat takes it.** Load the skill with the Skill tool, naming `boatyard:file-beads`. Where a compaction has dropped it, read it again at `skills/file-beads/SKILL.md` under the plugin's root, two directories above this skill's base directory. It says how to file the work, wire it into the effort and have it reviewed. A bead you split or rewrite goes through it too.
+2. **Wire work that lands elsewhere or later as `delivery.md` says.** That is a bead that needs a pull request from outside the effort, or one that merely has to land later.
+3. **Push the bead onto a seat** born in the bead's home project.
 
 **A bug goes where your host's instructions say,** whoever mentions it.
 
@@ -16,7 +14,7 @@ Then push the home-project bead onto a seat born in that project.
 
 **A change you ask of a live worker is new work, wherever it comes from.** It may be a review point that the human or one of your own seats made on the worker's pull request, a correction you make after reading its work, or an instruction the human types in your berth.
 
-1. **File it as a bead before you relay it,** hold it to the bar, and make the worker's bead depend on it, as above. The worker's bead is the one its brief names, never a step of its molecule. Each change that is an outcome of its own gets its own bead.
+1. **File it as a bead before you relay it,** as above, and make the worker's bead depend on it. The worker's bead is the one its brief names, never a step of its molecule. Each change that is an outcome of its own gets its own bead.
 2. **Make the next gate in the worker's delivery depend on it too,** with `bd dep add <gate> <new-bead>`, because the change must land before that gate. Under a delivery formula that gate is the earliest gate of the worker's molecule that is still open. Without one, it is the gate on the worker's pull request, once there is one. The new bead waits on nothing in the molecule, so no gate reads ready while a change it needs is open.
 3. **Relay it in the worker's topic,** name the bead, and mention the worker. The worker claims the bead on the relay and closes it once the change is pushed.
 

@@ -10,7 +10,8 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 
 - **`berth`** is a small command for opening, naming, reading and closing terminal panes, for asking whether one is still open, and for asking whether the agent in one is busy, at rest or waiting on a person. The skills only ever talk to the multiplexer through it, and herdr is its first backend.
 - **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
-- **The Claude Code plugin** carries four skills and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
+- **The Claude Code plugin** carries five skills and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
+  - `file-beads` files work as beads, one per outcome, sets what each depends on, and checks them. It starts none of the work.
   - `muster` turns a body of work into an effort a steward can drive.
   - `steward` drives one effort.
   - `worker` does one brief's worth of work inside an effort.
