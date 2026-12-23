@@ -268,8 +268,8 @@ echo "# a job killed or stopped while it waits for room"
 ask gone --when "$room"
 soon "its check fails" said gone 'no room'
 ask halted --when "$room"
-ask follower --when "$room"
 soon "a job with the same check waits behind it" waits_for_room halted
+ask follower --when "$room"
 soon "and so does another" waits_for_room follower
 kill -9 "$(asker gone)"
 wait "$(asker gone)" 2>/dev/null
