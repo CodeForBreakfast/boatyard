@@ -29,6 +29,7 @@ You are an ephemeral seat. If your berth dies mid-task, a fresh worker starts on
 
    Before you believe an empty answer, ask something you know resolves. A wrong root and a wrong cursor position both return nothing.
 4. **Read the bead.** `bd show <id>` gives its current state, including notes a previous worker on this bead left for you.
+5. **Split a bead that is a big outcome before you pour or write any code,** and again at any seam you find later. The rules on splitting are in `references/good-bead.md` under the plugin's root, two directories above this skill's base directory. File the smaller beads, wire them as those rules say, and take them with your bead as `other-beads.md` says. Where the split outgrows your seat, it goes back to the steward, who staffs the smaller beads. Post it to your working topic, and take only the smaller beads the steward leaves with you.
 
 If the brief is incomplete or contradicts the bead, don't guess. Post the discrepancy to the working topic and let the steward resolve it before you start.
 
@@ -66,7 +67,7 @@ As soon as you have oriented:
 
    `bd unclaim` releases only an `in_progress` bead, and leaves it `open`.
 
-   **Where your bead depends on small beads, or your brief names several beads, you take them all.** Read `other-beads.md` now, and hold them as it says. Read it again whenever the steward relays a change bead.
+   **Where your bead depends on small beads, or your brief names several beads, you take them all,** except the beads of a split that went back to the steward. Read `other-beads.md` now, and hold them as it says. Read it again whenever the steward relays a change bead.
 3. **Subscribe to your working topic, and only that**: `subscribe <channel>/<topic>`. Don't subscribe to the whole channel, because its other traffic is noise to you. Mentions of you always arrive without a subscription. This subscription is what lets the steward's relayed answers wake you while you sleep.
 4. **Post to the working topic.** Give a one-paragraph **assessment** of what you found, your **plan**, and a **checkpoint by `<time>`**, which is when you will next post. The steward watches for your death around that time, so it must be a real commitment. **Run `date` and quote local time.** Your context carries the date but not the clock, so a time you infer is usually wrong.
 

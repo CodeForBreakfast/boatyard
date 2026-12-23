@@ -47,7 +47,7 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
 
 ## File and audit the work as outcomes
 
-File new work as outcome beads that meet the bar for each bead, and wire each outcome to the outcomes it needs. Hold each existing local bead to the bar for each bead. **Split** any bead whose title or definition of done holds several outcomes, as your host's rule on splitting an outcome says. Say so as you split it so the human can interrupt, but don't wait for approval. Where a bead is thin on what a brief needs, flesh it out now.
+File new work as outcome beads that meet the bar for each bead, and wire each outcome to the outcomes it needs. Hold each existing local bead to the bar for each bead. **Split** any bead whose title or definition of done holds several outcomes, as the bar's rules on splitting say. Say so as you split it so the human can interrupt, but don't wait for approval. Where a bead is thin on what a brief needs, flesh it out now.
 
 **Work out the intermediate outcomes before you wire.** Ask what has to be true for the top bead to be true, and then what each of those needs, until you reach the work. Those answers are the outcomes the work hangs off, as the bar's rule on intermediate outcomes says. Adopt a bead that already states one of them, and file one where none does. Work that arrives as a flat list gets the same treatment. Find the outcome each bead serves and hang the bead there. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, say why in the top bead.
 
