@@ -29,7 +29,7 @@ case $1 in
   close) hand pane close "$2" >/dev/null ;;
   # A terminal emulator resizes the terminal that herdr's client runs in.
   resize-window)
-    tty=$(ps -A -o tty=,args= | awk -v yard="$BERTH_YARD" '$2 ~ /herdr$/ && $3 == "--session" && $4 == yard && NF == 4 {print $1; exit}')
+    tty=$(ps -A -o tty=,args= | awk -v yard="$BERTH_YARD" '$2 ~ /herdr$/ && $3 == "--session" && $4 == yard && NF == 4 && !found++ {print $1}')
     stty rows 45 cols 150 <"/dev/$tty"
     ;;
   *) echo "herdr-person: a person cannot $1." >&2; exit 2 ;;

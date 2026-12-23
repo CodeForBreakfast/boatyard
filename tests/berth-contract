@@ -198,18 +198,18 @@ check "text sent without a key is not submitted, so wait-text fails at its timeo
 check "wait-text waits out its timeout before it fails" true \
   "$([ $(($(date +%s%N) - started)) -ge 1000000000 ] && echo true || echo false)"
 known_gap unsent-text-shows "text sent without a key shows on screen" true \
-  "$(berth read "$typist" | grep -q hello && echo true || echo false)"
+  "$(berth read "$typist" | grep hello >/dev/null && echo true || echo false)"
 
 berth send-key "$typist" Enter
 BERTH_ID=$typist berth wait-text "heard HELLO" --timeout 10
 check "send-key submits the text, and wait-text with no id watches the calling berth" 0 "$?"
 
 check "read prints the visible screen" true \
-  "$(berth read "$typist" | grep -q 'heard HELLO' && echo true || echo false)"
+  "$(berth read "$typist" | grep 'heard HELLO' >/dev/null && echo true || echo false)"
 check "read prints plain text" false \
-  "$(berth read "$typist" | grep -q $'\e' && echo true || echo false)"
+  "$(berth read "$typist" | grep $'\e' >/dev/null && echo true || echo false)"
 check "read with no id reads the calling berth" true \
-  "$(BERTH_ID=$typist berth read | grep -q 'heard HELLO' && echo true || echo false)"
+  "$(BERTH_ID=$typist berth read | grep 'heard HELLO' >/dev/null && echo true || echo false)"
 
 BERTH_ID=$typist berth send-text "again"
 BERTH_ID=$typist berth send-key Enter
@@ -416,7 +416,7 @@ berth close "$apart"
 echo "# serve and stop"
 
 in_yards() { # <yard>
-  berth yards | grep -qxF "$1" && echo true || echo false
+  berth yards | grep -xF "$1" >/dev/null && echo true || echo false
 }
 
 served="$BERTH_YARD-served"

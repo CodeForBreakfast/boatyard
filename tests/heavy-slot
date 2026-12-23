@@ -74,8 +74,8 @@ running() { [ -e "$work/$1.pid" ]; }
 finish() { touch "$work/$1.finish"; }
 kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
 said() { grep -q "$2" "$work/$1.said" 2>/dev/null; }
-waits() { heavy-slot --list | grep -q "^waiting .*/project-$1\$"; }
-waits_for_room() { heavy-slot --list | grep -q "^waiting for room on the host .*/project-$1\$"; }
+waits() { heavy-slot --list | grep "^waiting .*/project-$1\$" >/dev/null; }
+waits_for_room() { heavy-slot --list | grep "^waiting for room on the host .*/project-$1\$" >/dev/null; }
 which_run() { local name; for name in "$@"; do ! running "$name" || echo "$name"; done; }
 somebody_runs() { [ -n "$(which_run "$@")" ]; }
 holding() { heavy-slot --list | grep -c '^running '; }

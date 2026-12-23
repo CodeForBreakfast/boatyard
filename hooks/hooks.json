@@ -1,1 +1,17 @@
-{ "modules": ["./register.ts"] }
+{
+  "modules": ["./register.ts"],
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/outgrown-viewer",
+            "asyncRewake": true,
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

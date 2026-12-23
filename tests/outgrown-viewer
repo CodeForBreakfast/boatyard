@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# The hook that wakes a steward whose bead viewer no longer suits its effort,
+# run against stand-ins for berth, bd and bdi. Each stand-in prints what a file
+# holds, so a case sets the viewer's size and the effort's tree and reads what
+# the hook tells the steward. See docs/design.md, "A viewer its effort has
+# outgrown".
+#
+# Run it with the repo's hooks/outgrown-viewer as its first argument.
+#
+# Needs: bash, coreutils, grep, jq.
+set -uo pipefail
+
+hook=$1
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+mkdir -p "$work/bin" "$work/project"
+export PATH="$work/bin:$PATH" WORK=$work
+export BERTH_ID=t1 CLAUDE_PLUGIN_ROOT=/plugin CLAUDE_PLUGIN_DATA=$work/data CLAUDE_PROJECT_DIR=$work/project
+
+stand_in() { # <command>, its body on stdin
+  { printf '#!%s\n' "$(command -v bash)"; cat; } >"$work/bin/$1"
+  chmod +x "$work/bin/$1"
+}
+
+stand_in berth <<'EOF2'
+case "$*" in
+  list) cat "$WORK/berths.json" ;;
+  "rearranged t2") cat "$WORK/rearranged" ;;
+  "size t2") cat "$WORK/viewer-size" ;;
+  size) cat "$WORK/own-size" ;;
+  *) exit 1 ;;
+esac
+EOF2
+stand_in bd <<'EOF2'
+case "$1" in
+  list) cat "$WORK/top.json" ;;
+  update) echo "$*" >>"$WORK/updates" ;;
+esac
+EOF2
+stand_in bdi <<'EOF2'
+[ "$PWD" = "$CLAUDE_PROJECT_DIR" ] && [ "$*" = "--json --all ex-top" ] || exit 1
+echo read >>"$WORK/trees-read"
+cat "$WORK/tree.json"
+EOF2
+
+# A steward with a viewer, on an effort whose top bead it holds.
+steward() {
+  rm -rf "$work/data" "$work/updates" "$work/trees-read"
+  export BERTH_ID=t1
+  jq -n '[
+    {id: "t1", label: "kiln", relationship: "independent", parent: null},
+    {id: "t2", label: "kiln", relationship: "tender", parent: "t1"},
+    {id: "t3", label: "ex-7", relationship: "worker", parent: "t1"},
+    {id: "t4", label: "other", relationship: "tender", parent: "t9"}]' >"$work/berths.json"
+  top_bead '{"effort_slug": "kiln"}'
+  echo no >"$work/rearranged"
+}
+
+top_bead() { # <metadata>
+  jq -n --argjson metadata "$1" '[{id: "ex-top", metadata: ({agent_session: "session-1"} + $metadata)}]' >"$work/top.json"
+}
+
+sizes() { # <the viewer's> <the steward's>
+  echo "$1" >"$work/viewer-size"
+  echo "$2" >"$work/own-size"
+}
+
+# An effort of open beads: a chain <levels> deep, and beads straight under the
+# top bead to make up the number. A tree above the top bead holds it.
+tree() { # <open beads> <levels> [<jq to apply to each node>]
+  jq -n --argjson beads "$1" --argjson levels "$2" '
+    def node($id; $depth): {project: "ex", id: $id, depth: $depth, status: "open", agent: null,
+      title: "\($id) is a piece of work whose title goes on for longer than a narrow viewer can show"};
+    {trees: [
+      {nodes: [node("ex-elsewhere"; 0)]},
+      {nodes: ([node("ex-above"; 0), node("ex-top"; 1)]
+        + [range(1; $levels + 1) | node("ex-\(100 + .)"; . + 1)]
+        + [range($levels + 1; $beads) | node("ex-\(100 + .)"; 2)]
+        + [node("ex-beside"; 1)] + [range(0; 60) | node("ex-\(500 + .)"; 2)])}]}
+    | .trees[].nodes |= map('"${3:-.}"')' >"$work/tree.json"
+}
+
+# Runs the hook as a turn ends. Its words go to the file said.
+end_turn() {
+  echo '{"session_id": "session-1", "hook_event_name": "Stop"}' | bash "$hook" >"$work/printed" 2>"$work/said"
+  echo $?
+}
+
+says() { grep -qF -- "$1" "$work/said" && echo yes || echo no; }
+
+told() { # <what>
+  check "$1" 2 "$(end_turn)"
+}
+
+left_alone() { # <what>
+  check "$1" "0 " "$(end_turn) $(cat "$work/said" "$work/printed")"
+}
+
+echo "# a viewer that suits its effort"
+steward
+tree 12 2
+sizes "80 52" "120 52"
+left_alone "a small tree in half a window"
+sizes "195 20" "195 95"
+left_alone "a small tree in a strip that holds its rows"
+tree 25 11
+sizes "120 52" "80 52"
+left_alone "a deep tree in a wide viewer"
+
+echo "# a tree too deep for its viewer's width"
+steward
+tree 25 11
+sizes "80 52" "120 52"
+told "the steward is told"
+check "it is told what does not read" yes "$(says "titles are cut too short to tell their beads apart")"
+check "it is told the viewer, its size and the effort's" yes \
+  "$(says "viewer t2 no longer suits its effort. It is 80 columns by 52 rows, and the effort has 25 open beads in 11 levels.")"
+check "it is told that the layout is its own" yes "$(says "No person has moved or resized it")"
+check "it is sent to the skill's own page" yes "$(says "Read /plugin/skills/steward/viewer.md")"
+
+echo "# a tree with more beads than its viewer has rows"
+steward
+tree 40 3
+sizes "195 20" "195 95"
+told "the steward is told"
+check "it is told how many beads do not fit" yes "$(says "28 open beads do not fit")"
+check "it is told of no cut title" no "$(says "too short")"
+
+echo "# a viewer that is mostly blank"
+steward
+tree 5 1
+sizes "95 116" "100 116"
+told "the steward is told"
+check "it is told so" yes "$(says "Most of it is blank")"
+steward
+sizes "80 116" "115 116"
+told "a strip below the steward would hold the tree, and no width beside it would"
+steward
+tree 40 3
+sizes "195 20" "195 40"
+told "a viewer beside the steward would hold the tree, and no strip below it would"
+
+echo "# closed beads take no room"
+steward
+tree 40 30 'if .depth > 3 then .status = "closed" else . end'
+sizes "80 20" "120 20"
+left_alone "a tree whose deep beads are closed"
+
+echo "# a bead drawn at two depths reads where it is shallowest"
+steward
+tree 12 11 'if .depth > 7 then .id = "ex-101" | .title = "ex-101 is drawn twice" else . end'
+sizes "80 30" "120 30"
+left_alone "a deep repeat of a shallow bead"
+
+echo "# a tree that no layout suits better"
+steward
+tree 60 30
+sizes "60 18" "60 12"
+left_alone "a room too small for the tree in any layout"
+
+echo "# the same thing is said once"
+steward
+tree 25 11
+sizes "80 52" "120 52"
+told "the first time"
+left_alone "nothing has changed"
+sizes "82 51" "118 51"
+left_alone "the size is a few cells off, as a hidden berth's is"
+tree 26 11
+left_alone "one more bead"
+tree 28 11
+told "three more beads"
+tree 28 12
+told "a deeper tree"
+sizes "70 52" "130 52"
+told "a narrower viewer"
+
+echo "# a viewer the person arranged"
+steward
+tree 25 11
+sizes "80 52" "120 52"
+echo yes >"$work/rearranged"
+left_alone "the steward is not told"
+check "the effort's record says so" "update ex-top --set-metadata viewer_rearranged=yes" "$(cat "$work/updates" 2>/dev/null)"
+steward
+top_bead '{"effort_slug": "kiln", "viewer_rearranged": "yes"}'
+left_alone "an earlier steward's record stands"
+echo yes >"$work/rearranged"
+left_alone "a record already made"
+check "it is not made again" "" "$(cat "$work/updates" 2>/dev/null)"
+steward
+echo unknown >"$work/rearranged"
+left_alone "nobody can tell"
+
+echo "# no size is known"
+steward
+sizes unknown unknown
+left_alone "no window shows the yard"
+check "the tree is not read" "" "$(cat "$work/trees-read" 2>/dev/null)"
+sizes "80 52" unknown
+left_alone "only the viewer's is known"
+
+echo "# a session that is not a steward with a viewer"
+steward
+sizes "80 52" "120 52"
+unset BERTH_ID
+left_alone "a session outside a berth"
+steward
+echo '[]' >"$work/top.json"
+left_alone "a seat that holds no bead"
+top_bead '{}'
+left_alone "a seat whose bead is not an effort"
+steward
+jq 'map(select(.id != "t2"))' "$work/berths.json" >"$work/b" && mv "$work/b" "$work/berths.json"
+left_alone "a steward with no viewer"
+
+echo "# something it needs is missing"
+for missing in berth bd bdi; do
+  steward
+  mv "$work/bin/$missing" "$work/$missing"
+  stand_in "$missing" <<<'echo "it is broken" >&2; exit 2'
+  left_alone "$missing fails"
+  stand_in "$missing" <<<'echo "not what was asked for"'
+  left_alone "$missing prints something else"
+  mv "$work/$missing" "$work/bin/$missing"
+done
+steward
+told "all of them are back"
+
+rm -rf "$work"
+[ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Tells a steward that its bead viewer no longer suits its effort. Claude Code
+# runs this in the background as each turn ends, and an exit of 2 wakes the
+# session with what it wrote on standard error. Where anything cannot be read,
+# it exits 0 and says nothing. See docs/design.md, "A viewer its effort has
+# outgrown".
+#
+# Needs: bash, coreutils, jq, berth, bd, bdi.
+set -uo pipefail
+
+[ -n "${BERTH_ID:-}" ] || exit 0
+exec 3>&2 2>/dev/null
+
+session=$(jq -r .session_id)
+said=$CLAUDE_PLUGIN_DATA/outgrown-viewer/$session.json
+cd "$CLAUDE_PROJECT_DIR" || exit 0
+
+viewer=$(berth list | jq -r --arg me "$BERTH_ID" '
+  (.[] | select(.id == $me).label) as $effort
+  | first(.[] | select(.parent == $me and .relationship == "tender" and .label == $effort)).id // empty') || exit 0
+[ -n "$viewer" ] || exit 0
+
+# An effort's top bead carries its slug, and names the session that stewards it.
+top=$(bd list --metadata-field agent_session="$session" --status in_progress --limit 0 --json |
+  jq -c 'first(.[] | select(.metadata.effort_slug)) | {id, arranged: (.metadata.viewer_rearranged == "yes")}') || exit 0
+[ -n "$top" ] || exit 0
+[ "$(jq .arranged <<<"$top")" = false ] || exit 0
+top=$(jq -r .id <<<"$top")
+
+case $(berth rearranged "$viewer") in
+  no) ;;
+  yes)
+    bd update "$top" --set-metadata viewer_rearranged=yes >/dev/null
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+
+known='^[0-9]+ [0-9]+$'
+size=$(berth size "$viewer")
+own=$(berth size)
+[[ $size =~ $known && $own =~ $known ]] || exit 0
+
+# shellcheck disable=SC2016 # jq expands it
+judge='
+  # How bdi draws a tree: a title starts after its branch lines and the widest
+  # id, and a count or an agent may follow it. Other rows surround the tree.
+  def title_starts($id_width): 10 + $id_width + 4 * .depth;
+  def after_title: if .agent then 26 else 8 end;
+  def rows_around: 8;
+  def fewest_characters: 20;
+
+  def effort: first(.trees[].nodes | (map(.id) | index($top)) as $at | select($at != null)
+    | .[$at].depth as $depth | .[$at + 1:] as $rest
+    | [.[$at]] + $rest[:($rest | map(.depth <= $depth) | index(true)) // ($rest | length)]
+    | map(.depth -= $depth));
+
+  def cut($cols): . as $beads | (map(.id | length) | max) as $id_width
+    | map(($cols - title_starts($id_width) - after_title) as $room
+        | select(.title | length > $room)
+        | select($room < fewest_characters or (.title[:$room] as $shown
+            | [$beads[] | select(.title | startswith($shown))] | length > 1)))
+    | length;
+  def unfit($rows): [length + rows_around - $rows, 0] | max;
+  def blank($rows): length + rows_around < $rows / 3;
+  def faults($size): cut($size.cols) + unfit($size.rows) + (if blank($size.rows) then 1 else 0 end);
+
+  # The two share a room. They lie one below the other where they are equally
+  # wide, and side by side where they are equally tall. Equal halves could be
+  # either.
+  def about($other): (. - $other) | fabs <= 5;
+  def rooms:
+    (select($size.cols | about($own.cols)) | {cols: $size.cols, rows: ($size.rows + $own.rows)}),
+    (select($size.rows | about($own.rows)) | {cols: ($size.cols + $own.cols), rows: $size.rows});
+  def other_layouts: rooms as $room | range(10; 65; 5) / 100 as $share
+    | {cols: $room.cols, rows: ($room.rows * $share)}, {cols: ($room.cols * $share), rows: $room.rows};
+
+  def same_as($before): .viewer == $before.viewer and .levels == $before.levels
+    and (.cols | about($before.cols)) and (.rows | about($before.rows))
+    and (.beads - $before.beads | fabs < 3);
+  def count($one; $many): if . == 1 then "1 \($one)" else "\(.) \($many)" end;
+
+  effort | map(select(.status != "closed")) | group_by([.project, .id]) | map(min_by(.depth))
+  | faults($size) as $faults
+  | select($faults > 0 and ([faults(other_layouts)] | min // 0) < $faults)
+  | {viewer: $viewer, cols: $size.cols, rows: $size.rows, beads: length, levels: (map(.depth) | max)} as $now
+  | select($now | same_as($said) | not)
+  | cut($size.cols) as $cut | unfit($size.rows) as $unfit
+  | $now, ([
+      "Your bead viewer \($viewer) no longer suits its effort. It is \($size.cols) columns by \($size.rows) rows, and the effort has \($now.beads | count("open bead"; "open beads")) in \($now.levels | count("level"; "levels")).",
+      (select($cut > 0) | "\($cut | count("title is"; "titles are")) cut too short to tell their beads apart."),
+      (select($unfit > 0) | "\($unfit | count("open bead does"; "open beads do")) not fit in its rows."),
+      (select(blank($size.rows)) | "Most of it is blank."),
+      "No person has moved or resized it, so its layout is yours to change, even where you did not choose it. Another layout would show the effort better. Read \($root)/skills/steward/viewer.md with the Read tool, and refit the viewer now, as its section Refit it says. Then go on with your work."
+    ] | join(" "))'
+
+as_size='{cols: (.[0] | tonumber), rows: (.[1] | tonumber)}'
+verdict=$(bdi --json --all "$top" | jq -c --arg top "$top" --arg viewer "$viewer" --arg root "$CLAUDE_PLUGIN_ROOT" \
+  --argjson size "$(jq -Rc "split(\" \") | $as_size" <<<"$size")" \
+  --argjson own "$(jq -Rc "split(\" \") | $as_size" <<<"$own")" \
+  --argjson said "$(cat "$said" || echo '{}')" "$judge") || exit 0
+[ -n "$verdict" ] || exit 0
+
+mkdir -p "$(dirname "$said")" && head -n 1 <<<"$verdict" >"$said" || exit 0
+tail -n 1 <<<"$verdict" | jq -r . >&3
+exit 2

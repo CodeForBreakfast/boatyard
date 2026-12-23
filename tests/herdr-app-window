@@ -89,7 +89,7 @@ calls() { # <home>
 }
 
 sent() { # <home> <command>
-  if calls "$1" | grep -qxF -- "$2"; then echo yes; else echo no; fi
+  if calls "$1" | grep -xF -- "$2" >/dev/null; then echo yes; else echo no; fi
 }
 
 eventually() { # <command>...
@@ -117,7 +117,7 @@ ran() { # <record> <times>
 }
 
 yard_up() {
-  berth yards | grep -qx "$yard"
+  berth yards | grep -x "$yard" >/dev/null
 }
 yard_down() {
   ! yard_up
@@ -164,7 +164,7 @@ check "the other yard's berth names its own pane" yes \
 check "the other yard's berth takes focus in its own pane" yes \
   "$(sent "$default_window" "pane.focus --pane far/p$there")"
 check "the other yard's berth names its own space" yes \
-  "$(calls "$default_window" | grep -q "^space.rename --id far/sp[0-9a-f]* --name there$" && echo yes || echo no)"
+  "$(calls "$default_window" | grep "^space.rename --id far/sp[0-9a-f]* --name there$" >/dev/null && echo yes || echo no)"
 check "the other yard's berth renames no pane of the default yard" no \
   "$(sent "$default_window" "pane.rename --pane p$here --name there")"
 
