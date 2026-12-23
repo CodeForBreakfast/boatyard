@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Does to a berth in the herdr session BERTH_YARD names what a person would do
+# with herdr's own keys and mouse, outside berth. The layout contract suite
+# takes it as BERTH_PERSON, and says what each action is.
+#
+# Needs: bash, awk, coreutils, herdr, jq, ps.
+set -euo pipefail
+
+: "${BERTH_YARD:?}"
+[ $# = 2 ] || { echo "usage: herdr-person resize|swap|split|close|resize-window <berth>" >&2; exit 2; }
+
+hand() {
+  env -u HERDR_SOCKET_PATH herdr --session "$BERTH_YARD" "$@"
+}
+
+case $1 in
+  # A tender's opener is on its left or above it. herdr leaves a pane as it is
+  # where it has no border that way.
+  resize)
+    for direction in left up; do
+      hand pane resize --pane "$2" --direction "$direction" --amount 0.05 >/dev/null
+    done
+    ;;
+  swap)
+    neighbour=$(hand pane layout --pane "$2" | jq -r --arg pane "$2" 'first(.result.layout.panes[].pane_id | select(. != $pane))')
+    hand pane swap --source-pane "$2" --target-pane "$neighbour" >/dev/null
+    ;;
+  split) hand pane split "$2" --direction down --no-focus | jq -r .result.pane.pane_id ;;
+  close) hand pane close "$2" >/dev/null ;;
+  # A terminal emulator resizes the terminal that herdr's client runs in.
+  resize-window)
+    tty=$(ps -A -o tty=,args= | awk -v yard="$BERTH_YARD" '$2 ~ /herdr$/ && $3 == "--session" && $4 == yard && NF == 4 {print $1; exit}')
+    stty rows 45 cols 150 <"/dev/$tty"
+    ;;
+  *) echo "herdr-person: a person cannot $1." >&2; exit 2 ;;
+esac

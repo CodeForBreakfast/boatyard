@@ -12,13 +12,17 @@ let
   # sandbox.
   herdrSuite = suite: pkgs.runCommand "berth-${suite}"
     { nativeBuildInputs = [ berth sign-on pkgs.bash pkgs.coreutils pkgs.herdr pkgs.jq ]; } ''
-    export BERTH_OPEN_BY_HAND=${openByHand} BERTH_SHOW=${showHerdr}
+    export BERTH_OPEN_BY_HAND=${openByHand} BERTH_SHOW=${showHerdr} BERTH_PERSON=${herdrPerson}
     bash ${../../tests/with-herdr-yard} bash ${../../tests + "/${suite}"}
     touch $out
   '';
 
   showHerdr = pkgs.writeShellScript "herdr-show" ''
     exec ${pkgs.expect}/bin/expect ${../../tests/herdr-show}
+  '';
+
+  herdrPerson = pkgs.writeShellScript "herdr-person" ''
+    PATH=${pkgs.lib.makeBinPath [ pkgs.gawk pkgs.unixtools.ps ]}:$PATH exec bash ${../../tests/herdr-person} "$@"
   '';
 
   openByHandInApp = pkgs.writeShellScript "herdr-app-open-by-hand" ''
@@ -74,6 +78,12 @@ in
       touch $out
     '';
 
+    berth-arrangement = pkgs.runCommand "berth-arrangement"
+      { nativeBuildInputs = [ berth pkgs.bash pkgs.jq ]; } ''
+      bash ${../../tests/berth-arrangement}
+      touch $out
+    '';
+
     berth-usage = pkgs.runCommand "berth-usage"
       { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.unixtools.ps ]; } ''
       bash ${../../tests/berth-usage} ${../../bin/berth}
@@ -83,6 +93,8 @@ in
     berth-shellcheck = pkgs.runCommand "berth-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
       shellcheck ${../../bin/berth} ${../../bin/berth-herdr} ${../../bin/berth-herdr-state} \
+        ${../../bin/berth-arrangement} ${../../tests/berth-arrangement} \
+        ${../../tests/herdr-person} ${../../tests/herdr-app-person} \
         ${../../tests/with-herdr-yard} ${../../tests/berth-contract} \
         ${../../tests/berth-layout-contract} ${../../tests/herdr-layout} \
         ${../../tests/herdr-state} ${../../tests/herdr-lost-agent} ${../../tests/herdr-caller} \

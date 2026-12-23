@@ -209,6 +209,8 @@ done
 
 passes "size passes a named berth" "size some-berth" "${berth[@]}" size some-berth
 passes "size with no id measures the calling berth" "size any-berth" "${berth[@]}" size
+passes "rearranged passes a named berth" "rearranged some-berth" "${berth[@]}" rearranged some-berth
+passes "rearranged with no id asks about the calling berth" "rearranged any-berth" "${berth[@]}" rearranged
 
 # A host such as one running herdr and the herdr app side by side names no
 # backend, and the calling pane's variables choose it.

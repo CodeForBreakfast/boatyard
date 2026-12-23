@@ -121,8 +121,12 @@ keep_command() { # <id> <command>...
   (umask 077 && mkdir -p "${file%/*}" && printf '%s\0' "$@" >"$file")
 }
 
+arrangement() { # <opened|laid|kept|look> <id>
+  "$here/berth-arrangement" "$1" "$saved_tokens/$yard/arrangements/$2" "$2"
+}
+
 forget_berth() { # <id>
-  rm -f "$saved_tokens/$yard/$1" "$(kept_command "$1")"
+  rm -f "$saved_tokens/$yard/$1" "$saved_tokens/$yard/arrangements/$1" "$(kept_command "$1")"
 }
 
 # Puts back the saved tokens of each pane that herdr restored without them,
@@ -242,6 +246,61 @@ laid_out() { # <the tab's layout> <opener> <tender> <direction> <ratio>
           end))' <<<"$1" >/dev/null
 }
 
+# Prints the tab a pane is in as berth-arrangement reads one. herdr names each
+# split by its path from the root, with 0 for the first side and 1 for the
+# second, and lists the panes in the order of the tree. Its pane ids count up
+# in digits and then letters.
+arranged_tab() { # <pane>
+  local panes
+  panes=$(herdr_result pane list)
+  herdr_result pane layout --pane "$1" | jq -c --argjson listed "$panes" '.layout
+    | [.panes[].pane_id] as $panes
+    | (.splits | map({key: (.id | split("_")[2] | if . == "root" then "" else . end), value: .}) | from_entries) as $splits
+    | def leaves($path): if $splits[$path] then leaves($path + "0") + leaves($path + "1") else 1 end;
+      def node($path; $first; $weight):
+        $splits[$path] as $split
+        | if $split then {direction: $split.direction, $weight, children: [
+              node($path + "0"; $first; $split.ratio),
+              node($path + "1"; $first + leaves($path + "0"); 1 - $split.ratio)]}
+          else {pane: $panes[$first], $weight} end;
+      {tab: .tab_id, tree: node(""; 0; 1),
+        opened: [$listed.panes[].pane_id] | sort_by(split(":")[1] | length, .)}'
+}
+
+# The tenders in the tab of each given pane.
+tenders_with() { # <pane>...
+  herdr_result pane list | jq -r '[.panes[] | select(.pane_id | IN($ARGS.positional[])) | .tab_id] as $tabs
+    | .panes[] | select(.tokens.berth_relationship == "tender" and (.tab_id | IN($tabs[]))) | .pane_id' --args "$@"
+}
+
+rearranged() { # <id>
+  local id pane
+  id=$(berth_id "$1")
+  restore_berths
+  pane=$(existing_pane "$id" "nobody can say who arranged it")
+  [ "$(jq -r '.tokens.berth_relationship // empty' <<<"$pane")" = tender ] ||
+    die "the berth $id is not a tender, so it has no layout against an opener."
+  arranged_tab "$id" | arrangement look "$id"
+}
+
+# berth changes the layout of a tab, so it first learns what a person has done
+# there, and then takes the new layout as its own.
+before_layout() { # <tender>...
+  local tender
+  for tender in "$@"; do
+    arranged_tab "$tender" | arrangement look "$tender" >/dev/null
+  done
+}
+
+after_layout() { # <the tender laid out> <tender>...
+  local laid=$1 tender
+  shift
+  arranged_tab "$laid" | arrangement laid "$laid"
+  for tender in "$@"; do
+    [ "$tender" = "$laid" ] || arranged_tab "$tender" | arrangement kept "$tender"
+  done
+}
+
 move_pane() { # <pane> <pane move options>...
   local moved
   moved=$(herdr_result pane move "$@")
@@ -256,7 +315,7 @@ move_pane() { # <pane> <pane move options>...
 # out of a zoomed tab or into one, and zooming the tab again would take the
 # focus to it, so a tender there stays as it is.
 layout() { # <id> <beside|below> <share>
-  local id pane opener opener_pane tab direction ratio shape focus=no-focus
+  local id pane opener opener_pane tab direction ratio shape focus=no-focus tenders
   id=$(berth_id "$1")
   restore_berths
   pane=$(existing_pane "$id" "it cannot be laid out")
@@ -267,6 +326,8 @@ layout() { # <id> <beside|below> <share>
   tab=$(jq -r .tab_id <<<"$opener_pane")
   direction=$(split_direction "$2")
   ratio=$(split_ratio "$3")
+  mapfile -t tenders < <(tenders_with "$id" "$opener")
+  before_layout "${tenders[@]}"
   shape=$(herdr_result pane layout --pane "$opener" | jq -c .layout)
   if ! laid_out "$shape" "$opener" "$id" "$direction" "$ratio"; then
     ! jq -e .zoomed <<<"$shape" >/dev/null ||
@@ -277,6 +338,7 @@ layout() { # <id> <beside|below> <share>
     case $direction in right) direction=left ;; down) direction=up ;; esac
     herdr_result pane resize --pane "$id" --direction "$direction" --amount 0 >/dev/null
   fi
+  after_layout "$id" "${tenders[@]}"
   printf '%s\n' "$id"
 }
 
@@ -391,7 +453,7 @@ resume_command() { # <id>
 }
 
 open() {
-  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id tender opener_pane workspace panes tab target
+  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id tender opener_pane workspace panes tab target tenders=()
   shift 7
   restore_berths
 
@@ -436,6 +498,10 @@ open() {
       fi
     fi
 
+    if [ "$as" = tender ]; then
+      mapfile -t tenders < <(tenders_with "$opener")
+      before_layout "${tenders[@]}"
+    fi
     if [ -n "$layout" ]; then
       id=$(split_pane "$focus" "$cwd" "$opener $(split_direction "${layout% *}")" "$(split_ratio "${layout#* }")")
     elif [ "$as" = tender ]; then
@@ -462,6 +528,7 @@ open() {
   [ -z "$label" ] || herdr_result pane rename "$id" "$label" >/dev/null
   report_tokens "$id" --token "berth_relationship=$as" --token "berth_place=$place" \
     ${opener:+--token "berth_parent=$opener"}
+  [ "$as" != tender ] || after_layout "$id" "${tenders[@]}"
   run_in "$id" "$@"
   printf '%s\n' "$id"
 }
@@ -643,7 +710,7 @@ close() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | layout | size | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | rearranged | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
   resume-command) resume_command "$@" ;;
   server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;

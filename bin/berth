@@ -14,6 +14,7 @@
 #   open <independent|worker|tender> <apart|beside|tab> <focus|no-focus> <cwd> <label> <opener> <layout> <command>...
 #   layout <id> <beside|below> <share>
 #   size <id>
+#   rearranged <id>
 #   resumable <id>
 #   name <id> <label>
 #   status <id> <text>
@@ -43,6 +44,7 @@
 # tender whose caller chose how it lies against its opener, and empty
 # otherwise. <share> is the tender's percentage of the room the two have.
 # size prints "<columns> <rows>", or unknown where nobody is shown the berth.
+# rearranged prints yes, no or unknown.
 #
 # Needs: bash, coreutils, ps, and whatever the adapter needs.
 set -euo pipefail
@@ -60,6 +62,7 @@ usage: berth serve <yard>
                   [--beside | --below [--share <percent>]] -- <command>...
        berth layout [<id>] --beside | --below [--share <percent>]
        berth size [<id>]
+       berth rearranged [<id>]
        berth resumable [<id>]
        berth name [<id>] <label>
        berth status [<id>] <text> | --clear
@@ -283,7 +286,7 @@ case "$verb" in
     done
     exec "$adapter" list "$yard" "$scope"
     ;;
-  resumable | read | size | state | agent-state | close)
+  resumable | read | size | rearranged | state | agent-state | close)
     case $# in
       0) exec "$adapter" "$verb" "${BERTH_ID:-}" ;;
       1) exec "$adapter" "$verb" "$1" ;;

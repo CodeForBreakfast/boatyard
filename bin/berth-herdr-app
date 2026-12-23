@@ -13,6 +13,7 @@
 # has one. A restore needs sign-on on that session's PATH.
 set -euo pipefail
 
+here=$(dirname "$(readlink -f "$0")")
 yard=${BERTH_YARD:-${HC_SESSION:-default}}
 
 die() {
@@ -217,6 +218,14 @@ state_dir() {
 # reaches a terminal it was not opened in.
 kept_command() { # <terminal>
   jq -r --arg dir "$(state_dir)" '"\($dir)/\(.address).\(.created_ms).command"' <<<"$1"
+}
+
+# A record is named for its terminal as a command is, and goes with it.
+arrangement() { # <opened|laid|kept|look> <terminal> [<argument>...]
+  local id
+  id=$(jq -r .address <<<"$2")
+  "$here/berth-arrangement" "$1" \
+    "$(jq -r --arg dir "$(state_dir)" '"\($dir)/\(.address).\(.created_ms).arrangement"' <<<"$2")" "$id" "${@:3}"
 }
 
 keep_command() { # <id> <command>...
@@ -482,14 +491,16 @@ shown() { # <terminal>
 # so berth changes only a tree whose every part it knows.
 window_document=herdr-app
 # shellcheck disable=SC2016 # jq expands it
-layout_plan='
+known_tree='
   def container: .type == "row" or .type == "column";
   def known: type == "object" and (.size == null or (.size.weight | type) == "number")
     and ((.type == "block" and (.content | type) == "object")
       or (container and (.children | type) == "array" and all(.children[]; known)));
   def shows($id): .type == "block" and .content.terminal == $id;
   def panes: recurse(.children[]?) | select(.type == "block");
-  def weight: .size.weight // 1;
+  def weight: .size.weight // 1;'
+# shellcheck disable=SC2016 # jq expands it
+layout_plan="$known_tree"'
   def pair: container and (.children | length) == 2
     and (.children[0] | shows($opener)) and (.children[1] | shows($tender));
   def as_asked: pair and .type == $type
@@ -534,25 +545,99 @@ layout_plan='
         end
     end'
 
+read_document() {
+  core_call doc.get <<<"{\"name\": \"$window_document\"}"
+}
+
+# Prints the tab that shows a tender, as berth-arrangement reads one, or null
+# where no tab does or its tree is not one that berth knows. A pane that shows
+# no terminal goes by its own id.
+# shellcheck disable=SC2016 # jq expands it
+arranged_tab() { # <tender's id> <the yard's terminals>
+  jq -c --arg tender "$1" --slurpfile terminals <(printf '%s' "$2") "$known_tree"'
+    def drawn: if container then {direction: (if .type == "row" then "right" else "down" end), weight: weight,
+        children: (.children | map(drawn))}
+      else {pane: (.content.terminal // .id), weight: weight} end;
+    [.spaces[]?.tabs[]? | select(any(.root | panes; shows($tender)))]
+    | if length == 1 and (.[0].root | known) and ([.[0].root | panes | select(shows($tender))] | length) == 1
+      then {tab: .[0].id, tree: (.[0].root | drawn),
+        opened: ($terminals[0] | sort_by(.created_ms) | map(.address))}
+      else null end' 2>/dev/null || echo null
+}
+
+# Has berth-arrangement take a document in for each tender in the tabs that
+# hold the given berths. The tender that berth lays out takes one verb, and the
+# others another.
+arrange_tenders() { # <document> <verb for the others> <verb for the tender laid out> <tender laid out> <berth>...
+  local +x document=$1 all
+  local others=$2 own=$3 laid=$4 terminal id ids
+  shift 4
+  all=$(terminals)
+  ids=$(jq -r "$known_tree"'
+    .spaces[]?.tabs[]? | [.root | panes | .content.terminal // empty]
+    | select(any(.[]; IN($ARGS.positional[]))) | .[]' --args "$@" <<<"$document" 2>/dev/null) || return 0
+  while IFS= read -r terminal; do
+    id=$(jq -r .address <<<"$terminal")
+    arranged_tab "$id" "$all" <<<"$document" |
+      arrangement "$([ "$id" = "$laid" ] && echo "$own" || echo "$others")" "$terminal" >/dev/null
+  done < <(jq -c --arg ids "$ids" '($ids | split("\n")) as $ids | .[]
+    | select(.labels["berth.relationship"] == "tender" and (.address | IN($ids[])))' <<<"$all")
+}
+
+rearranged() { # <id>
+  local +x document all
+  local id terminal
+  id=$(berth_id "$1")
+  resume_seats
+  terminal=$(existing_terminal "$id" "nobody can say who arranged it")
+  [ "$(jq -r '.labels["berth.relationship"]' <<<"$terminal")" = tender ] ||
+    die "the berth $id is not a tender, so it has no layout against an opener."
+  document=$(read_document | jq -c .result.value)
+  all=$(terminals)
+  arranged_tab "$id" "$all" <<<"$document" | arrangement look "$terminal"
+}
+
+# Starts the record of a tender that a window has yet to place, from the panes
+# that hold its tab as it opens.
+arrange_opening() { # <the tender's terminal> <tab> <the document before it opened>
+  local +x all placed panes
+  all=$(terminals)
+  placed=$(jq -c --arg tab "$2" "$known_tree"'
+    [.spaces[]?.tabs[]? | select(.id == $tab) | .root | panes | .content.terminal // .id]' <<<"$3" 2>/dev/null) || placed='[]'
+  panes=$(jq -c --arg tab "$2" --argjson placed "$placed" --argjson tender "$1" '
+    [.[] | select(.labels["herdr.tab"] == $tab and .created_ms <= $tender.created_ms) | .address]
+    + $placed - [$tender.address] | unique' <<<"$all")
+  arrangement opened "$1" "$panes" "$placed"
+}
+
 # Lays a tender out against its opener, in a split that holds the two alone.
 # Returns 1 where it cannot, with why_not saying why. The window may not have
 # seen a new terminal yet, and herdr-core refuses a write once the document
 # has changed since it was read, so either starts again from a new reading.
 lay_out() { # <tender> <opener> <beside|below> <share>
-  local +x plan answer
+  local +x plan answer document
   local type split deadline=$((SECONDS + window_wait_seconds))
   case $3 in beside) type=row ;; below) type=column ;; esac
   split=$(new_place_id s)
   while :; do
-    answer=$(core_call doc.get <<<"{\"name\": \"$window_document\"}")
+    answer=$(read_document)
+    document=$(jq -c .result.value <<<"$answer")
     plan=$(jq -c --arg name "$window_document" --arg tender "$1" --arg opener "$2" --arg type "$type" \
       --argjson share "$(printf '0.%02d' "$4")" --arg split "$split" "$layout_plan" <<<"$answer" 2>/dev/null) ||
       plan='{"outcome": "unknown"}'
     case $(jq -r .outcome <<<"$plan") in
-      same) return 0 ;;
+      same)
+        arrange_tenders "$document" look look "$1" "$1" "$2"
+        arrange_tenders "$document" kept laid "$1" "$1" "$2"
+        return 0
+        ;;
       change)
+        arrange_tenders "$document" look look "$1" "$1" "$2"
         answer=$(jq -c 'del(.outcome)' <<<"$plan" | core_call doc.set)
-        ! jq -e .result <<<"$answer" >/dev/null || return 0
+        if jq -e .result <<<"$answer" >/dev/null; then
+          arrange_tenders "$(jq -c .value <<<"$plan")" kept laid "$1" "$1" "$2"
+          return 0
+        fi
         why_not="herdr-core refused it: $(jq -r '.error.message' <<<"$answer")"
         [ "$(jq -r '.error.data.kind' <<<"$answer")" = conflict ] || return 1
         ;;
@@ -620,7 +705,8 @@ size() {
 
 open() {
   local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id line="" opener_terminal space="" tab=""
-  local workers_tab="" labels=() tender restoring terminal shown_at berth why_not=""
+  local workers_tab="" labels=() tender restoring terminal shown_at berth why_not="" laid=""
+  local +x document
   shift 7
   resume_seats
 
@@ -676,6 +762,7 @@ open() {
   # parent. A kept terminal comes back as a bare shell when herdr-core
   # restarts, where a terminal not kept would come back finished.
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
+  [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
   berth_command
   id=$(hc_call run --bg --keep --no-parent --no-notify --cwd "$cwd" \
     --label "berth.relationship=$as" --label "berth.place=$place" \
@@ -683,15 +770,21 @@ open() {
     -- "${berth[@]}" "$@" | jq -r .address)
   keep_command "$id" "$@"
   [ -n "$line" ] || hc_call label "$id" "berth.line=$id" >/dev/null
-  if [ -n "$label$workers_tab" ] || [ "$focus" = focus ]; then
-    terminal=$(hc_call get "$id")
+  terminal=$(hc_call get "$id")
+  [ "$as" != tender ] || arrange_opening "$terminal" "$tab" "$document"
+  if [ -n "$label$workers_tab" ] || [ "$focus" = focus ] || [ "$as" = tender ]; then
     if shown "$terminal"; then
       [ -z "$label" ] || name_place "$terminal" "$label"
       [ -z "$workers_tab" ] || window "${shown_at[0]}" tab.rename --id "${shown_at[2]}" --name workers
       [ "$focus" != focus ] || window "${shown_at[0]}" pane.focus --pane "${shown_at[3]}"
     fi
   fi
-  [ -z "$layout" ] || lay_out "$id" "$opener" "${layout% *}" "${layout#* }" ||
+  if [ -n "$layout" ] && lay_out "$id" "$opener" "${layout% *}" "${layout#* }"; then
+    laid=$layout
+  elif [ "$as" = tender ]; then
+    arrange_tenders "$(read_document | jq -c .result.value)" look laid "$id" "$id"
+  fi
+  [ -z "$layout" ] || [ -n "$laid" ] ||
     echo "berth (herdr-app): the berth $id is open, but its layout was not applied, because $why_not." >&2
   printf '%s\n' "$id"
 }
@@ -891,7 +984,7 @@ close() {
   done
   hc_call kill "$id" >/dev/null || [ $? = 3 ]
   hc_call rm "$id" >/dev/null || [ $? = 3 ]
-  rm -f "$(held_text "$id")" "$(state_dir)/$id".*.command
+  rm -f "$(held_text "$id")" "$(state_dir)/$id".*.command "$(state_dir)/$id".*.arrangement
 }
 
 # The berth-pane mod shows the berth.status label beside the pane's name. An
@@ -906,7 +999,7 @@ status() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | layout | size | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | rearranged | name | status | list | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
   server-pid) server_pid "$1" ;;
