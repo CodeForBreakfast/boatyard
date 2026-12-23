@@ -8,7 +8,7 @@ argument-hint: <beads, a label or a query naming the work>
 
 You turn a body of work into an effort that one steward can drive cold and end to end, and then you hand it to that steward. The work is usually beads that already exist, and it may be spread across several projects.
 
-The steward consumes a wired graph of outcome beads under one top bead and never builds one, and a worker never wires the graph, so building it is your job.
+The steward consumes a wired graph of outcome beads under one top bead and never builds one, and a worker never wires the graph, so building it is your job. The `shape` skill holds the method for getting from work to reviewed beads, and you follow it there. This skill holds what only an effort needs: the top bead, the readiness gate, the go-ahead and the handover.
 
 Coordination runs over commy: see its `using-commy` skill for channels, topics and tone. The `steward` skill is what consumes your output, and the `worker` skill is the seat that does the work.
 
@@ -16,26 +16,15 @@ Coordination runs over commy: see its `using-commy` skill for channels, topics a
 
 ## Scale to the work
 
-Muster work of **any size**: one small bead in this project, a handful of local beads, or an effort with slices in several trackers. The steps below are the same in every case, and the ones that don't apply collapse. For small or single-project work, expect three of them to collapse:
-
-- **No coordination across projects.** When nothing is foreign, skip *Shape other projects' slices over commy*.
-- **A trivial graph.** The top bead may be the one bead. It may also depend directly on a few beads that are each an outcome of the effort in its own right. That graph is complete, not deficient. A graph is trivial because the work is small, not because nobody worked out the outcomes, so a top bead with many beads directly beneath it needs the intermediate outcomes the bar asks for.
-- **A quick readiness gate.** `bd dep cycles` is empty, bdi lists the bead as ready, and each piece of code work reaches its evidence, as *The readiness gate* says. Skip the adversarial review, because it has nothing to find, unless your seat will take the effort over itself.
+Muster work of **any size**: one small bead in this project, a handful of local beads, or an effort with slices in several trackers. The steps below are the same in every case, and the ones that don't apply collapse. The top bead may be the one bead. It may also depend directly on a few beads that are each an outcome of the effort in its own right. That graph is complete, not deficient.
 
 ## The one principle everything hangs off
 
 **The graph you produce is the steward's entire cold-start input.** A fresh steward rebuilds the whole effort by reading the top bead and following everything it depends on, and from nothing else. So every fact the effort needs must be in the beads and their dependency edges before you hand over. A strand the top bead does not reach through its dependencies is one the steward cannot see, and unseen work never gets pushed.
 
-## You write only your own tracker
-
-Never run `bd` against another project's tracker, not even to read it. Two things follow:
-
-1. **A foreign strand enters the graph as a dependency on its home-project bead.** `bd dep add <local-bead> <foreign-id>` is written in your tracker and sits where the real dependency is: on the local bead that waits for the foreign work, or on the top bead where the foreign work is itself part of the goal. No local bead stands in for it. Readiness is read through `bdi`, because `bd ready` does not follow an edge into another tracker.
-2. **Foreign tracker work goes through that project's channel, over commy.** You post there, and whoever answers for that project finds, creates, shapes and wires the beads in its tracker and reports their ids back to you.
-
 ## Scope the effort
 
-The human points you at the work: bead ids, a label or a query in this project, or a mix of local beads and slices in named projects. Read the local beads directly. Handle foreign slices through their project's channel, never by reading their tracker.
+The human points you at the work: bead ids, a label or a query in this project, or a mix of local beads and slices in named projects. Read the local beads directly. Handle foreign slices through their project's channel, never by reading their tracker, as `shape` says.
 
 ## Choose or file the top bead
 
@@ -45,29 +34,17 @@ The top bead states the outcome the effort delivers, such as "installed and work
 
 The top bead is the effort's cold-restart record, as the bar describes. It lives in the project you are running in, which is the project the steward runs in. Whoever closes it has seen the evidence that its outcome is true, and the effort ends when it closes.
 
-## File and audit the work as outcomes
+## Shape the work
 
-File new work as outcome beads that meet the bar for each bead, and wire each outcome to the outcomes it needs. Hold each existing local bead to the bar for each bead. **Split** any bead whose title or definition of done holds several outcomes, as the bar's rules on splitting say. Say so as you split it so the human can interrupt, but don't wait for approval. Where a bead is thin on what a brief needs, flesh it out now.
+Load the `shape` skill with the Skill tool, naming `boatyard:shape`, and follow it for everything in scope, beads that already exist included. In an effort:
 
-**Work out the intermediate outcomes before you wire.** Ask what has to be true for the top bead to be true, and then what each of those needs, until you reach the work. Those answers are the outcomes the work hangs off, as the bar's rule on intermediate outcomes says. Adopt a bead that already states one of them, and file one where none does. Work that arrives as a flat list gets the same treatment. Find the outcome each bead serves and hang the bead there. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, say why in the top bead.
+- **The goal is the top bead.** Intermediate outcomes sit between it and the work. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, the top bead says why.
+- **A foreign slice that is itself part of the goal** is wired from the top bead. Name the commy topic you shape it in for the effort.
+- **The review waits for the top bead.** It covers the whole effort, so finish the top bead first, as below.
 
-## Shape other projects' slices over commy
+## Make the top bead a cold-restart record
 
-In a single-project effort there is nothing to do here, so go straight to wiring.
-
-For each other project the effort touches, hold a working session in that project's channel with whoever answers there. They know that tracker and that domain, so lean on them. The session produces a shaped, wired bead that both sides agree on.
-
-1. **Post the strand's context** in the foreign channel, in a topic named for the effort: what the effort is, and which slice that project owns.
-2. **Find or create the beads.** Some slices already have beads and some don't. Work with them to find the beads that cover the slice, or to create new ones, and take their lead on how to decompose the slice, where its edges sit, and whether something already covers it.
-3. **Get the slice into shape.** Its beads must meet the bar for each bead, and the slice must be **wired inside its home tracker so that one worker can drive it to done without an unwired stall**. A half-wired foreign slice is a stall the steward will hit mid-effort, so land it now.
-4. **Collect the ids and the ready state** they report.
-5. **Wire it in** with `bd dep add` from the waiting local bead, or the top bead, to the foreign id they reported.
-
-Where nobody answers in a foreign project's channel, reach that project as your host asks. A foreign project that still does not answer, or pushes back on shape or feasibility, is a blocker to raise with the human. Don't cover it with an edge to work nobody agreed to.
-
-## Wire the graph and make the top bead a cold-restart record
-
-Wire the graph and write the top bead to the bar for the graph and for the top bead. Put the effort's slug in the top bead's metadata:
+Write the top bead to the bar for the top bead. Put the effort's slug in its metadata:
 
 ```bash
 bd update <top-bead> --set-metadata effort_slug=<slug>
@@ -75,15 +52,19 @@ bd update <top-bead> --set-metadata effort_slug=<slug>
 
 Then run the bar's test: a fresh steward holding only the top bead and the graph can rebuild the whole effort.
 
+## Have the effort reviewed
+
+Run the review `shape` describes over the whole effort, top bead included. Two lines join the subagent's brief. It also reports work the top bead names that no bead carries, and code work that reaches its evidence through no release or deployment while the top bead gives no reason.
+
+**When your seat will take the effort over itself, the subagent review always runs, even on an effort of one bead.** A fresh steward is what proves the graph can be driven cold, and a seat that has held the whole conversation is not fresh. So add one more line to the subagent's brief: rebuild the effort from the top bead alone, and report every fact the effort needs that the beads do not hold.
+
 ## What waits on the human
 
-A blocker you raise with the human while preparing goes on a question bead that the held bead depends on.
-
-Each wait needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed. The go-ahead your host may require is a wait too, and *Wait for the go-ahead* says who watches it.
+Each wait on the human needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed. The go-ahead your host may require is a wait too, and *Wait for the go-ahead* says who watches it.
 
 ## The readiness gate
 
-Before you start the steward, confirm that the graph can be driven. All of these must hold:
+Once the review's findings are fixed, confirm that the graph can be driven. All of these must hold, and you hand over no effort while one of them fails:
 
 - `bd dep cycles` returns nothing.
 - Something in the effort can start now: bdi lists it under `ready` in the top bead's tree. Read the tree from your project's directory, and never scope the read with `--project`, because a blocker in a project left out then reads as not ready. A ready gate, or a ready bead labelled `human`, is a wait and does not count.
@@ -95,12 +76,6 @@ Before you start the steward, confirm that the graph can be driven. All of these
 - Every piece of work the top bead's description names is a bead in the top bead's tree, as the bar's rule for the top bead says. Read the description against the tree bdi printed, and file and wire each bead that is missing.
 - Each piece of code work reaches its evidence, as the bar's rule on where the graph ends says. For each bead that merges code, follow the beads that depend on it up to the evidence. Either a release or deployment bead sits on that path, or the top bead's description says why the outcome can be seen at the merge. Where neither holds, file and wire the missing bead, or add the reason to the top bead.
 - Every foreign strand is confirmed in good shape by its home project, and wired into the graph as an edge on its home-project id.
-
-For a graph that is not trivial, give **one** throwaway subagent an adversarial review of it, and keep only its verdict. Its brief: read the bar at its full path, and hunt for every breach of it, missing blockers included, for unwired foreign strands, for work the top bead names that no bead carries, and for code work that reaches its evidence through no release or deployment while the top bead gives no reason. The brief also has it test what each bead and edge means: a bead others hang off must hold a check that would be lost if its dependents were wired straight to its dependencies, and for each edge it must be able to say what the waiting bead's work or evidence takes from the other bead. Fix what it finds. This review is your own quality check, not a gate on the human. Where your seat may not start subagents, the review does not run, and the checks above remain the real bar.
-
-**When your seat will take the effort over itself, the review always runs, even on a trivial graph.** A fresh steward is what proves the graph can be driven cold, and a seat that has held the whole conversation is not fresh. So add one more line to the subagent's brief: rebuild the effort from the top bead alone, and report every fact the effort needs that the beads do not hold.
-
-**There is no confirmation checkpoint while you build.** Flow through the building, splitting, wiring and foreign shaping, and say what you do as you do it: beads created, splits made, edges added, slices confirmed. The human interrupts if something looks wrong. Don't stop to wait for approval.
 
 ## Start the steward
 
