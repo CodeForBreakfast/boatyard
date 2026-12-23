@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# bead-reviewed, run against the pinned bd. A record must stop counting once
+# the bead's text changes by plain bd, and must survive what a seat writes on
+# a bead as it works. See docs/design.md, "The review record".
+#
+# Run it with bd and bead-reviewed on the path. It makes its own throwaway
+# trackers, and a stand-in bdi that reads the second one.
+#
+# Needs: bash, coreutils, jq, shasum, bd, bead-reviewed.
+set -uo pipefail
+
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+# bd warns on stderr about settings this throwaway tracker does not need.
+quiet_bd() {
+  bd "$@" 2>/dev/null
+}
+
+reads() { # <what> <want status> <want output> <id>...
+  local what=$1 want_status=$2 want=$3 got status
+  shift 3
+  got=$(bead-reviewed "$@" 2>&1) && status=0 || status=$?
+  check "$what" "$want" "$got"
+  check "$what, by exit status" "$want_status" "$status"
+}
+
+review() { # <id>
+  bead-reviewed --record "$(bead-reviewed --fingerprint "$1")"
+}
+
+refuses() { # <what> <text the message holds> <argument>...
+  local what=$1 text=$2 got status
+  shift 2
+  got=$(bead-reviewed "$@" 2>&1) && status=0 || status=$?
+  check "$what" 2 "$status"
+  case "$got" in
+    *"$text"*) echo "ok: $what, and says why" ;;
+    *) echo "FAIL: $what: '$got' does not say '$text'"; failures=$((failures + 1)) ;;
+  esac
+}
+
+new_tracker() { # <prefix>
+  mkdir -p "$work/$1/.beads"
+  ( cd "$work/$1" && BEADS_DIR="$work/$1/.beads" \
+      bd init --prefix "$1" --skip-agents --non-interactive ) >/dev/null 2>&1 \
+    || { echo "FAIL: bd init"; exit 1; }
+}
+
+export HOME="$work/home" BD_NON_INTERACTIVE=1
+mkdir -p "$HOME"
+new_tracker t
+new_tracker o
+export BEADS_DIR="$work/t/.beads"
+cd "$work/t" || exit 1
+
+never='not reviewed: no review is recorded'
+changed='not reviewed: its text has changed since its review'
+
+bead=$(quiet_bd create --silent --title "The mast stands" --description "The mast stands upright.")
+reads "a bead nobody reviewed" 1 "$bead $never" "$bead"
+reads "recording a review" 0 "$bead reviewed" --record "$(bead-reviewed --fingerprint "$bead")"
+reads "a reviewed bead" 0 "$bead reviewed" "$bead"
+
+quiet_bd update "$bead" --description "The mast stands upright in a gale." >/dev/null
+reads "a bead whose description plain bd edited" 1 "$bead $changed" "$bead"
+quiet_bd update "$bead" --description "The mast stands upright." >/dev/null
+reads "a bead whose description is back as it was reviewed" 0 "$bead reviewed" "$bead"
+
+before=$(bead-reviewed --fingerprint "$bead")
+quiet_bd update "$bead" --description "The mast folds." >/dev/null
+refuses "recording a review of text since edited" "Review it as it is now" --record "$before"
+reads "a bead whose edited text nobody reviewed" 1 "$bead $changed" "$bead"
+review "$bead" >/dev/null
+reads "a bead reviewed again after an edit" 0 "$bead reviewed" "$bead"
+
+for field in title design acceptance; do
+  edited=$(quiet_bd create --silent --title "The $field counts" --description "One.")
+  review "$edited" >/dev/null
+  quiet_bd update "$edited" "--$field" "Something else" >/dev/null
+  reads "a bead whose $field changed" 1 "$edited $changed" "$edited"
+done
+
+# What a seat writes on a bead it works, which no review judged.
+blocker=$(quiet_bd create --silent --title "The keel is laid")
+quiet_bd dep add "$bead" "$blocker" >/dev/null
+quiet_bd update "$bead" --claim >/dev/null
+quiet_bd update "$bead" --set-metadata agent_pane=t9 --add-label rigging >/dev/null
+quiet_bd note "$bead" "Half done." >/dev/null
+reads "a reviewed bead that a seat works" 0 "$bead reviewed" "$bead"
+
+reads "several beads, one of them never reviewed" 1 \
+  "$(printf '%s\n' "$bead reviewed" "$blocker $never")" "$bead" "$blocker"
+
+refuses "a bead no tracker holds" "t-none" t-none
+refuses "a bead no tracker holds, beside a reviewed one" "t-none" "$bead" t-none
+refuses "recording a review on a bead no tracker holds" "t-none" --record t-none=sha256:0
+refuses "recording a review without the fingerprint of the text" "usage:" --record "$bead"
+refuses "no bead named" "usage:"
+refuses "recording with no bead named" "usage:" --record
+
+# Another project's bead is read through bdi, and never written.
+mkdir -p "$work/bin"
+cat > "$work/bin/bdi" <<STANDIN
+#!$BASH
+[ "\$1 \$2 \$3" = "read otter show" ] || { echo "unexpected: bdi \$*" >&2; exit 64; }
+BEADS_DIR="$work/o/.beads" exec bd show "\$4" --json --include-comments --include-dependents
+STANDIN
+chmod +x "$work/bin/bdi"
+export PATH="$work/bin:$PATH"
+
+foreign=$(BEADS_DIR="$work/o/.beads" quiet_bd create --silent --title "The rope holds")
+reads "another project's bead that nobody reviewed" 1 "otter:$foreign $never" "otter:$foreign"
+BEADS_DIR="$work/o/.beads" review "$foreign" >/dev/null
+reads "another project's reviewed bead" 0 "otter:$foreign reviewed" "otter:$foreign"
+refuses "recording a review in another project's tracker" "own tracker" --record "otter:$foreign=sha256:0"
+refuses "another project's bead that its tracker does not hold" "otter:o-none" otter:o-none
+
+# macOS may have no sha256sum, and a record made on one host is read on others.
+mkdir -p "$work/mac"
+for tool in bash bd bead-reviewed cat jq mktemp rm shasum; do
+  ln -s "$(command -v "$tool")" "$work/mac/$tool"
+done
+got=$(PATH="$work/mac" bead-reviewed "$bead" 2>&1)
+check "a reviewed bead read without sha256sum" "$bead reviewed" "$got"
+rm "$work/mac/shasum"
+PATH="$work/mac" bead-reviewed "$bead" >/dev/null 2>&1 && status=0 || status=$?
+check "a host that can take no fingerprint reads no bead as reviewed" 2 "$status"
+
+rm -rf "$work"
+[ "$failures" = 0 ]
