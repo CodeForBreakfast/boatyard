@@ -4,7 +4,7 @@
 #
 # Run it under with-herdr-yard.
 #
-# Needs: bash, coreutils, herdr, jq, berth.
+# Needs: bash, coreutils, grep, herdr, jq, berth.
 set -uo pipefail
 
 work=$(mktemp -d)
@@ -178,6 +178,52 @@ for as in worker tender; do
   beside=$(BERTH_ID=$landed berth open --as "$as" --focus --cwd "$work" -- true)
   check "a $as opened with --focus has focus" true "$(pane "$beside" focused)"
 done
+
+echo "# a tender is laid out in a split of its own with its opener"
+
+# Prints a tab's panes as "<pane> <x> <y> <width> <height>", in a fixed order.
+rects() { # <pane in the tab>
+  herdr --session "$BERTH_YARD" pane layout --pane "$1" |
+    jq -r '.result.layout.panes | sort_by(.pane_id)[] | "\(.pane_id) \(.rect | "\(.x) \(.y) \(.width) \(.height)")"'
+}
+
+focused() {
+  herdr --session "$BERTH_YARD" pane list | jq -r '.result.panes[] | select(.focused) | .pane_id'
+}
+
+lead=$(berth open --as independent --cwd "$work" -- true)
+right=$(herdr --session "$BERTH_YARD" pane split "$lead" --direction right --no-focus | jq -r .result.pane.pane_id)
+neighbour=$(rects "$lead" | grep "^$right ")
+watched=$(berth open --as independent --focus --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --below --share 25 --cwd "$work" --label view -- true)
+check "it opens below its opener with its share" "$lead 0 0 60 30
+$view 0 30 60 10" "$(rects "$lead" | grep -v "^$right ")"
+check "opening it leaves the other pane as it was" "$neighbour" "$(rects "$lead" | grep "^$right ")"
+check "laying it out keeps its id" "$view" "$(berth layout "$view" --beside --share 40)"
+check "it moves beside its opener" "$lead 0 0 36 40
+$view 36 0 24 40" "$(rects "$lead" | grep -v "^$right ")"
+check "moving it leaves the other pane as it was" "$neighbour" "$(rects "$lead" | grep "^$right ")"
+check "moving it leaves no tab behind" 1 \
+  "$(herdr --session "$BERTH_YARD" tab list --workspace "$(pane "$lead" workspace_id)" | jq '.result.tabs | length')"
+check "the watcher's focus stays in another workspace" "$watched" "$(focused)"
+
+landed=$(berth open --as independent --focus --cwd "$work" -- true)
+view_focused=$(BERTH_ID=$landed berth open --as tender --focus --cwd "$work" -- true)
+berth layout "$view_focused" --beside --share 30 >/dev/null
+check "a tender with the focus keeps it when it moves" "$view_focused" "$(focused)"
+herdr --session "$BERTH_YARD" pane focus --direction left --pane "$view_focused" >/dev/null
+berth layout "$view_focused" --below --share 30 >/dev/null
+check "an opener with the focus keeps it when its tender moves" "$landed" "$(focused)"
+
+echo "# a tender in a zoomed tab stays as it is"
+
+herdr --session "$BERTH_YARD" pane zoom "$landed" --on >/dev/null
+before=$(rects "$landed")
+said=$(berth layout "$view_focused" --beside 2>&1 >/dev/null) && status=0 || status=$?
+check "laying it out fails" 1 "$status"
+check "and says the layout was not applied" true \
+  "$(case $said in *"layout was not applied"*) echo true ;; *) echo false ;; esac)"
+check "nothing has moved" "$before" "$(rects "$landed")"
 
 echo
 if [ "$failures" -gt 0 ]; then

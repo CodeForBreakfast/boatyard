@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# The part of the port contract that says how a tender lies against its opener
+# and how much room a berth has. Every adapter must pass it, as it must pass
+# berth-contract. See docs/design.md, "The port: berth" and "Testing".
+#
+# Run it with berth on the path, and BERTH_BACKEND and BERTH_YARD naming a
+# yard that is up. BERTH_SHOW names a command that shows the yard to a person
+# until it is killed, and a layout can be seen only while the yard is shown. A
+# run without it checks only what holds while nobody is shown the yard, and
+# says so. The suite reads nothing of any backend, so it tells a layout from
+# the room that berth size reports.
+#
+# Needs: bash, coreutils, jq, berth, and whatever BERTH_SHOW needs.
+set -uo pipefail
+
+: "${BERTH_BACKEND:?}" "${BERTH_YARD:?}"
+unset BERTH_ID
+
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+field() { # <id> <field>
+  berth list | jq -r --arg id "$1" --arg field "$2" '.[] | select(.id == $id) | .[$field] // "null"'
+}
+
+listed() { # <id>
+  berth list | jq -r --arg id "$1" 'any(.[]; .id == $id)'
+}
+
+# Prints which side of its opener a tender lies on, as their rooms tell it: two
+# berths one above the other are as wide as each other, and two side by side
+# are as tall. Waits a while for it to be the side wanted.
+side() { # <opener> <tender> <side wanted>
+  local cols rows tender_cols tender_rows side=unknown _
+  for _ in $(seq 1 30); do
+    read -r cols rows <<<"$(berth size "$1")"
+    read -r tender_cols tender_rows <<<"$(berth size "$2")"
+    case "$cols $tender_cols" in
+      *unknown*) side=unknown ;;
+      *)
+        if [ $((cols - tender_cols)) -ge -1 ] && [ $((cols - tender_cols)) -le 1 ]; then side=below
+        elif [ "$rows" = "$tender_rows" ]; then side=beside
+        else side=neither; fi
+        ;;
+    esac
+    [ "$side" != "$3" ] || break
+    sleep 0.1
+  done
+  echo "$side"
+}
+
+# Is a tender's part of the room it has with its opener about the share given?
+# The multiplexer's own borders and headers take some of each.
+about_share() { # <opener> <tender> <beside|below> <percent>
+  local field=1 whole part
+  [ "$3" = beside ] || field=2
+  whole=$(berth size "$1" | cut -d' ' -f"$field")
+  part=$(berth size "$2" | cut -d' ' -f"$field")
+  part=$((100 * part / (whole + part)))
+  [ $((part - $4)) -ge -6 ] && [ $((part - $4)) -le 6 ] && echo true || echo "$part%"
+}
+
+echo "# a berth's room is not known while nobody is shown the yard"
+
+# shellcheck disable=SC2016 # the berth's own shell expands it
+lead=$(berth open --as independent --focus --cwd "$work" --label lead -- \
+  bash -c 'echo $$ >"$1"; exec sleep 600' lead "$work/lead.pid")
+size=$(berth size "$lead")
+check "size says so, and exits 0" "unknown 0" "$size $?"
+check "a berth asks for its own room with no id" unknown "$(BERTH_ID=$lead berth size)"
+
+laid=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label laid -- sleep 600 2>"$work/said")
+check "a tender given a layout opens" true "$(listed "$laid")"
+check "it is its opener's tender" "tender $lead" "$(field "$laid" relationship) $(field "$laid" parent)"
+check "its room is not known either" unknown "$(berth size "$laid")"
+berth close "$laid"
+
+echo "# a tender is laid out against its opener"
+
+if [ -z "${BERTH_SHOW:-}" ]; then
+  echo "not run: this run can show the yard to nobody"
+else
+  "$BERTH_SHOW" >"$work/shown.log" 2>&1 &
+  shown=$!
+  trap 'kill "$shown" 2>/dev/null' EXIT
+  for _ in $(seq 1 100); do
+    [ "$(berth size "$lead")" = unknown ] || break
+    sleep 0.1
+  done
+  check "a berth's room is known once it is shown" true \
+    "$([[ $(berth size "$lead") =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]] && echo true || echo false)"
+
+  laid=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label laid -- sleep 600 2>"$work/said")
+  check "a tender opened below says nothing" "" "$(cat "$work/said")"
+  check "it lies below its opener" below "$(side "$lead" "$laid" below)"
+  check "it has the share it was given" true "$(about_share "$lead" "$laid" below 30)"
+
+  # Two halves are as tall and as wide as each other either way, so the side
+  # is told by what the opener gives up.
+  read -r cols rows <<<"$(berth size "$lead")"
+  other=$(BERTH_ID=$lead berth open --as tender --beside --cwd "$work" --label other -- sleep 600)
+  for _ in $(seq 1 30); do
+    read -r cols_left rows_left <<<"$(berth size "$lead")"
+    [ "$cols_left" = "$cols" ] || break
+    sleep 0.1
+  done
+  check "a tender opened beside takes its opener's width and none of its height" "true $rows" \
+    "$([ "$cols_left" -lt "$cols" ] && echo true || echo false) $rows_left"
+  check "it has half where no share was given" true "$(about_share "$lead" "$other" beside 50)"
+  berth close "$other"
+  check "the first tender still lies below" below "$(side "$lead" "$laid" below)"
+
+  before=$(berth size "$laid")
+  moved=$(berth layout "$laid" --beside --share 40)
+  check "a moved tender lies beside its opener" beside "$(side "$lead" "$moved" beside)"
+  check "it has its new share" true "$(about_share "$lead" "$moved" beside 40)"
+  check "its room has changed" true "$([ "$(berth size "$moved")" != "$before" ] && echo true || echo false)"
+  check "layout prints the id the tender now has" true "$(listed "$moved")"
+  check "it keeps its label" laid "$(field "$moved" label)"
+  check "it is still its opener's tender" "tender $lead" "$(field "$moved" relationship) $(field "$moved" parent)"
+  check "its opener's program is left running" true \
+    "$(kill -0 "$(cat "$work/lead.pid")" 2>/dev/null && echo true || echo false)"
+  check "laying it out as it is changes nothing" "$moved $(berth size "$moved")" \
+    "$(berth layout "$moved" --beside --share 40) $(berth size "$moved")"
+
+  again=$(BERTH_ID=$lead berth open --as tender --below --cwd "$work" --label laid -- true 2>"$work/said")
+  check "opening it again gives the moved tender" "$moved" "$again"
+  check "opening it again with a layout leaves its layout alone" beside "$(side "$lead" "$moved" beside)"
+  check "and says the layout was not applied" true \
+    "$(case $(cat "$work/said") in *"layout was not applied"*) echo true ;; *) echo false ;; esac)"
+
+  moved=$(berth layout "$moved" --below --share 70)
+  check "a tender moves back below its opener" below "$(side "$lead" "$moved" below)"
+  check "it has its share there" true "$(about_share "$lead" "$moved" below 70)"
+  check "a tender lays itself out with no id" "$moved" "$(BERTH_ID=$moved berth layout --below --share 40)"
+  check "it has that share" true "$(about_share "$lead" "$moved" below 40)"
+
+  next=$(BERTH_ID=$lead berth open --as independent --tab --focus --cwd "$work" --label next -- sleep 600)
+  BERTH_ID=$next berth open --as tender --cwd "$work" --label laid -- true >/dev/null
+  moved=$(berth layout "$moved" --below --share 40)
+  check "a tender taken over from another tab joins its new opener" below "$(side "$next" "$moved" below)"
+  check "it has its share of the new opener's room" true "$(about_share "$next" "$moved" below 40)"
+  berth close "$next"
+
+  kill "$shown"
+  wait "$shown" 2>/dev/null
+  trap - EXIT
+  for _ in $(seq 1 100); do
+    [ "$(berth size "$lead")" != unknown ] || break
+    sleep 0.1
+  done
+  check "a berth's room is not known once nobody is shown it" unknown "$(berth size "$lead")"
+fi
+berth close "$lead"
+
+echo
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed."
+  exit 1
+fi
+echo "The layout contract holds for $BERTH_BACKEND."

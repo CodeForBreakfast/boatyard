@@ -7,7 +7,7 @@
 # tokens. herdr drops those when it restores a session, so the adapter keeps
 # a copy of each berth's tokens to put back.
 #
-# Needs: bash, coreutils, herdr, jq, lsof, and sign-on to resume an agent.
+# Needs: bash, coreutils, herdr, jq, lsof, ps, and sign-on to resume an agent.
 set -euo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
@@ -207,8 +207,8 @@ split_target() { # <min cols> <pane ids of one tab as a JSON array>
 }
 
 # Splits the given pane, and prints the new pane's id.
-split_pane() { # <focus|no-focus> <cwd> <"<pane id> <direction>">
-  herdr_result pane split "${3% *}" --direction "${3#* }" --cwd "$2" \
+split_pane() { # <focus|no-focus> <cwd> <"<pane id> <direction>"> [<ratio>]
+  herdr_result pane split "${3% *}" --direction "${3#* }" ${4:+--ratio "$4"} --cwd "$2" \
     "${berth_env[@]}" "--$1" | jq -r .pane.pane_id
 }
 
@@ -216,6 +216,91 @@ split_pane() { # <focus|no-focus> <cwd> <"<pane id> <direction>">
 # however narrow that leaves it.
 split_beside() { # <focus|no-focus> <cwd> <pane id>
   split_pane "$1" "$2" "$(split_target 0 "[\"$3\"]")"
+}
+
+split_direction() { # <beside|below>
+  case $1 in beside) echo right ;; below) echo down ;; esac
+}
+
+# herdr's ratio is the part of a split that its first pane keeps, which is the
+# tender's opener.
+split_ratio() { # <the tender's share>
+  printf '0.%02d\n' "$((100 - $1))"
+}
+
+# Does a tender already lie against its opener in a split of their own, as
+# asked?
+laid_out() { # <the tab's layout> <opener> <tender> <direction> <ratio>
+  jq -e --arg opener "$2" --arg tender "$3" --arg direction "$4" --argjson ratio "$5" '
+    def rect($id): first(.panes[] | select(.pane_id == $id) | .rect) // empty;
+    . as $tab | rect($opener) as $o | rect($tender) as $t
+    | any($tab.splits[]; .direction == $direction and ((.ratio - $ratio) | fabs) < 0.005
+        and .rect.x == $o.x and .rect.y == $o.y
+        and (if $direction == "down"
+          then $t.x == $o.x and $t.y == $o.y + $o.height and .rect.width == $o.width and .rect.height == $o.height + $t.height
+          else $t.y == $o.y and $t.x == $o.x + $o.width and .rect.height == $o.height and .rect.width == $o.width + $t.width
+          end))' <<<"$1" >/dev/null
+}
+
+move_pane() { # <pane> <pane move options>...
+  local moved
+  moved=$(herdr_result pane move "$@")
+  jq -e .move_result.changed <<<"$moved" >/dev/null ||
+    die "herdr did not move the berth $1, because of $(jq -r .move_result.reason <<<"$moved"), so its layout was not applied."
+  jq -r .move_result.pane.pane_id <<<"$moved"
+}
+
+# herdr moves no pane within its own tab, so a tender goes out to a tab of its
+# own and back. A move also leaves the terminals of the panes at their old
+# sizes until something resizes a pane, even by nothing. herdr moves no pane
+# out of a zoomed tab or into one, and zooming the tab again would take the
+# focus to it, so a tender there stays as it is.
+layout() { # <id> <beside|below> <share>
+  local id pane opener opener_pane tab direction ratio shape focus=no-focus
+  id=$(berth_id "$1")
+  restore_berths
+  pane=$(existing_pane "$id" "it cannot be laid out")
+  [ "$(jq -r '.tokens.berth_relationship // empty' <<<"$pane")" = tender ] ||
+    die "the berth $id is not a tender, so it has no layout against an opener."
+  opener=$(jq -r .tokens.berth_parent <<<"$pane")
+  opener_pane=$(existing_pane "$opener" "there is nothing to lay the berth $id out against")
+  tab=$(jq -r .tab_id <<<"$opener_pane")
+  direction=$(split_direction "$2")
+  ratio=$(split_ratio "$3")
+  shape=$(herdr_result pane layout --pane "$opener" | jq -c .layout)
+  if ! laid_out "$shape" "$opener" "$id" "$direction" "$ratio"; then
+    ! jq -e .zoomed <<<"$shape" >/dev/null ||
+      die "a pane is zoomed in the tab of the berth $opener, so the layout was not applied."
+    ! jq -e .focused <<<"$pane" >/dev/null || focus=focus
+    [ "$(jq -r .tab_id <<<"$pane")" != "$tab" ] || id=$(move_pane "$id" --new-tab --no-focus)
+    id=$(move_pane "$id" --tab "$tab" --split "$direction" --target-pane "$opener" --ratio "$ratio" "--$focus")
+    case $direction in right) direction=left ;; down) direction=up ;; esac
+    herdr_result pane resize --pane "$id" --direction "$direction" --amount 0 >/dev/null
+  fi
+  printf '%s\n' "$id"
+}
+
+# Each client that shows the yard holds a connection to the session's client
+# socket, which lsof lists beside the socket the server listens on. lsof takes
+# a while to read every process, so it reads only herdr's. With no client,
+# herdr lays its tabs out in a made-up size.
+yard_shown() {
+  local socket open_files
+  socket=$(herdr_call status server --json | jq -r '.socket // empty')
+  mapfile -t open_files < <(lsof -a -c /herdr/ -Ff -- "${socket%/*}/herdr-client.sock" 2>/dev/null | jq -Rr 'select(startswith("f"))')
+  [ ${#open_files[@]} -gt 1 ]
+}
+
+# herdr reports a pane's rect, borders included, so the size comes from the
+# pane's terminal.
+size() {
+  local id pid tty rows cols
+  id=$(berth_id "$1")
+  pid=$(on_berth "$id" "it has no size" herdr_result pane process-info --pane "$id" | jq -r .process_info.shell_pid)
+  yard_shown || { echo unknown; return; }
+  tty=$(ps -o tty= -p "$pid") || die "the terminal of the berth $id was not found."
+  read -r rows cols < <(stty size <"/dev/${tty//[[:space:]]/}")
+  printf '%s %s\n' "$cols" "$rows"
 }
 
 # herdr 0.9.3 cannot start a pane with a command, so the command is typed into
@@ -306,8 +391,8 @@ resume_command() { # <id>
 }
 
 open() {
-  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 id tender opener_pane workspace panes tab target
-  shift 6
+  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id tender opener_pane workspace panes tab target
+  shift 7
   restore_berths
 
   if [ "$as" = independent ]; then
@@ -344,12 +429,16 @@ open() {
         if jq -e '.tokens.berth_restored' <<<"$tender" >/dev/null && shell_alone "$id"; then
           run_in "$id" "$@"
         fi
+        [ -z "$layout" ] ||
+          echo "berth (herdr): the berth $id was already open, so the layout was not applied. berth layout changes it." >&2
         printf '%s\n' "$id"
         return
       fi
     fi
 
-    if [ "$as" = tender ]; then
+    if [ -n "$layout" ]; then
+      id=$(split_pane "$focus" "$cwd" "$opener $(split_direction "${layout% *}")" "$(split_ratio "${layout#* }")")
+    elif [ "$as" = tender ]; then
       id=$(split_beside "$focus" "$cwd" "$opener")
     else
       # An opener's workers fill a tab, then open another.
@@ -554,7 +643,7 @@ close() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
   resume-command) resume_command "$@" ;;
   server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;
