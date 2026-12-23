@@ -10,6 +10,9 @@
 # BERTH_OPEN_BY_HAND of its own. BERTH_CONTRACT_GAPS may name the cases its
 # backend cannot meet yet, as known_gap says.
 #
+# berth-layout-contract holds the rest of the contract, a tender's layout and a
+# berth's room.
+#
 # Needs: bash, coreutils, grep, jq, berth.
 set -uo pipefail
 
@@ -497,8 +500,8 @@ refused "a worker needs an opener" berth open --as worker --cwd "$work" -- true
 refused "a tender needs an opener" berth open --as tender --cwd "$work" -- true
 refused "a worker's opener has to exist" env BERTH_ID="$independent" berth open --as worker --cwd "$work" -- true
 refused "a berth beside its caller needs a caller" berth open --as independent --beside --cwd "$work" -- true
-refused "only an independent berth opens beside its caller" \
-  env BERTH_ID="$caller" berth open --as tender --beside --cwd "$work" -- true
+refused "a worker does not open beside its caller" \
+  env BERTH_ID="$caller" berth open --as worker --beside --cwd "$work" -- true
 refused "a berth in a tab of its caller's needs a caller" berth open --as independent --tab --cwd "$work" -- true
 refused "only an independent berth opens in a tab of its caller's" \
   env BERTH_ID="$caller" berth open --as worker --tab --cwd "$work" -- true
@@ -509,6 +512,9 @@ refused "a gone berth cannot take text" berth send-text "$independent" "too late
 refused "a gone berth cannot take a key" berth send-key "$independent" Enter
 refused "a gone berth cannot be waited on" berth wait-text "$independent" "too late" --timeout 1
 refused "a gone berth cannot be read" berth read "$independent"
+refused "a gone berth has no room to measure" berth size "$independent"
+refused "a gone berth cannot be laid out" berth layout "$independent" --below
+refused "only a tender is laid out" berth layout "$caller" --below
 refused "a gone berth cannot take a status text" berth status "$independent" "too late"
 refused "serve needs a yard" berth serve
 refused "open needs a relationship it knows" berth open --as stranger --cwd "$work" -- true

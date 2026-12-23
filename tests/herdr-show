@@ -1,0 +1,11 @@
+#!/usr/bin/env expect
+# Shows the throwaway herdr yard to a person, as BERTH_SHOW asks: it attaches
+# herdr's own client in a terminal of its own, until it is killed. The
+# terminal is large enough for a tender's share to be told from its borders.
+#
+# Needs: expect, herdr.
+set stty_init "rows 60 cols 180"
+trap {exit 0} {SIGTERM SIGINT}
+spawn -noecho herdr --session $env(BERTH_YARD)
+set timeout -1
+expect eof

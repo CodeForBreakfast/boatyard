@@ -61,7 +61,7 @@ berth=(bash "$work/berth")
 
 prints_usage "berth --help" "${berth[@]}" --help
 prints_usage "berth -h" "${berth[@]}" -h
-for verb in serve stop yard yards id open resumable name status list send-text send-key wait-text read state agent-state close; do
+for verb in serve stop yard yards id open resumable name status list send-text send-key wait-text read size layout state agent-state close; do
   prints_usage "berth $verb --help" "${berth[@]}" "$verb" --help
   prints_usage "berth $verb -h" "${berth[@]}" "$verb" -h
 done
@@ -177,6 +177,38 @@ refuses "status refuses an empty text" "${berth[@]}" status some-berth ""
 refuses "status refuses a text that starts with a dash" "${berth[@]}" status --verbose
 refuses "status refuses a dashed text for a named berth" "${berth[@]}" status some-berth -x
 refuses "status refuses a berth that starts with a dash" "${berth[@]}" status --clear some-berth
+
+passes "open passes a tender no layout unless it is asked for one" \
+  "open tender apart no-focus /  any-berth  true" "${berth[@]}" open --as tender --cwd / -- true
+passes "open passes a tender's side and share" \
+  "open tender apart no-focus / view any-berth below 30 true" \
+  "${berth[@]}" open --as tender --below --share 30 --cwd / --label view -- true
+passes "open gives a tender half where only its side is given" \
+  "open tender apart no-focus /  any-berth beside 50 true" "${berth[@]}" open --as tender --beside --cwd / -- true
+passes "open passes an independent berth beside its opener no share" \
+  "open independent beside no-focus /  any-berth  true" \
+  "${berth[@]}" open --as independent --beside --cwd / -- true
+refuses "open puts only a tender below" "${berth[@]}" open --as independent --below --cwd / -- true
+refuses "open gives only a tender a share" "${berth[@]}" open --as independent --beside --share 30 --cwd / -- true
+refuses "open needs a side with a share" "${berth[@]}" open --as tender --share 30 --cwd / -- true
+refuses "open gives a tender no tab" "${berth[@]}" open --as tender --tab --cwd / -- true
+refuses "open takes one side" "${berth[@]}" open --as tender --beside --below --cwd / -- true
+
+passes "layout passes a named tender" "layout some-berth beside 40" \
+  "${berth[@]}" layout some-berth --beside --share 40
+passes "layout takes its options before the berth" "layout some-berth below 40" \
+  "${berth[@]}" layout --share 40 --below some-berth
+passes "layout with no id lays out the calling berth, by half" "layout any-berth below 50" \
+  "${berth[@]}" layout --below
+refuses "layout needs a side" "${berth[@]}" layout some-berth --share 40
+refuses "layout takes one side" "${berth[@]}" layout some-berth --beside --below
+refuses "layout takes one berth" "${berth[@]}" layout some-berth another-berth --below
+for share in 0 100 040 half ""; do
+  refuses "layout refuses a share of '$share'" "${berth[@]}" layout some-berth --below --share "$share"
+done
+
+passes "size passes a named berth" "size some-berth" "${berth[@]}" size some-berth
+passes "size with no id measures the calling berth" "size any-berth" "${berth[@]}" size
 
 # A host such as one running herdr and the herdr app side by side names no
 # backend, and the calling pane's variables choose it.

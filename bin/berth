@@ -11,7 +11,9 @@
 #   yard
 #   yards
 #   id <id>
-#   open <independent|worker|tender> <apart|beside|tab> <focus|no-focus> <cwd> <label> <opener> <command>...
+#   open <independent|worker|tender> <apart|beside|tab> <focus|no-focus> <cwd> <label> <opener> <layout> <command>...
+#   layout <id> <beside|below> <share>
+#   size <id>
 #   resumable <id>
 #   name <id> <label>
 #   status <id> <text>
@@ -37,7 +39,10 @@
 # berth from its backend's own variables. <label> and <yard> may be empty.
 # <apart|beside|tab> is apart for every berth but an independent one that
 # opens next to its opener, or in a view of its own near its opener, rather
-# than in a place of its own.
+# than in a place of its own. <layout> is "<beside|below> <share>" for a
+# tender whose caller chose how it lies against its opener, and empty
+# otherwise. <share> is the tender's percentage of the room the two have.
+# size prints "<columns> <rows>", or unknown where nobody is shown the berth.
 #
 # Needs: bash, coreutils, ps, and whatever the adapter needs.
 set -euo pipefail
@@ -51,6 +56,10 @@ usage: berth serve <yard>
        berth id
        berth open --as independent|worker|tender --cwd <dir> [--label <text>] [--focus]
                   [--beside | --tab] -- <command>...
+       berth open --as tender --cwd <dir> [--label <text>] [--focus]
+                  [--beside | --below [--share <percent>]] -- <command>...
+       berth layout [<id>] --beside | --below [--share <percent>]
+       berth size [<id>]
        berth resumable [<id>]
        berth name [<id>] <label>
        berth status [<id>] <text> | --clear
@@ -145,6 +154,14 @@ refuse_a_mistaken_stop() { # <yard>
   die "the yard $yard is left running, because this stop comes from a multiplexer pane that did not start it. Stopping a yard ends every seat in it. A person can stop it from outside every pane, such as through its service manager."
 }
 
+# Prints the layout that a tender's side and share ask for, or nothing where
+# neither was given. A side without a share gives the tender half.
+tender_layout() { # <side> <share, or unset>
+  [ $# = 1 ] || [[ $2 =~ ^[1-9][0-9]?$ ]] || die "a share is a whole percentage from 1 to 99."
+  [ -n "$1" ] || { [ $# = 1 ] || die "a share needs --beside or --below."; return 0; }
+  printf '%s %s\n' "$1" "${2:-50}"
+}
+
 case "$verb" in
   serve)
     [ $# = 1 ] || usage
@@ -156,27 +173,56 @@ case "$verb" in
     exec "$adapter" stop "$1"
     ;;
   open)
-    as="" cwd="" label="" focus=no-focus place=apart
+    as="" cwd="" label="" focus=no-focus side="" share=()
     while [ $# -gt 0 ]; do
       case "$1" in
         --as) as=${2:-}; shift 2 || usage ;;
         --cwd) cwd=${2:-}; shift 2 || usage ;;
         --label) label=${2:-}; shift 2 || usage ;;
         --focus) focus=focus; shift ;;
-        --beside | --tab)
-          [ "$place" = apart ] || usage
-          place=${1#--}
+        --share) share=("${2:-}"); shift 2 || usage ;;
+        --beside | --below | --tab)
+          [ -z "$side" ] || usage
+          side=${1#--}
           shift
           ;;
         --) shift; break ;;
         *) usage ;;
       esac
     done
-    case "$as" in independent | worker | tender) ;; *) usage ;; esac
-    [ "$place" = apart ] || [ "$as" = independent ] || usage
+    place=apart layout=""
+    case "$as/$side" in
+      independent/ | worker/) ;;
+      independent/beside | independent/tab) place=$side ;;
+      tender/ | tender/beside | tender/below) layout=$(tender_layout "$side" "${share[@]}") ;;
+      *) usage ;;
+    esac
+    [ "$as" = tender ] || [ ${#share[@]} = 0 ] || usage
     [ -n "$cwd" ] && [ $# -gt 0 ] || usage
     [ -d "$cwd" ] || die "--cwd $cwd is not a directory."
-    exec "$adapter" open "$as" "$place" "$focus" "$(cd "$cwd" && pwd)" "$label" "${BERTH_ID:-}" "$@"
+    exec "$adapter" open "$as" "$place" "$focus" "$(cd "$cwd" && pwd)" "$label" "${BERTH_ID:-}" "$layout" "$@"
+    ;;
+  layout)
+    id="" side="" share=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --share) share=("${2:-}"); shift 2 || usage ;;
+        --beside | --below)
+          [ -z "$side" ] || usage
+          side=${1#--}
+          shift
+          ;;
+        -*) usage ;;
+        *)
+          [ -z "$id" ] || usage
+          id=$1
+          shift
+          ;;
+      esac
+    done
+    [ -n "$side" ] || usage
+    layout=$(tender_layout "$side" "${share[@]}")
+    exec "$adapter" layout "${id:-${BERTH_ID:-}}" "${layout% *}" "${layout#* }"
     ;;
   name | send-text | send-key)
     [ "$verb" != name ] || [[ ${*: -1} != -* ]] || die "a label cannot start with a dash."
@@ -237,7 +283,7 @@ case "$verb" in
     done
     exec "$adapter" list "$yard" "$scope"
     ;;
-  resumable | read | state | agent-state | close)
+  resumable | read | size | state | agent-state | close)
     case $# in
       0) exec "$adapter" "$verb" "${BERTH_ID:-}" ;;
       1) exec "$adapter" "$verb" "$1" ;;

@@ -142,12 +142,20 @@ existing_terminal() { # <id> <what the verb could not do>
   on_berth "$1" "$2" terminal_get "$1"
 }
 
+# Prints herdr-core's whole answer to a method that hc has no command for, given
+# its params on standard input.
+core_call() { # <method>
+  local +x out
+  yard_running "$yard" || die "the yard $yard is not up."
+  out=$(jq -c --arg method "$1" '{jsonrpc: "2.0", id: 1, method: $method, params: .}' | hc_env hc connect 2>&1) ||
+    die "hc connect failed in yard $yard: $out"
+  printf '%s\n' "$out"
+}
+
 # Every live terminal of the yard, in one call.
 terminals() {
   local +x out
-  yard_running "$yard" || die "the yard $yard is not up."
-  out=$(hc_env hc connect <<<'{"jsonrpc":"2.0","id":1,"method":"terminal.list","params":{}}' 2>&1) ||
-    die "hc connect failed in yard $yard: $out"
+  out=$(core_call terminal.list <<<'{}')
   jq -ce '.result.terminals' <<<"$out" 2>/dev/null ||
     die "hc's terminal list failed in yard $yard: $out"
 }
@@ -402,16 +410,21 @@ window_homes() {
   printf '%s\n' "$default" "$(yard_window_home)" | uniq
 }
 
+open_window_homes() {
+  local home
+  command -v herdr-app >/dev/null || return 0
+  while read -r home; do
+    ! HERDR_APP_HOME=$home herdr-app status >/dev/null 2>&1 || printf '%s\n' "$home"
+  done < <(window_homes)
+}
+
 # Prints the home of the window that shows a berth, and that window's ids for
 # the berth's space, tab and pane. A window prefixes the ids of a yard it shows
 # as a machine with the machine's name. The space id is the adapter's own and
 # unique, so a terminal with the same id in another yard never matches.
 window_place() { # <terminal>
-  local home homes=() place deadline=$((SECONDS + window_wait_seconds))
-  command -v herdr-app >/dev/null || return 1
-  while read -r home; do
-    HERDR_APP_HOME=$home herdr-app status >/dev/null 2>&1 && homes+=("$home")
-  done < <(window_homes)
+  local home homes place deadline=$((SECONDS + window_wait_seconds))
+  mapfile -t homes < <(open_window_homes)
   [ ${#homes[@]} -gt 0 ] || return 1
   while :; do
     for home in "${homes[@]}"; do
@@ -463,10 +476,152 @@ shown() { # <terminal>
   [ ${#shown_at[@]} = 4 ]
 }
 
+# The app has no command that turns a split. The window keeps its spaces, tabs
+# and splits in this document of herdr-core's, and takes a change to it at
+# once. The app's guide describes the document but supports no writing to it,
+# so berth changes only a tree whose every part it knows.
+window_document=herdr-app
+# shellcheck disable=SC2016 # jq expands it
+layout_plan='
+  def container: .type == "row" or .type == "column";
+  def known: type == "object" and (.size == null or (.size.weight | type) == "number")
+    and ((.type == "block" and (.content | type) == "object")
+      or (container and (.children | type) == "array" and all(.children[]; known)));
+  def shows($id): .type == "block" and .content.terminal == $id;
+  def panes: recurse(.children[]?) | select(.type == "block");
+  def weight: .size.weight // 1;
+  def pair: container and (.children | length) == 2
+    and (.children[0] | shows($opener)) and (.children[1] | shows($tender));
+  def as_asked: pair and .type == $type
+    and ((.children | (.[1] | weight) / (map(weight) | add)) - $share | fabs) < 0.005;
+
+  # What a tender leaves goes to its opener where the two share a split, so
+  # that every other pane there keeps its room.
+  def without_tender:
+    if container then
+      ([.children[] | select(shows($tender)) | weight] | add) as $left
+      | if $left then
+          .children |= map(select(shows($tender) | not) | if shows($opener) then .size.weight = weight + $left else . end)
+        else . end
+      | .children |= map(any(.children[]?; shows($tender)) as $loses | .size as $size | without_tender
+        | if $loses and (.children | length) == 1 then .children[0] | .size = $size | del(.size | nulls) else . end)
+    else . end;
+  def with_pair($pane):
+    if shows($opener) then
+      {type: $type, id: $split, size: {weight: weight}, children: [
+        (.size = {weight: (1 - $share)}), ($pane | .size = {weight: $share})]}
+    elif container then .children |= map(with_pair($pane))
+    else . end;
+
+  def holds($id): any(.root | panes; shows($id));
+
+  .result as {$value, $version}
+  | if $value == null then {outcome: "absent"}
+    else [$value.spaces[].tabs[] | select(holds($opener) or holds($tender))] as $tabs
+      | [$tabs[].root | panes | select(shows($opener) or shows($tender))] as $panes
+      | if any($tabs[].root; known | not) then {outcome: "unknown"}
+        elif ($panes | length) < 2 then {outcome: "absent"}
+        elif ($panes | length) > 2 or $panes[0].content.terminal == $panes[1].content.terminal then {outcome: "unknown"}
+        elif any($tabs[].root | recurse(.children[]?); as_asked) then {outcome: "same"}
+        else first($panes[] | select(shows($tender))) as $pane
+          | {outcome: "change", name: $name, version: $version, value: ($value
+            | .spaces |= map(if any(.tabs[]; holds($opener) or holds($tender)) then
+                (.tabs |= map(if holds($opener) or holds($tender) then
+                    (.root |= (without_tender | with_pair($pane))) | select(.root.children != [])
+                  else . end))
+                | select(.tabs != [])
+              else . end))}
+        end
+    end'
+
+# Lays a tender out against its opener, in a split that holds the two alone.
+# Returns 1 where it cannot, with why_not saying why. The window may not have
+# seen a new terminal yet, and herdr-core refuses a write once the document
+# has changed since it was read, so either starts again from a new reading.
+lay_out() { # <tender> <opener> <beside|below> <share>
+  local +x plan answer
+  local type split deadline=$((SECONDS + window_wait_seconds))
+  case $3 in beside) type=row ;; below) type=column ;; esac
+  split=$(new_place_id s)
+  while :; do
+    answer=$(core_call doc.get <<<"{\"name\": \"$window_document\"}")
+    plan=$(jq -c --arg name "$window_document" --arg tender "$1" --arg opener "$2" --arg type "$type" \
+      --argjson share "$(printf '0.%02d' "$4")" --arg split "$split" "$layout_plan" <<<"$answer" 2>/dev/null) ||
+      plan='{"outcome": "unknown"}'
+    case $(jq -r .outcome <<<"$plan") in
+      same) return 0 ;;
+      change)
+        answer=$(jq -c 'del(.outcome)' <<<"$plan" | core_call doc.set)
+        ! jq -e .result <<<"$answer" >/dev/null || return 0
+        why_not="herdr-core refused it: $(jq -r '.error.message' <<<"$answer")"
+        [ "$(jq -r '.error.data.kind' <<<"$answer")" = conflict ] || return 1
+        ;;
+      absent)
+        why_not="no window has shown the two berths"
+        [ -n "$(open_window_homes)" ] || return 1
+        ;;
+      *)
+        why_not="the window keeps its layout in a form that berth does not know"
+        return 1
+        ;;
+    esac
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.2
+  done
+}
+
+layout() { # <id> <beside|below> <share>
+  local id terminal opener opener_terminal why_not="" label labels=()
+  id=$(berth_id "$1")
+  resume_seats
+  terminal=$(existing_terminal "$id" "it cannot be laid out")
+  [ "$(jq -r '.labels["berth.relationship"]' <<<"$terminal")" = tender ] ||
+    die "the berth $id is not a tender, so it has no layout against an opener."
+  opener=$(jq -r '.labels["berth.parent"]' <<<"$terminal")
+  opener_terminal=$(existing_terminal "$opener" "there is nothing to lay the berth $id out against")
+  lay_out "$id" "$opener" "$2" "$3" || die "the layout was not applied to the berth $id, because $why_not."
+  # A tender taken over from another tab is now in its opener's.
+  for label in herdr.space herdr.tab; do
+    labels+=("$label=$(jq -r --arg label "$label" '.labels[$label]' <<<"$opener_terminal")")
+  done
+  hc_call label "$id" "${labels[@]}" >/dev/null
+  printf '%s\n' "$id"
+}
+
+# A window resizes a terminal a moment after it lays its tab out, so a size
+# counts once it has held for several polls in a row.
+size_settle_polls=4
+size_poll_seconds=0.2
+
+settled_size() { # <id>
+  local size last="" held=0 deadline=$((SECONDS + window_wait_seconds))
+  while [ "$held" -lt "$size_settle_polls" ] && [ "$SECONDS" -le "$deadline" ]; do
+    [ -z "$last" ] || sleep "$size_poll_seconds"
+    size=$(existing_terminal "$1" "it has no size" | jq -r '"\(.cols) \(.rows)"')
+    [ "$size" = "$last" ] && held=$((held + 1)) || held=0
+    last=$size
+  done
+  printf '%s\n' "$last"
+}
+
+# A terminal has a real size only while its tab is on show. Otherwise it keeps
+# the last one it had, or one that herdr-core made up.
+size() {
+  local id terminal shown_at
+  id=$(berth_id "$1")
+  terminal=$(existing_terminal "$id" "it has no size")
+  if window_wait_seconds=0 shown "$terminal" &&
+    [ "$(HERDR_APP_HOME=${shown_at[0]} herdr-app status | jq -r .tab)" = "${shown_at[2]}" ]; then
+    settled_size "$id"
+  else
+    echo unknown
+  fi
+}
+
 open() {
-  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 id line="" opener_terminal space="" tab=""
-  local workers_tab="" labels=() tender restoring terminal shown_at berth
-  shift 6
+  local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id line="" opener_terminal space="" tab=""
+  local workers_tab="" labels=() tender restoring terminal shown_at berth why_not=""
+  shift 7
   resume_seats
 
   if [ "$as" = independent ] && [ "$place" = apart ]; then
@@ -509,6 +664,8 @@ open() {
         keep_command "$id" "$@"
       fi
       restore_unlock
+      [ -z "$layout" ] ||
+        echo "berth (herdr-app): the berth $id was already open, so the layout was not applied. berth layout changes it." >&2
       printf '%s\n' "$id"
       return
     fi
@@ -534,6 +691,8 @@ open() {
       [ "$focus" != focus ] || window "${shown_at[0]}" pane.focus --pane "${shown_at[3]}"
     fi
   fi
+  [ -z "$layout" ] || lay_out "$id" "$opener" "${layout% *}" "${layout#* }" ||
+    echo "berth (herdr-app): the berth $id is open, but its layout was not applied, because $why_not." >&2
   printf '%s\n' "$id"
 }
 
@@ -747,7 +906,7 @@ status() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | name | status | list | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
   server-pid) server_pid "$1" ;;

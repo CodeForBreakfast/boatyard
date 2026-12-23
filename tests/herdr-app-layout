@@ -2,6 +2,9 @@
 # The herdr app adapter's layout rules, which the port contract leaves to each
 # adapter. A berth's place in the app window is the herdr.space and herdr.tab
 # labels on its terminal, so these checks read the labels. They need no window.
+# How a tender lies against its opener is in the document that the window keeps
+# in herdr-core, so those checks keep one as a window would, and read what berth
+# makes of it. Only a real window shows that it takes the change.
 # See docs/design.md, "The herdr app adapter".
 #
 # Run it under with-herdr-app-yard.
@@ -119,6 +122,136 @@ berth close "$first"
 check "its workers are gone" false "$(exists "${workers[1]}")"
 check "its tender is gone" false "$(exists "$tender")"
 check "the other independent berth stays" true "$(exists "$second")"
+
+echo "# a tender's layout waits on a window"
+
+core() { # <method> <params>
+  jq -cn --arg method "$1" --argjson params "$2" '{jsonrpc: "2.0", id: 1, method: $method, params: $params}' |
+    env -u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID HC_SESSION="$BERTH_YARD" hc connect
+}
+
+kept() { # <value|version>
+  core doc.get '{"name": "herdr-app"}' | jq -c --arg field "$1" '.result[$field]'
+}
+
+# Keeps a document as a window would, against the version it read. Fails where
+# the document has changed since.
+window_keeps() { # <document> [<version>]
+  core doc.set "$(jq -cn --argjson value "$1" --argjson version "${2:-$(kept version)}" \
+    '{name: "herdr-app", version: $version, value: $value}')" | jq -e .result >/dev/null
+}
+
+not_applied() { # <what berth said>
+  case $1 in *"layout was not applied"*) echo true ;; *) echo false ;; esac
+}
+
+lead=$(berth open --as independent --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label view -- true 2>"$work/said")
+check "the tender opens with no window" true "$(exists "$view")"
+check "berth says its layout was not applied" true "$(not_applied "$(cat "$work/said")")"
+said=$(berth layout "$view" --below 2>&1 >/dev/null) && status=0 || status=$?
+check "laying it out with no window fails" 1 "$status"
+check "and says the layout was not applied" true "$(not_applied "$said")"
+check "berth writes no document of its own" null "$(kept value)"
+
+echo "# a tender is laid out in a split of its own with its opener"
+
+# Draws a tab as "<type>[<child>=<percent> ...]", with each pane named by its
+# terminal or its mod.
+tab() {
+  kept value | jq -r '
+    def drawn: if .type == "block" then .content.terminal // .content.mod
+      else "\(.type)[" + (.children | map(drawn + (if .size.weight then "=\(.size.weight * 100 | round)" else "" end))
+        | join(" ")) + "]" end;
+    .spaces[0].tabs[0].root | drawn'
+}
+
+pane() { # <terminal> <weight>
+  jq -cn --arg terminal "$1" --argjson weight "$2" \
+    '{type: "block", id: "p\($terminal)", title: "of \($terminal)", content: {terminal: $terminal}, size: {weight: $weight}}'
+}
+
+# A document whose first space has the given tabs.
+document() { # <tabs as jq, over $lead, $view and $notes, which take a weight>
+  jq -cn --argjson lead "$(pane "$lead" 1)" --argjson view "$(pane "$view" 1)" --argjson second "$(pane "$second" 1)" "
+    def lead(\$w): \$lead | .size.weight = \$w;
+    def view(\$w): \$view | .size.weight = \$w;
+    def notes(\$w): {type: \"block\", id: \"pnotes\", content: {mod: \"notes\", props: {file: \"a.md\"}}, size: {weight: \$w}};
+    def tab(\$id; \$children): {id: \$id, name: \"named \(\$id)\", root: {type: \"row\", id: \$id, children: \$children}};
+    {later: \"kept\", spaces: [{id: \"sp1\", name: \"effort\", tabs: [$1]},
+      {id: \"sp2\", folder: \"/\", tabs: [tab(\"tb9\"; [\$second])]}]}"
+}
+
+row=$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')
+window_keeps "$row"
+check "layout prints the tender's id" "$view" "$(berth layout "$view" --below --share 30)"
+check "the pair takes the room the two had, and the other pane keeps its own" \
+  "row[column[$lead=70 $view=30]=75 notes=25]" "$(tab)"
+check "nothing outside the tab's tree changes" "$(jq -cS 'del(.spaces[0].tabs[0].root)' <<<"$row")" \
+  "$(kept value | jq -cS 'del(.spaces[0].tabs[0].root)')"
+check "each pane keeps its id and its title" "p$lead of $lead p$view of $view" \
+  "$(kept value | jq -r '[.spaces[0].tabs[0].root.children[0].children[] | .id, .title] | join(" ")')"
+berth layout "$view" --beside --share 40 >/dev/null
+check "it moves beside its opener in the same room" "row[row[$lead=60 $view=40]=75 notes=25]" "$(tab)"
+version=$(kept version)
+berth layout "$view" --beside --share 40 >/dev/null
+check "laying it out as it is writes nothing" "$version" "$(kept version)"
+
+window_keeps "$(document 'tab("tb1"; [lead(0.5), view(0.5)])')"
+version=$(kept version)
+berth layout "$view" --beside --share 50 >/dev/null
+check "a pair the window split as asked is left alone" "$version" "$(kept version)"
+
+window_keeps "$(document 'tab("tb1"; [lead(0.5),
+  {type: "column", id: "s1", size: {weight: 0.5}, children: [view(0.5), notes(0.5)]}])')"
+berth layout "$view" --below --share 50 >/dev/null
+check "a pane the tender shared a split with takes the whole of it" \
+  "row[column[$lead=50 $view=50]=50 notes=50]" "$(tab)"
+
+window_keeps "$(document 'tab("tb1"; [{type: "column", id: "s1", children: [view(0.5), notes(0.5)]}]), tab("tb2"; [lead(1)])')"
+berth layout "$view" --below --share 50 >/dev/null
+check "a pane left alone in a split that had no size gets no empty one" 0 \
+  "$(kept value | jq '[.. | objects | select(has("size") and .size == null)] | length')"
+
+window_keeps "$(document 'tab("tb0"; [view(1)]), tab("tb1"; [lead(1)])')"
+berth layout "$view" --below --share 50 >/dev/null
+check "a tender alone in another tab joins its opener" "row[column[$lead=50 $view=50]=100]" "$(tab)"
+check "the tab it leaves empty goes" 1 "$(kept value | jq '.spaces[0].tabs | length')"
+
+echo "# a layout berth does not know is left alone"
+
+while IFS= read -r strange; do
+  window_keeps "$strange"
+  said=$(berth layout "$view" --below 2>&1 >/dev/null) && status=0 || status=$?
+  check "laying a tender out there fails, and says it was not applied" "1 true" "$status $(not_applied "$said")"
+  check "the document is as it was" "$(jq -cS . <<<"$strange")" "$(kept value | jq -cS .)"
+done < <(
+  jq -c '.spaces[0].tabs[0].root.type = "grid"' <<<"$row"
+  jq -c '.spaces[0].tabs[0].root.children[0].size = {px: 300}' <<<"$row"
+  jq -c '.spaces[0].tabs[0].root.children |= . + [.[1]]' <<<"$row"
+  echo '{"spaces": "none"}'
+)
+
+echo "# a change the window makes at the same moment is kept"
+
+# The window renames the space over and over, each time from the name it reads.
+window_keeps "$(jq -c '.spaces[0].name = 0' <<<"$row")"
+renames=40
+for _ in $(seq 1 "$renames"); do
+  until answer=$(core doc.get '{"name": "herdr-app"}') &&
+    window_keeps "$(jq -c '.result.value | .spaces[0].name += 1' <<<"$answer")" "$(jq .result.version <<<"$answer")"; do :; done
+done &
+window=$!
+turns=0
+while kill -0 "$window" 2>/dev/null; do
+  berth layout "$view" --below --share 30 >/dev/null
+  berth layout "$view" --beside --share 40 >/dev/null
+  turns=$((turns + 1))
+done
+wait "$window"
+check "berth laid the tender out meanwhile" true "$([ "$turns" -gt 0 ] && echo true || echo false)"
+check "every change the window made is kept" "$renames" "$(kept value | jq '.spaces[0].name')"
+check "so is the tender's layout" "row[row[$lead=60 $view=40]=75 notes=25]" "$(tab)"
 
 echo
 if [ "$failures" -gt 0 ]; then

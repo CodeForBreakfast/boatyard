@@ -12,9 +12,13 @@ let
   # sandbox.
   herdrSuite = suite: pkgs.runCommand "berth-${suite}"
     { nativeBuildInputs = [ berth sign-on pkgs.bash pkgs.coreutils pkgs.herdr pkgs.jq ]; } ''
-    export BERTH_OPEN_BY_HAND=${openByHand}
+    export BERTH_OPEN_BY_HAND=${openByHand} BERTH_SHOW=${showHerdr}
     bash ${../../tests/with-herdr-yard} bash ${../../tests + "/${suite}"}
     touch $out
+  '';
+
+  showHerdr = pkgs.writeShellScript "herdr-show" ''
+    exec ${pkgs.expect}/bin/expect ${../../tests/herdr-show}
   '';
 
   openByHandInApp = pkgs.writeShellScript "herdr-app-open-by-hand" ''
@@ -42,6 +46,8 @@ in
     berth-contract-herdr-app = (herdrAppSuite "berth-contract").overrideAttrs {
       BERTH_SERVED_WITH = "HERDR_PANE_ID=w1:p1 HERDR_ENV=1 BERTH_ID=w1:p1 CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 SHELL=/seat/bin/bash";
     };
+    berth-layout-contract-herdr = herdrSuite "berth-layout-contract";
+    berth-layout-contract-herdr-app = herdrAppSuite "berth-layout-contract";
     berth-herdr-app-caller = herdrAppSuite "herdr-app-caller";
     berth-herdr-app-layout = herdrAppSuite "herdr-app-layout";
     berth-herdr-app-long-list = herdrAppSuite "herdr-app-long-list";
@@ -77,7 +83,8 @@ in
     berth-shellcheck = pkgs.runCommand "berth-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
       shellcheck ${../../bin/berth} ${../../bin/berth-herdr} ${../../bin/berth-herdr-state} \
-        ${../../tests/with-herdr-yard} ${../../tests/berth-contract} ${../../tests/herdr-layout} \
+        ${../../tests/with-herdr-yard} ${../../tests/berth-contract} \
+        ${../../tests/berth-layout-contract} ${../../tests/herdr-layout} \
         ${../../tests/herdr-state} ${../../tests/herdr-lost-agent} ${../../tests/herdr-caller} \
         ${../../tests/herdr-shell-start} ${../../tests/herdr-binary} ${../../tests/herdr-session} ${../../tests/herdr-restore} \
         ${../../tests/herdr-resume} ${../../tests/herdr-status} ${../../tests/herdr-app-status} \
