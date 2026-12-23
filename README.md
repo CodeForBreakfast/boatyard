@@ -89,7 +89,7 @@ Compaction is off unless a session opts in. `sign-on` opts in every seat it laun
 
 Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`. Don't allow every `heavy-slot` command the same way, because it runs whatever command it is given.
 
-A host runs two heavy jobs at once. To change that, write the number to `~/.config/boatyard/heavy-slots`. It takes effect at once. `heavy-slot --history` prints how long each job waited for its slot and how long it held it.
+A host runs two heavy jobs at once. To change that, write the number to `~/.config/boatyard/heavy-slots`. It takes effect at once. `heavy-slot --history` prints how long each job waited and how long it held its slot.
 
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 
