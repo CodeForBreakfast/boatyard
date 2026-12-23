@@ -8,9 +8,9 @@ argument-hint: <the work, or the beads that hold it>
 
 You take a body of work and leave it as outcome beads that meet the bar, wired to the outcomes they need and reviewed. The work may be a request in conversation, a document, beads that already exist, or a mix of them.
 
-**Filing is not building.** Shaping needs no go-ahead, and it ends once the beads are reviewed. Do none of the work, and start no seat for it. Where another skill sent you here, go back to it when you finish.
+**Filing is not building.** Shaping needs no go-ahead, and it ends once the beads are reviewed. Do none of the work, and start no seat for it.
 
-**The bar a good bead meets is written in `references/good-bead.md` under the plugin's root,** which is two directories above this skill's base directory. Read it before you file anything, because this skill gives the method and leaves the rules to the bar. An effort is a top bead that a steward drives, with everything that bead depends on. The bar marks the rules that only an effort can meet, and they apply only where your beads belong to one.
+**The bar a good bead meets is written in `references/good-bead.md` under the plugin's root,** which is two directories above this skill's base directory. Read it before you file anything. An effort is a top bead that a steward drives, with everything that bead depends on. The bar marks the rules that only an effort can meet, and they apply only where your beads belong to one.
 
 **Say what you do as you do it:** beads filed, splits made, edges added, slices agreed. The human interrupts if something looks wrong, so don't stop to wait for approval.
 
@@ -29,7 +29,7 @@ Never run `bd` against another project's tracker, not even to read it. Two thing
 
 **Then work out what the outcomes are for.** Where the work serves a goal, ask what has to be true for the goal to be true, and then what each of those needs, until you reach the outcomes the work names. The answers in between are the intermediate outcomes. Adopt a bead that already states one, and file one where none does. Work that arrives as a flat list gets the same treatment. An effort always has a goal, which is its top bead. A few beads with no effort behind them mostly need no intermediate outcome.
 
-**Those two rules never meet, because they work on opposite sides of the outcomes the work names.** Intermediate outcomes sit above them, between them and the goal. Splitting one would go below it, and that is the worker's to do. So stop when you reach a named outcome.
+**Stop when you reach an outcome the work names.** Intermediate outcomes sit above the named ones, between them and the goal. Splitting a named outcome would go below it, and that is the worker's to do.
 
 **An outcome that a named one waits for is not a part of it.** Another project's work, a release, a deployment and an answer from the human are each a bead of their own where the bar asks for one, whether or not the work names them.
 
@@ -62,7 +62,7 @@ Wire each bead to the outcomes it needs with `bd dep add <waiting-bead> <needed-
 No bead you filed or rewrote goes to a seat before this review. How much review it gets depends on the graph:
 
 - **A single bead with no dependencies, which no other bead waits on, gets a self-check.** Read it back with `bd show`, take the bar's rules for each bead one at a time, and fix what fails. Start no subagent for it.
-- **Anything larger gets one throwaway subagent.** A single bead counts as larger where it depends on another or another waits on it, because its edges need the review too.
+- **Anything larger gets one throwaway subagent,** and so does a single bead with an edge in either direction.
 
 Give the subagent the bar's full path, the id of each bead you filed or rewrote, and the id of each bead at the other end of its edges. Say whether the beads belong to an effort, and name its top bead where they do. Its brief is to change nothing and to report:
 
