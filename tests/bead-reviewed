@@ -90,23 +90,48 @@ for field in title design acceptance; do
   reads "a bead whose $field changed" 1 "$edited $changed" "$edited"
 done
 
+moved=$(quiet_bd create --silent --title "The deck is dry" --description "Caulk every seam.")
+review "$moved" >/dev/null
+quiet_bd update "$moved" --description "" --design "Caulk every seam." >/dev/null
+reads "a bead whose text moved from one field to another" 1 "$moved $changed" "$moved"
+
 # What a seat writes on a bead it works, which no review judged.
 blocker=$(quiet_bd create --silent --title "The keel is laid")
 quiet_bd dep add "$bead" "$blocker" >/dev/null
 quiet_bd update "$bead" --claim >/dev/null
 quiet_bd update "$bead" --set-metadata agent_pane=t9 --add-label rigging >/dev/null
 quiet_bd note "$bead" "Half done." >/dev/null
+check "a seat's writes all land" "in_progress t9 rigging Half done. $blocker" \
+  "$(quiet_bd show "$bead" --json | jq -r '.[0] | [.status, .metadata.agent_pane, .labels[0], .notes, .dependencies[0].id] | join(" ")')"
 reads "a reviewed bead that a seat works" 0 "$bead reviewed" "$bead"
 
 reads "several beads, one of them never reviewed" 1 \
   "$(printf '%s\n' "$bead reviewed" "$blocker $never")" "$bead" "$blocker"
+reads "several beads, the first of them never reviewed" 1 \
+  "$(printf '%s\n' "$blocker $never" "$bead reviewed")" "$blocker" "$bead"
 
 refuses "a bead no tracker holds" "t-none" t-none
 refuses "a bead no tracker holds, beside a reviewed one" "t-none" "$bead" t-none
 refuses "recording a review on a bead no tracker holds" "t-none" --record t-none=sha256:0
+# bd takes a shortened id for the one bead it could mean.
+refuses "a shortened id" "$bead" "${bead#t-}"
+refuses "recording a review on a shortened id" "$bead" --record "${bead#t-}=sha256:0"
 refuses "recording a review without the fingerprint of the text" "usage:" --record "$bead"
 refuses "no bead named" "usage:"
 refuses "recording with no bead named" "usage:" --record
+
+TMPDIR="$work/none" bead-reviewed "$bead" >/dev/null 2>&1 && status=0 || status=$?
+check "a host with no room for a temporary file" 2 "$status"
+
+mkdir -p "$work/readonly"
+cat > "$work/readonly/bd" <<STANDIN
+#!$BASH
+[ "\$1" != update ] || { echo "the tracker is read-only" >&2; exit 1; }
+exec "$(command -v bd)" "\$@"
+STANDIN
+chmod +x "$work/readonly/bd"
+unwritten=$(bead-reviewed --fingerprint "$blocker")
+PATH="$work/readonly:$PATH" refuses "recording a review that bd could not write" "read-only" --record "$unwritten"
 
 # Another project's bead is read through bdi, and never written.
 mkdir -p "$work/bin"

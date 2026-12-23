@@ -32,8 +32,8 @@ USAGE
   exit 2
 }
 
-errors=$(mktemp)
-trap 'rm -f "$errors"' EXIT
+errors=$(mktemp) || exit 2
+trap 'rm -f "$errors" || :' EXIT
 
 show() { # <bead>
   case "$1" in
@@ -53,18 +53,28 @@ fingerprint_of() { # <bead's json>
   printf 'sha256:%s\n' "${sum:0:16}"
 }
 
+# bd takes a shortened id for the one bead it could mean, so an id that is
+# mistyped, or that its tracker no longer holds, can reach another bead.
 read_bead() { # <bead>
-  show "$1" 2>"$errors" | jq -ce '.[0]' 2>>"$errors" && return
-  echo "bead-reviewed: could not read $1" >&2
-  cat "$errors" >&2
-  return 2
+  local bead found
+  if ! bead=$(show "$1" 2>"$errors" | jq -ce '.[0]' 2>>"$errors") ||
+    ! found=$(jq -er '.id' <<<"$bead" 2>>"$errors"); then
+    echo "bead-reviewed: could not read $1" >&2
+    cat "$errors" >&2
+    return 2
+  fi
+  if [ "$found" != "${1#*:}" ]; then
+    echo "bead-reviewed: $1 is not a bead's whole id. The nearest bead is $found." >&2
+    return 2
+  fi
+  printf '%s\n' "$bead"
 }
 
 report() { # <bead>
   local bead recorded current
   bead=$(read_bead "$1") || return
   current=$(fingerprint_of "$bead") || return
-  recorded=$(jq -r '.metadata.reviewed_text // ""' <<<"$bead")
+  recorded=$(jq -r '.metadata.reviewed_text // ""' <<<"$bead") || return 2
   if [ -z "$recorded" ]; then
     echo "$1 not reviewed: no review is recorded"
   elif [ "$recorded" != "$current" ]; then
