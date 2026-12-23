@@ -31,7 +31,7 @@ You are an ephemeral seat. If your berth dies mid-task, a fresh worker starts on
 4. **Read the bead.** `bd show <id>` gives its current state, including notes a previous worker on this bead left for you.
 5. **Split a bead that is a big outcome before you pour or write any code,** and again at any seam you find later. The rules on splitting are in `references/good-bead.md` under the plugin's root, two directories above this skill's base directory. File the smaller beads with the `file-beads` skill, naming `boatyard:file-beads` to the Skill tool, and take them with your bead as `other-beads.md` says. That skill also has you review them, with your own bead where you rewrote it, and record that they passed.
 
-   **Don't wait for the review or for the steward.** Run the review's subagent in the background and start on the first smaller bead. When the subagent reports, fix what it found and record the review.
+   **Where your seat keeps the split, don't wait for the review or for the steward.** Run the review's subagent in the background and start on the first smaller bead. When the subagent reports, fix what it found and record the review.
 
    Where the split outgrows your seat, it goes back to the steward, who staffs the smaller beads. Record the review first, so the steward can brief them at once. Then post the split to your working topic, and take only the smaller beads the steward leaves with you.
 
