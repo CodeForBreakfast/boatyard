@@ -15,7 +15,7 @@
 #   SIGN_ON_MIN_MEMORY     the memory the host must have available for a seat
 #                          to start, in GiB. 0 turns the check off.
 #
-# Needs: bash, coreutils, flock, git, jq, logger, berth.
+# Needs: bash, coreutils, flock, git, jq, logger, berth, and vm_stat on macOS.
 set -euo pipefail
 
 usage() {
@@ -274,13 +274,30 @@ if [ -z "$role" ]; then
   esac
 fi
 
-# Prints MemAvailable in KiB, or fails where the host has no /proc/meminfo.
+# Prints the memory available to a new seat in KiB, or fails where the host does
+# not report it. A host with vm_stat is a Mac, where only pages the kernel can
+# hand out without compressing or swapping count. A launcher's path may leave
+# out /usr/bin, where macOS keeps vm_stat.
 available_kib() {
-  local key value _
-  while read -r key value _; do
-    [ "$key" != MemAvailable: ] || { printf '%s\n' "$value" && return 0; }
-  done </proc/meminfo
-  return 1
+  local vm_stat key value line size="" pages=0 counts=0 _
+  if vm_stat=$(PATH=$PATH:/usr/bin command -v vm_stat); then
+    while read -r line; do
+      if [[ $line =~ page\ size\ of\ ([0-9]+) ]]; then
+        size=${BASH_REMATCH[1]}
+      elif [[ $line =~ ^(Pages\ free|Pages\ purgeable|File-backed\ pages):\ *([0-9]+) ]]; then
+        pages=$((pages + BASH_REMATCH[2]))
+        counts=$((counts + 1))
+      fi
+    done < <("$vm_stat")
+    # A count that is missing would read as memory that is not there.
+    [ -n "$size" ] && [ "$counts" -eq 3 ] || return 1
+    printf '%s\n' $((pages * size / 1024))
+  else
+    while read -r key value _; do
+      [ "$key" != MemAvailable: ] || { printf '%s\n' "$value" && return 0; }
+    done </proc/meminfo
+    return 1
+  fi
 } 2>/dev/null
 
 [[ $min_memory =~ ^[0-9]+$ ]] || die "SIGN_ON_MIN_MEMORY is '$min_memory', not a whole number of GiB."
@@ -291,7 +308,6 @@ if [ "$min_memory" -gt 0 ]; then
       exit 75 # sysexits' EX_TEMPFAIL, so a caller can tell "not now" from a failure.
     fi
   else
-    # ponytail: Linux only. macOS would need vm_stat's page counts.
     echo "sign-on: the host does not report its available memory, so the seat starts without the $min_memory GiB check." >&2
   fi
 fi

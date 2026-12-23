@@ -577,6 +577,40 @@ check "a refusal for memory exits with the status that says try again later" 75 
 fails "a memory floor that is not a whole number" SIGN_ON_MIN_MEMORY \
   SIGN_ON_MIN_MEMORY=8GB sign-on --as independent --cwd "$work/project" "$prompt"
 
+# This vm_stat stands in for a Mac's. Its free, purgeable and file-backed pages
+# total 8 GiB, and no other count adds to that.
+mkdir "$work/mac" "$work/unreadable-mac"
+cat >"$work/mac/vm_stat" <<EOF
+#!$BASH
+cat <<'PAGES'
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                   131072.
+Pages active:                                1048576.
+Pages inactive:                              1048576.
+Pages speculative:                              4096.
+Pages wired down:                             262144.
+Pages purgeable:                               65536.
+File-backed pages:                            327680.
+Anonymous pages:                             1048576.
+PAGES
+EOF
+printf '#!%s\nexit 1\n' "$BASH" >"$work/unreadable-mac/vm_stat"
+chmod +x "$work/mac/vm_stat" "$work/unreadable-mac/vm_stat"
+
+PATH="$work/mac:$PATH" SIGN_ON_CLAUDE="$(seat roomy rest 0)" SIGN_ON_MIN_MEMORY=7 \
+  sign-on --as independent --cwd "$work/project" "$prompt" >/dev/null 2>"$work/roomy.err"
+check "a Mac with memory above the floor starts the seat" 0 "$?"
+check "and says nothing about its memory" "" "$(cat "$work/roomy.err")"
+fails "a launch on a Mac short of memory" "8 GiB of memory available, below the 9 GiB" \
+  PATH="$work/mac:$PATH" SIGN_ON_CLAUDE="$(seat full rest 0)" SIGN_ON_MIN_MEMORY=9 \
+  sign-on --as independent --cwd "$work/project" "$prompt"
+check "and no berth opens for it" false "$(test -f "$work/full/args" && echo true || echo false)"
+PATH="$work/unreadable-mac:$PATH" SIGN_ON_CLAUDE="$(seat unread rest 0)" SIGN_ON_MIN_MEMORY=9 \
+  sign-on --as independent --cwd "$work/project" "$prompt" >/dev/null 2>"$work/unread.err"
+check "a Mac whose memory cannot be read starts the seat" 0 "$?"
+check "and says the check did not run" true \
+  "$(contains "$(cat "$work/unread.err")" "does not report its available memory")"
+
 fails "a launch with an empty prompt" usage sign-on --as independent --cwd "$work/project" ""
 fails "a worker beside its caller" usage \
   BERTH_ID="$opener" sign-on --as worker --beside --cwd "$work/project" "$prompt"
