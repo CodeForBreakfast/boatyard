@@ -11,11 +11,10 @@ vmstat 5 2 | tail -1 | awk '{print $15}'
 free -g
 ```
 
-On macOS, the last `CPU usage` line gives the idle CPU over five seconds, and the second command prints the memory available, in GiB:
+On macOS, one command prints both:
 
 ```bash
-top -l 2 -s 5 -n 0 | grep 'CPU usage'
-vm_stat | awk '/page size/ {size = $8} /^(Pages free|Pages purgeable|File-backed pages)/ {pages += $NF} END {print int(pages * size / 2^30)}'
+mac-has-room
 ```
 
 **Never judge by the load average.** It counts processes that are waiting as well as those that are running, so it can sit above the core count while much of the CPU is idle.
@@ -31,7 +30,7 @@ heavy-slot --when 'vmstat 5 2 | awk "END {exit \$15 < 25}" && free -g | awk "/^M
 On macOS:
 
 ```bash
-heavy-slot --when 'top -l 2 -s 5 -n 0 | awk "/CPU usage/ {idle = \$7} END {exit idle + 0 < 25}" && vm_stat | awk "/page size/ {size = \$8} /^(Pages free|Pages purgeable|File-backed pages)/ {pages += \$NF} END {exit pages * size / 2^30 < 14}"' <command>
+heavy-slot --when 'mac-has-room 14' <command>
 ```
 
 The test passes when both of these hold:

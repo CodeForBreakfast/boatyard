@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# mac-has-room: says whether a Mac has the idle CPU and the memory for a heavy
+# job. See docs/design.md, "Heavy-job slots".
+#
+#   MAC_HAS_ROOM_TOP   the top to read the CPU with
+#
+# Needs: bash, and macOS's own top, vm_stat and sysctl.
+set -uo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: mac-has-room [<GiB>]
+       mac-has-room --memory
+
+Prints a Mac's idle CPU over five seconds, and the memory that new work can
+take before macOS starts to swap.
+
+With a number of GiB, exits 1 where less than 25% of the CPU is idle or less
+memory than that is available.
+
+--memory prints the available memory alone, in whole GiB.
+
+Exits 2 where the host cannot be read.
+USAGE
+  exit 2
+}
+
+unread() { # <what>
+  echo "mac-has-room: could not read this host's $1." >&2
+  exit 2
+}
+
+# A launcher's path may leave out the folders macOS keeps these in.
+PATH=$PATH:/usr/bin:/usr/sbin
+
+# Nix's top does not work on macOS, and may come first on the path.
+idle_cpu() {
+  local line idle=""
+  while IFS= read -r line; do
+    [[ ! $line =~ ^CPU\ usage:.*\ ([0-9]+)(\.[0-9]+)?%\ idle ]] || idle=${BASH_REMATCH[1]}
+  done < <("${MAC_HAS_ROOM_TOP:-/usr/bin/top}" -l 2 -s 5 -n 0)
+  [ -n "$idle" ] && printf '%s\n' "$idle"
+}
+
+# macOS drops file-backed pages at once, and compresses idle memory before it
+# swaps any. Its kernel starts to swap when uncompressed memory falls below two
+# fifths of itself and the compressor together, and memory compresses about 3
+# to 2, so each page the compressor grows by frees half a page. It reports
+# pressure earlier, and new work has no memory from then on.
+available_gib() {
+  local pressure line pages size="" counts=0 droppable=0 uncompressed=0 compressor=0
+  pressure=$(sysctl -n kern.memorystatus_vm_pressure_level)
+  [[ $pressure =~ ^[0-9]+$ ]] || return 1
+  while IFS= read -r line; do
+    if [[ $line =~ page\ size\ of\ ([0-9]+) ]]; then
+      size=${BASH_REMATCH[1]}
+    elif [[ $line =~ ^([A-Za-z -]+):\ *([0-9]+) ]]; then
+      pages=${BASH_REMATCH[2]}
+      case ${BASH_REMATCH[1]} in
+        "Pages free")
+          droppable=$((droppable + pages))
+          uncompressed=$((uncompressed + pages))
+          ;;
+        "Pages purgeable" | "File-backed pages") droppable=$((droppable + pages)) ;;
+        "Pages active" | "Pages inactive" | "Pages speculative") uncompressed=$((uncompressed + pages)) ;;
+        "Pages occupied by compressor") compressor=$pages ;;
+        *) continue ;;
+      esac
+      counts=$((counts + 1))
+    fi
+  done < <(vm_stat)
+  # A count that is missing would read as memory that is not there.
+  [ -n "$size" ] && [ "$counts" -eq 7 ] || return 1
+
+  if [ "$pressure" -gt 1 ]; then
+    echo 0
+  else
+    local before_swap=$((uncompressed - 2 * (uncompressed + compressor) / 5))
+    echo $(((droppable + before_swap / 2) * size / 1024 / 1024 / 1024))
+  fi
+}
+
+case $# in
+  0) needed=0 ;;
+  1) needed=$1 ;;
+  *) usage ;;
+esac
+
+if [ "$needed" = --memory ]; then
+  available_gib || unread "available memory"
+  exit
+fi
+[[ $needed =~ ^[0-9]+$ ]] || usage
+
+idle=$(idle_cpu) || unread "idle CPU"
+available=$(available_gib) || unread "available memory"
+printf 'idle CPU: %s%%\navailable memory: %s GiB\n' "$idle" "$available"
+[ $# -eq 0 ] || { [ "$idle" -ge 25 ] && [ "$available" -ge "$needed" ]; }

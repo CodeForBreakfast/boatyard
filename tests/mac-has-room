@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# mac-has-room, run against stand-ins for macOS's own commands. See
+# docs/design.md, "Heavy-job slots".
+#
+# Needs: bash, coreutils, mac-has-room.
+set -uo pipefail
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+stand_in() { # <command>, which prints what comes on stdin
+  { printf '#!%s\ncat <<"OUTPUT"\n' "$BASH"; cat; echo OUTPUT; } >"$work/bin/$1"
+  chmod +x "$work/bin/$1"
+}
+
+cpu_idle() { # <percent>
+  stand_in top <<TOP
+CPU usage: 90.0% user, 9.0% sys, 1.0% idle
+CPU usage: 9.17% user, 6.74% sys, $1% idle
+TOP
+}
+
+pressure() { # <level>
+  stand_in sysctl <<<"$1"
+}
+
+# <free> <active> <inactive> <speculative> <purgeable> <file-backed> <compressor>
+pages() {
+  stand_in vm_stat <<PAGES
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                    $1.
+Pages active:                  $2.
+Pages inactive:                $3.
+Pages speculative:             $4.
+Pages throttled:               0.
+Pages wired down:              306885.
+Pages purgeable:               $5.
+"Translation faults":          94725830220.
+File-backed pages:             $6.
+Anonymous pages:               1385932.
+Pages stored in compressor:    2149749.
+Pages occupied by compressor:  $7.
+PAGES
+}
+
+# 4 GiB free and 6 file-backed, and 28 of 36 GiB uncompressed beside the
+# compressor's 24. Compressing until macOS swaps frees another 6.
+busy_with_room() {
+  cpu_idle 28.74
+  pressure 1
+  pages 262144 1048576 1048576 0 0 393216 1572864
+}
+
+reads() { # <what> <want status> <want output> <argument>...
+  local what=$1 want_status=$2 want=$3 got status
+  shift 3
+  got=$(mac-has-room "$@" 2>&1) && status=0 || status=$?
+  check "$what" "$want" "$got"
+  check "$what, by exit status" "$want_status" "$status"
+}
+
+says_unread() { # <what> <pattern>
+  local got status
+  got=$(mac-has-room 14 2>&1) && status=0 || status=$?
+  check "$1 is no reading of the host" 2 "$status"
+  case $got in
+    *"$2"*) check "$1 is named" "" "" ;;
+    *) check "$1 is named" "*$2*" "$got" ;;
+  esac
+}
+
+mkdir "$work/bin"
+PATH="$work/bin:$PATH"
+export MAC_HAS_ROOM_TOP="$work/bin/top"
+
+busy_with_room
+room=$'idle CPU: 28%\navailable memory: 16 GiB'
+reads "a host is read" 0 "$room"
+reads "memory that compressing would free counts" 0 "$room" 14
+reads "a job waits for more memory than that" 1 "$room" 17
+reads "memory is read alone" 0 16 --memory
+
+cpu_idle 24.99
+reads "a job waits for idle CPU" 1 $'idle CPU: 24%\navailable memory: 16 GiB' 14
+cpu_idle 25.0
+reads "a quarter of the CPU idle is enough" 0 $'idle CPU: 25%\navailable memory: 16 GiB' 14
+
+busy_with_room
+pressure 2
+reads "a job waits while macOS reports memory pressure" 1 $'idle CPU: 28%\navailable memory: 0 GiB' 14
+
+# 1 GiB free and 2 file-backed, and the compressor holds nearly half.
+busy_with_room
+pages 65536 851968 851968 0 0 131072 1703936
+reads "a job waits on a Mac short of memory that macOS has not yet called" 1 \
+  $'idle CPU: 28%\navailable memory: 5 GiB' 14
+
+busy_with_room
+stand_in top <<<"error: while gathering a libtop sample"
+says_unread "a top that prints no CPU usage" "idle CPU"
+busy_with_room
+stand_in vm_stat </dev/null
+says_unread "a vm_stat that prints nothing" "available memory"
+busy_with_room
+stand_in vm_stat <<<$'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 262144.'
+says_unread "a vm_stat that leaves a count out" "available memory"
+busy_with_room
+stand_in sysctl </dev/null
+says_unread "an unreadable pressure level" "available memory"
+
+# A shell in a Nix environment finds Nix's top before macOS's.
+busy_with_room
+mkdir "$work/nix"
+cp "$work/bin/top" "$work/apple-top"
+printf '#!%s\necho "error: while gathering a libtop sample" >&2\nexit 1\n' "$BASH" >"$work/nix/top"
+chmod +x "$work/nix/top"
+PATH="$work/nix:$PATH" MAC_HAS_ROOM_TOP="$work/apple-top" \
+  reads "another top earlier on the path is not used" 0 "$room" 14
+
+for wrong in 14GiB -1 ""; do
+  mac-has-room "$wrong" >/dev/null 2>"$work/err" && status=0 || status=$?
+  check "'$wrong' GiB is misuse" 2 "$status"
+  check "'$wrong' GiB prints the usage" "usage: mac-has-room" "$(head -c 19 "$work/err")"
+done
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed"
+  exit 1
+fi
