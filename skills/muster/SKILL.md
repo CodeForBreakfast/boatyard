@@ -8,7 +8,7 @@ argument-hint: <beads, a label or a query naming the work>
 
 You turn a body of work into an effort that one steward can drive cold and end to end, and then you hand it to that steward. The work is usually beads that already exist, and it may be spread across several projects.
 
-The steward consumes a wired graph of outcome beads under one top bead and never builds one, and a worker never wires the graph, so building it is your job. The `shape` skill holds the method for getting from work to reviewed beads, and you follow it there. This skill holds what only an effort needs: the top bead, the readiness gate, the go-ahead and the handover.
+The steward consumes a wired graph of outcome beads under one top bead and never builds one, and a worker never wires the graph, so building it is your job. The `file-beads` skill holds the method for getting from work to reviewed beads, and you follow it there. This skill holds what only an effort needs: the top bead, the readiness gate, the go-ahead and the handover.
 
 Coordination runs over commy: see its `using-commy` skill for channels, topics and tone. The `steward` skill is what consumes your output, and the `worker` skill is the seat that does the work.
 
@@ -24,7 +24,7 @@ Muster work of **any size**: one small bead in this project, a handful of local 
 
 ## Scope the effort
 
-The human points you at the work: bead ids, a label or a query in this project, or a mix of local beads and slices in named projects. Read the local beads directly. Handle foreign slices through their project's channel, never by reading their tracker, as `shape` says.
+The human points you at the work: bead ids, a label or a query in this project, or a mix of local beads and slices in named projects. Read the local beads directly. Handle foreign slices through their project's channel, never by reading their tracker, as `file-beads` says.
 
 ## Choose or file the top bead
 
@@ -34,12 +34,12 @@ The top bead states the outcome the effort delivers, such as "installed and work
 
 The top bead is the effort's cold-restart record, as the bar describes. It lives in the project you are running in, which is the project the steward runs in. Whoever closes it has seen the evidence that its outcome is true, and the effort ends when it closes.
 
-## Shape the work
+## File the work as beads
 
-Load the `shape` skill with the Skill tool, naming `boatyard:shape`, and follow it for everything in scope, beads that already exist included. In an effort:
+Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, and follow it for everything in scope, beads that already exist included. In an effort:
 
 - **The goal is the top bead.** Intermediate outcomes sit between it and the work. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, the top bead says why.
-- **A foreign slice that is itself part of the goal** is wired from the top bead. Name the commy topic you shape it in for the effort.
+- **A foreign slice that is itself part of the goal** is wired from the top bead. Name the commy topic you agree it in for the effort.
 - **The review waits for the top bead.** It covers the whole effort, so finish the top bead first, as below.
 
 ## Make the top bead a cold-restart record
@@ -54,7 +54,7 @@ Then run the bar's test: a fresh steward holding only the top bead and the graph
 
 ## Have the effort reviewed
 
-Run the review `shape` describes over the whole effort, top bead included. Two lines join the subagent's brief. It also reports work the top bead names that no bead carries, and code work that reaches its evidence through no release or deployment while the top bead gives no reason.
+Run the review `file-beads` describes over the whole effort, top bead included. Two lines join the subagent's brief. It also reports work the top bead names that no bead carries, and code work that reaches its evidence through no release or deployment while the top bead gives no reason.
 
 **When your seat will take the effort over itself, the subagent review always runs, even on an effort of one bead.** A fresh steward is what proves the graph can be driven cold, and a seat that has held the whole conversation is not fresh. So add one more line to the subagent's brief: rebuild the effort from the top bead alone, and report every fact the effort needs that the beads do not hold.
 

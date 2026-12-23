@@ -4,7 +4,7 @@ Work you discover mid-effort, such as a follow-up a worker raises or a dependenc
 
 ## Track discovered work
 
-1. **Shape it with the `shape` skill before any seat takes it.** Load it with the Skill tool, naming `boatyard:shape`. Where a compaction has dropped it, read it again at `skills/shape/SKILL.md` under the plugin's root, two directories above this skill's base directory. It says how to file the work, wire it into the effort and have it reviewed. A bead you split or rewrite goes through it too.
+1. **File it with the `file-beads` skill before any seat takes it.** Load the skill with the Skill tool, naming `boatyard:file-beads`. Where a compaction has dropped it, read it again at `skills/file-beads/SKILL.md` under the plugin's root, two directories above this skill's base directory. It says how to file the work, wire it into the effort and have it reviewed. A bead you split or rewrite goes through it too.
 2. **Wire work that lands elsewhere or later as `delivery.md` says.** That is a bead that needs a pull request from outside the effort, or one that merely has to land later.
 3. **Push the bead onto a seat** born in the bead's home project.
 
@@ -14,7 +14,7 @@ Work you discover mid-effort, such as a follow-up a worker raises or a dependenc
 
 **A change you ask of a live worker is new work, wherever it comes from.** It may be a review point that the human or one of your own seats made on the worker's pull request, a correction you make after reading its work, or an instruction the human types in your berth.
 
-1. **File it as a bead before you relay it,** shaped as above, and make the worker's bead depend on it. The worker's bead is the one its brief names, never a step of its molecule. Each change that is an outcome of its own gets its own bead.
+1. **File it as a bead before you relay it,** as above, and make the worker's bead depend on it. The worker's bead is the one its brief names, never a step of its molecule. Each change that is an outcome of its own gets its own bead.
 2. **Make the next gate in the worker's delivery depend on it too,** with `bd dep add <gate> <new-bead>`, because the change must land before that gate. Under a delivery formula that gate is the earliest gate of the worker's molecule that is still open. Without one, it is the gate on the worker's pull request, once there is one. The new bead waits on nothing in the molecule, so no gate reads ready while a change it needs is open.
 3. **Relay it in the worker's topic,** name the bead, and mention the worker. The worker claims the bead on the relay and closes it once the change is pushed.
 

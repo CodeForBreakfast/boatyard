@@ -78,7 +78,7 @@ Anything in none of the seven is **unstaffed work, and unstaffed work is your cu
 
 ## One bead, one outcome
 
-Each bead is one outcome, as the bar says. The bead graph is your plan for parallelism, so independent beads run in parallel. **Split a bead before you hand it out only where the ask names several outcomes.** A bead that is one big outcome goes to its worker whole, and the worker splits it at pickup and at any seam it finds, as the bar says. A split that outgrows the worker's seat comes back to you, and you staff the smaller beads. Shape each bead that a split makes, as `new-work.md` says. Wire dependencies with `bd dep add` so that bdi's `ready` tells you, and a restarted you, what can start now.
+Each bead is one outcome, as the bar says. The bead graph is your plan for parallelism, so independent beads run in parallel. **Split a bead before you hand it out only where the ask names several outcomes.** A bead that is one big outcome goes to its worker whole, and the worker splits it at pickup and at any seam it finds, as the bar says. A split that outgrows the worker's seat comes back to you, and you staff the smaller beads. File each bead that a split makes as `new-work.md` says. Wire dependencies with `bd dep add` so that bdi's `ready` tells you, and a restarted you, what can start now.
 
 **No seat does work that has no bead.** New work goes into a bead before any seat does it, whether that seat is new or already running. Nothing is handed to a seat only in conversation, or only as a comment on its bead. **Read `new-work.md` whenever work surfaces**: a follow-up, a missed dependency, a review's requests, or any change you ask of a live worker, including one the human types in your berth.
 
