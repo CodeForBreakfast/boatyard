@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# heavy-slot, run as separate processes from several projects' directories. A
+# slot must last exactly as long as its job, however the job or the command
+# around it ends. See docs/design.md, "Heavy-job slots".
+#
+# Run it with heavy-slot on the path. It keeps its slots in a throwaway home,
+# so it never touches the slots of the host it runs on.
+#
+# Needs: bash, coreutils or macOS's own tools, jq, perl, heavy-slot.
+set -uo pipefail
+
+work=$(mktemp -d)
+failures=0
+unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB
+export HOME="$work/home"
+config="$HOME/.config/boatyard/heavy-slots"
+mkdir -p "$HOME/.config/boatyard"
+
+end_every_job() {
+  local pid
+  for pid in "$work"/*.pid; do
+    [ -e "$pid" ] && kill -9 -- "-$(cat "$pid")" 2>/dev/null
+  done
+}
+trap 'end_every_job; rm -rf "$work"' EXIT
+
+ok() { echo "ok: $1"; }
+fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: wanted '$2', got '$3'"; fi
+}
+
+holds() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then ok "$what"; else fail "$what"; fi
+}
+
+soon() { # <what> <command>...
+  local what=$1 tries=0
+  shift
+  until "$@"; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 150 ]; then
+      fail "$what, within 30 seconds"
+      heavy-slot --list
+      return
+    fi
+    sleep 0.2
+  done
+  ok "$what"
+}
+
+# A job that says it has started, by writing its own process id, and then runs
+# until it is killed or told to finish.
+cat > "$work/job" <<'JOB'
+#!/bin/sh
+echo $$ > "$1.part" && mv "$1.part" "$1.pid"
+until [ -e "$1.finish" ]; do sleep 0.2; done
+JOB
+chmod +x "$work/job"
+
+ask() { # <name> [<heavy-slot's options>...]: starts the job from a project of its own
+  local name=$1
+  shift
+  mkdir -p "$work/project-$name"
+  (cd "$work/project-$name" && exec heavy-slot "$@" "$work/job" "$work/$name") 2>"$work/$name.said" &
+  echo $! > "$work/$name.asker"
+}
+
+asker() { cat "$work/$1.asker"; }
+running() { [ -e "$work/$1.pid" ]; }
+finish() { touch "$work/$1.finish"; }
+kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
+waits() { heavy-slot --list | grep -q "^waiting .*/project-$1\$"; }
+holding() { heavy-slot --list | grep -c '^running '; }
+nobody_holds() { [ "$(holding)" = 0 ]; }
+history_of() { heavy-slot --history | jq -c --arg cwd "project-$1" 'select(.cwd | endswith($cwd))'; }
+in_history() { [ -n "$(history_of "$1")" ]; }
+stays_waiting() { sleep 2.5; ! running "$1" && waits "$1"; }
+
+echo "# two slots where nothing is configured, shared across projects"
+ask one
+soon "the first job starts" running one
+ask two
+soon "the second job starts beside it" running two
+ask three
+soon "a third job, from a third project, waits" waits three
+holds "it is still waiting later" stays_waiting three
+check "the waiting job says so" 1 "$(grep -c 'waiting for a slot' "$work/three.said")"
+
+echo "# a job killed outright frees its slot"
+kill_job one
+soon "the waiting job starts" running three
+wait "$(asker one)"
+check "the killed job's status is passed on" 137 "$?"
+check "the slots in use are still two" 2 "$(holding)"
+soon "the killed job is in the history" in_history one
+check "with how long it held its slot" true "$(history_of one | jq '.held_seconds >= 2.5 and .held_seconds < 60')"
+finish three
+wait "$(asker three)"
+check "a job that ends well passes on its status" 0 "$?"
+check "how long the waiting job waited is in the history" true "$(history_of three | jq '.waited_seconds >= 2.5 and .waited_seconds < 60')"
+
+echo "# a job outlives the command that asked for its slot"
+kill -9 "$(asker two)"
+wait "$(asker two)" 2>/dev/null
+sleep 1.5
+check "it keeps its slot" 1 "$(holding)"
+finish two
+soon "and frees it when it ends" nobody_holds
+soon "and its hold is in the history" in_history two
+
+echo "# a job and the command around it killed together"
+ask four
+soon "the job starts" running four
+sleep 2.5
+kill -9 "$(asker four)" "$(cat "$work/four.pid")"
+wait "$(asker four)" 2>/dev/null
+soon "the slot is free" nobody_holds
+check "the history has how long it held its slot" true "$(history_of four | jq '.held_seconds >= 1.5 and .held_seconds < 60')"
+
+echo "# what a job leaves behind"
+heavy-slot sh -c "'$work/job' '$work/left' & wait" &
+asked_left=$!
+soon "a job's child starts" running left
+heavy_leader=$(perl -e 'print getpgrp(shift)' "$(cat "$work/left.pid")")
+kill -9 "$heavy_leader"
+wait "$asked_left"
+sleep 1.5
+check "a child still working keeps the slot after its parent is killed" 1 "$(holding)"
+finish left
+soon "and frees it when it ends" nobody_holds
+heavy-slot perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec @ARGV' "$work/job" "$work/service"
+soon "a service the job started runs on" running service
+check "a service in a session of its own keeps no slot" 0 "$(holding)"
+finish service
+
+echo "# a changed count takes effect without a restart"
+echo 1 > "$config"
+ask five
+soon "with one slot, the first job starts" running five
+ask six
+soon "the second waits" waits six
+echo 2 > "$config"
+soon "the second starts once the count is two" running six
+echo 1 > "$config"
+ask seven
+soon "a third waits once the count is one" waits seven
+finish five
+wait "$(asker five)"
+holds "and still waits while one job runs" stays_waiting seven
+finish six
+soon "and starts once none does" running seven
+finish seven
+wait "$(asker six)" "$(asker seven)"
+echo several > "$config"
+check "a count that is no number is reported" 1 \
+  "$(heavy-slot true 2>&1 | grep -c 'heavy-slots')"
+check "and the count is then two" 1 "$(heavy-slot --list 2>/dev/null | grep -c '^2 slots')"
+rm "$config"
+
+echo "# a job that must run alone"
+ask eight
+soon "a job starts" running eight
+ask nine --alone
+soon "a job that must run alone waits for it" waits nine
+ask ten
+soon "a later job waits its turn" waits ten
+holds "and does not go first" stays_waiting ten
+finish eight
+soon "the lone job starts" running nine
+holds "and the later job waits for it" stays_waiting ten
+finish nine
+soon "and then starts" running ten
+finish ten
+wait "$(asker eight)" "$(asker nine)" "$(asker ten)"
+
+echo "# a check of the host after the slot is taken"
+ask eleven --when "[ -e '$work/room' ]"
+sleep 2
+holds "the job does not start while the check fails" [ ! -e "$work/eleven.pid" ]
+check "but it holds its slot" 1 "$(holding)"
+touch "$work/room"
+soon "the job starts once the check passes" running eleven
+finish eleven
+wait "$(asker eleven)"
+heavy-slot --when no-such-check true 2>/dev/null
+check "a check that cannot run stops the job" 2 "$?"
+
+echo "# a job that gives up its place"
+ask twelve
+ask thirteen
+soon "both slots are taken" running twelve
+soon "both slots are taken" running thirteen
+ask fourteen
+soon "a job waits" waits fourteen
+ask fifteen
+soon "another waits behind it" waits fifteen
+sleep 2
+kill -9 "$(asker fourteen)"
+wait "$(asker fourteen)" 2>/dev/null
+finish twelve
+soon "the one behind starts when the first is killed" running fifteen
+check "the killed one's wait is in the history, with no hold" true "$(history_of fourteen | jq '.waited_seconds >= 1 and .held_seconds == null')"
+finish thirteen
+finish fifteen
+wait "$(asker twelve)" "$(asker thirteen)" "$(asker fifteen)"
+
+echo "# what the caller sees"
+heavy-slot sh -c 'exit 7'
+check "the job's exit status is passed on" 7 "$?"
+check "the job's output is passed on, and nothing is added" "hello there" "$(heavy-slot echo 'hello there' 2>&1)"
+check "the job reads the caller's input" "from here" "$(echo 'from here' | heavy-slot cat)"
+heavy-slot no-such-command 2>/dev/null
+check "a command that is not there is reported" 127 "$?"
+heavy-slot 2>/dev/null
+check "no command is a misuse" 2 "$?"
+ask sixteen
+soon "a job starts" running sixteen
+kill -TERM "$(asker sixteen)"
+wait "$(asker sixteen)"
+check "a signal to the command reaches the job" 143 "$?"
+check "and the slot is free" 0 "$(holding)"
+echo 1 > "$config"
+check "a job inside a job shares its slot" inner "$(heavy-slot heavy-slot echo inner)"
+rm "$config"
+
+[ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
+echo "all passed"

@@ -28,7 +28,8 @@ Later: the integrations that serve interactive panes only, such as a statusline,
 | App status hook | Reports a session's agent state and session id to its herdr app terminal | Claude Code |
 | Pane header mod | Shows a berth's status text beside its pane's name in the herdr app | the herdr app |
 | `bead-reviewed` | Says whether a bead's current text has passed its review, and records that it has | `bd`, `bdi` |
-| Skills | `file-beads`, `muster`, `steward`, `worker` and `tally` | `sign-on`, `berth`, `bead-reviewed` |
+| `heavy-slot` | Runs a heavy job in one of the few slots that every seat on a host shares | nothing |
+| Skills | `file-beads`, `muster`, `steward`, `worker` and `tally` | `sign-on`, `berth`, `bead-reviewed`, `heavy-slot` |
 
 The port knows only terminal mechanics. It knows nothing about Claude Code. The startup gate belongs to Claude Code, so it lives in `sign-on`. Compaction is useful without any orchestration, so it runs inside every session that loads the plugin, in a berth or not, and does not use the port.
 
@@ -153,6 +154,7 @@ A product outside boatyard may depend on five things, and on nothing else of boa
 - **The `claude.session` label:** on a herdr app terminal running a Claude Code session that loads the plugin, the hc label `claude.session` holds that session's id, as *Agent state under the herdr app* says.
 - **The efforts output:** the JSON lines that `skills/tally/efforts` prints, one per open effort, each holding at least the fields `project`, `top`, `slug`, `steward`, `ready` and `restart`, with the meanings the tally skill gives them. Its other fields, `also`, `status`, `gates`, `moves`, `asks` and `seats`, are not part of the contract.
 - **`bead-reviewed <bead>...`:** its exit status, and a line for each bead that starts `<bead> reviewed` or `<bead> not reviewed`, as *The review record* gives them. The metadata key behind it is not part of the contract.
+- **`heavy-slot`:** its options, the exit status it passes on, the file that holds a host's count, and the fields of each `--history` line. The files under its state folder are not part of the contract.
 
 Dropping, renaming or changing the meaning of a variable, a field or the label breaks the contract, and so does a new value that a consumer could not have expected. Boatyard cuts no releases, so the pull request making such a change marks it breaking with a `!` in its title, and the commit it lands as carries the mark on `main`. The port contract suite fails when a field is added, dropped or renamed, so no change to the shape lands unnoticed. The tally efforts check fails when one of the six efforts fields is dropped or renamed.
 
@@ -319,7 +321,7 @@ The method for getting from work to reviewed beads is written once too, in `file
 
 The slash-only skill sets `disable-model-invocation: true`, because plugin skills cannot be disabled one at a time. Claude Code then refuses it to the Skill tool, so only a typed command or a launch prompt starts it.
 
-The skills contain no multiplexer syntax. They call only `sign-on` and `berth`. Coordination runs over [commy](https://github.com/CodeForBreakfast/commy), with each effort indexed in a `boatyard` topic in its project's channel, and the [beads](https://github.com/gastownhall/beads) graph is the system of record. A worker records its berth id as `agent_pane` and its Claude Code session as `agent_session` on the bead it is working, so bead viewers can draw the seat against its work. A steward claims its top bead, so `tally` on any machine can tell a running effort from a parked one. A steward paces its seats and their heavy jobs to the host's real load and available memory, with no fixed limit, and stewards that share a host coordinate in one topic per host in `#general`.
+The skills contain no multiplexer syntax. They call only `sign-on` and `berth`. Coordination runs over [commy](https://github.com/CodeForBreakfast/commy), with each effort indexed in a `boatyard` topic in its project's channel, and the [beads](https://github.com/gastownhall/beads) graph is the system of record. A worker records its berth id as `agent_pane` and its Claude Code session as `agent_session` on the bead it is working, so bead viewers can draw the seat against its work. A steward claims its top bead, so `tally` on any machine can tell a running effort from a parked one. A steward paces its seats to the host's available memory, with no fixed limit on seats. Each heavy job takes a slot, as *Heavy-job slots* says, and also finds idle CPU and available memory before it starts. Stewards that share a host coordinate in one topic per host in `#general`.
 
 A steward fits its bead viewer to its effort's tree by judgement, with no table of sizes, until a person moves or resizes the viewer. Closing a steward's berth closes the viewer and what `berth` knew of it, so the steward records a person's change as `viewer_rearranged` on the top bead. Every later steward of the effort reads that before it opens a viewer, and then asks for no layout. An `unknown` from `berth rearranged` is not recorded, because a record lasts for the whole effort.
 
@@ -339,6 +341,21 @@ A bead shows whether its current text has passed the review in `file-beads`. The
 - **`bead-reviewed <bead>...` reads it.** It prints a line per bead, and says of a bead that is not reviewed whether no review is recorded or the text has changed since. It exits 0 where every bead is reviewed, 1 where one is not, and 2 where one could not be read, so a tracker that fails to answer never reads as either.
 - **Recording takes the fingerprint of the text that was reviewed.** A seat takes it before the review reads the bead, and `bead-reviewed --record` refuses it once the text has changed, so an edit made during the review is never recorded as passed.
 - **A seat records only in its own tracker.** It reads another project's bead as `<project>:<bead>`, through `bdi`, and asks in that project's channel for the review.
+
+## Heavy-job slots
+
+A heavy job is a build, a full test suite or a flake check. Each seat reads the host for itself, so several can see room at the same moment and start together. `heavy-slot <command>` limits how many heavy jobs run at once on a host, whichever project or effort their seats belong to.
+
+- **A host has two slots until it says otherwise.** The count is a number in `~/.config/boatyard/heavy-slots`, or under `XDG_CONFIG_HOME` where that is set. It is a file and not a variable, so every seat reads the same count, and a change reaches jobs that are already waiting. A lower count stops no running job, and no job starts until fewer run than the new count.
+- **The slots belong to one user on one host.** They live in that user's state folder, `~/.local/state/boatyard/heavy-slot`, so the project a seat works in makes no difference.
+- **Jobs start in the order they asked.** `--alone` asks for the host with no other heavy job on it. Such a job waits at the head of the queue until every slot is free, so later jobs cannot starve it.
+- **A slot is a count of living jobs, not a lock that a process holds.** A lock held by the command would free the slot while the job ran on, where only the command was killed. A lock the job inherits would last as long as any service the job left behind.
+- **A job runs in a process group of its own, and holds its slot while any process in that group lives.** That covers a child that outlives a killed parent, and a job that outlives its seat. A service that starts a session of its own has left the job, and holds nothing. A signal sent to `heavy-slot` goes to the whole job.
+- **Nothing has to clean up.** Whoever next reads the slots finds the jobs that have ended and records them. A process is known by its id and its start time together, so an id that is used again does not keep a slot taken.
+- **Every end is recorded, a killed job's included.** A small process apart from the seat notes once a second that the job still runs. Where even that is killed, as by a restart of the host, the last note stands as the end. `--history` prints a line of JSON for each job that has ended, with `waited_seconds` and `held_seconds`. A job that gave up while it waited has no `held_seconds`.
+- **`--when <test>` holds the slot while the host has no room.** A reading taken before a long wait for a slot is stale by the time the job starts, so `heavy-slot` runs the test after it takes the slot. The caller supplies the test, and `heavy-slot` holds no rule about the host.
+- **A job inside a job shares its slot,** because waiting for a second slot while holding the first could wait for ever.
+- **It is written in Perl,** which macOS and most Linux systems carry. macOS has no `flock` command.
 
 ## Packaging
 
@@ -364,6 +381,7 @@ A bead shows whether its current text has passed the review in `file-beads`. The
 - **sign-on.** Its suite runs against a throwaway yard of each backend, set up as for the contract suite. Its stand-in for Claude Code records its session as Claude Code does in a herdr pane and the mod does in an app terminal, so the suite finds each seat it starts in `berth list` with its agent session. A seat that herdr resumed is tested under herdr alone.
 - **Resuming under herdr.** A suite of its own launches seats through `sign-on` in a throwaway yard, restarts herdr's server twice, and compares each resumed seat's flags and whole environment with the ones it was launched with. It checks that a resumed seat runs the host's new Claude Code command and names the latest version of its model, whether or not its launch named one.
 - **The review record.** A test runs `bead-reviewed` against the `bd` the flake pins. It reviews a bead, edits each field the fingerprint covers with plain `bd`, and writes what a seat writes as it works. A stand-in `bdi` serves the second project's bead.
+- **Heavy-job slots.** A test runs `heavy-slot` from separate processes in several projects' directories, with its slots in a throwaway home. It fills the slots, kills jobs, the command around them and both together, changes the count while jobs wait, and reads the times back. CI runs it on Linux. For a change to `heavy-slot`, run `tests/heavy-slot` on a Mac by hand too, because it tells processes apart differently there.
 - **Choosing a backend.** The front end's usage test covers a host that runs both backends. A caller in an app terminal reaches the app's adapter, one in a herdr pane reaches herdr's, and one in both or in neither is refused.
 - **Who may stop a yard.** The same test runs the stop guard against a recording adapter, from no pane, from each multiplexer's pane, and from a pane whose adapter cannot name the yard's server.
 - **Unit tests.** The mod's compaction rule, its rules for a resumed steward and a compacted seat, and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections.
