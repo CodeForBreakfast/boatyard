@@ -40,7 +40,7 @@ For each bead that is ready, or each set of beads you brief together where every
    - **Deliverable**: the concrete outcome, in the project's terms.
    - **Definition of done**: how the worker, and you, know it is finished.
    - **Out of scope**: the edges of the lane, stated as explicit negatives.
-   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a full test suite or a flake check, and to read `references/heavy-jobs.md` under the plugin's root before the first. That file says how to read the host's idle CPU and available memory, and when a job starts or waits. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
+   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a full test suite or a flake check, and to follow `references/heavy-jobs.md` under the plugin's root, two directories above the worker skill's base directory, before each one. That file says how to read the host's idle CPU and available memory, and when a job starts or waits. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
    - **Report in**: this working topic.
    - **Seat**: the berth id `sign-on` prints in step 3.
 

@@ -1,6 +1,6 @@
 # Heavy jobs
 
-A heavy job is a build, a full test suite, a flake check, or anything else that keeps several cores busy or takes several gigabytes. Every seat on a host shares its processors and memory, so **run one heavy job at a time, and read the host just before you start each one.**
+A heavy job is a build, a full test suite, a flake check, or anything else that keeps several cores busy or takes several gigabytes. Every seat on a host shares its processors and memory, so **run one heavy job at a time in your seat, and read the host just before you start each one.**
 
 ## Read the host
 
