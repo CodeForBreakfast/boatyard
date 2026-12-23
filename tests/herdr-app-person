@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Does to a berth in the herdr app's window what a person would do there with
+# the mouse, outside berth. The layout contract suite takes it as BERTH_PERSON,
+# and says what each action is. It needs a real window, on an X display of its
+# own.
+#
+# Needs: bash, coreutils, grep, herdr-app, jq, xdotool.
+set -euo pipefail
+
+[ $# = 2 ] || { echo "usage: herdr-app-person resize|swap|split|close|resize-window <berth>" >&2; exit 2; }
+
+shown() { # <jq filter over the berth's tab, with $berth>
+  herdr-app ls | jq -r --arg berth "$2" ".spaces[].tabs[] | select(any(.terminals[]; .terminal == \$berth)) | $1"
+}
+# shellcheck disable=SC2016 # jq expands it
+pane=$(shown '.terminals[] | select(.terminal == $berth) | .pane' "$2")
+
+case $1 in
+  # A tender's opener is on its left or above it. A person has the tab on show
+  # to drag a border there.
+  resize)
+    herdr-app "do" pane.focus --pane "$pane" >/dev/null
+    sleep 0.5
+    for direction in left up; do
+      herdr-app "do" pane.resize --direction "$direction" --pane "$pane" >/dev/null
+    done
+    ;;
+  swap)
+    # shellcheck disable=SC2016 # jq expands it
+    neighbour=$(shown 'first(.terminals[] | select(.terminal != $berth) | .pane)' "$2")
+    herdr-app "do" pane.swap --pane "$pane" --target "$neighbour" >/dev/null
+    ;;
+  split)
+    before=$(shown '.terminals[].terminal' "$2")
+    herdr-app "do" pane.split --direction down --pane "$pane" >/dev/null
+    for _ in $(seq 1 50); do
+      new=$(shown '.terminals[].terminal' "$2" | grep -vxF "$before") && break
+      sleep 0.1
+    done
+    echo "$new"
+    ;;
+  close) herdr-app "do" pane.close --pane "$pane" >/dev/null ;;
+  resize-window)
+    window=$(xdotool search --name . | tail -1)
+    xdotool windowsize "$window" 1500 900
+    ;;
+  *) echo "herdr-app-person: a person cannot $1." >&2; exit 2 ;;
+esac

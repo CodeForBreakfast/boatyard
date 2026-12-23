@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# berth-arrangement: tells a person's change to a tender's place from
+# everything else that moves it. It reads and writes nothing but its input and
+# the tender's record, so it is tested without a yard. See docs/design.md,
+# "Who arranged a tender".
+#
+#   berth-arrangement opened <record> <tender> <panes> <placed panes>
+#   berth-arrangement laid <record> <tender>
+#   berth-arrangement kept <record> <tender>
+#   berth-arrangement look <record> <tender>
+#
+# laid, kept and look read the tender's tab as it is now, or null where the
+# tender is not to be seen:
+#
+#   {"tab": <id>, "tree": <node>, "opened": [<pane>, ...]}
+#
+# A node is {"pane": <id>, "weight": <n>}, or {"direction": "right" or "down",
+# "weight": <n>, "children": [<node>, ...]}. opened lists panes from the
+# oldest to the newest.
+#
+# opened starts the record of a tender that something else will place later in
+# a tab that holds the given panes, of which the placed ones are already in
+# its tree. laid records that berth has laid the tender out. kept records that
+# berth has laid out another tender in the tab. look prints yes where a person
+# has moved or resized the tender since berth last laid it out, no where nobody
+# has, and unknown where it cannot tell. A yes stays for as long as the record.
+#
+# Needs: bash, coreutils, jq.
+set -euo pipefail
+
+verb=$1 record=$2 tender=$3
+
+write_record() {
+  mkdir -p "${record%/*}"
+  cat >"$record.$$"
+  mv "$record.$$" "$record"
+}
+
+if [ "$verb" = opened ]; then
+  jq -nc --argjson panes "$4" --argjson placed "$5" '{answer: "no", panes: $panes, placed: $placed}' | write_record
+  exit
+fi
+
+now=$(cat)
+before=null
+[ ! -f "$record" ] || before=$(cat "$record")
+
+# Nothing is learnt of a tender that is not to be seen, or that has no record.
+if [ "$now" = null ] || { [ "$before" = null ] && [ "$verb" != laid ]; }; then
+  [ "$verb" != look ] || jq -r 'if .answer? == "yes" then "yes" else "unknown" end' <<<"$before"
+  exit
+fi
+
+after=$(jq -c --arg verb "$verb" --arg tender "$tender" --argjson before "$before" '
+  # Shares closer than this differ only by arithmetic. A drag of one pixel is
+  # larger on any screen.
+  def close_to($other): . - $other | fabs < 0.0001;
+
+  def nodes: recurse(.children[]?);
+  def panes: [nodes | .pane // empty];
+  def position($id): .children | map(.pane == $id) | index(true);
+  def neighbour($at): if $at == 0 then 1 else $at - 1 end;
+
+  def tidy:
+    if .children then
+      .children |= map(tidy)
+      | if (.children | length) == 1 then .weight as $weight | .children[0] | .weight = $weight else . end
+    else . end;
+
+  # Closing a pane gives its share to the one before it, or to the next where
+  # it was the first.
+  def without($id):
+    if .children then
+      position($id) as $at
+      | if $at then
+          .children[$at].weight as $share
+          | .children[neighbour($at)].weight += $share
+          | del(.children[$at])
+        else .children |= map(without($id)) end
+    else . end
+    | tidy;
+
+  # A new pane takes half of the pane it splits. So where the tender gets the
+  # share of a pane that closes, and the two were not halves, something has
+  # changed them since.
+  def uneven($id):
+    any(nodes | select(.children) | position($id) as $at | select($at)
+      | [.children[$at, neighbour($at)]];
+      (.[1] | panes | index($tender)) != null
+      and (.[0].weight / (.[0].weight + .[1].weight) | close_to(0.5) | not));
+
+  def without_all($ids): reduce $ids[] as $id ({tree: ., uneven: false};
+    .uneven = (.uneven or (.tree | uneven($id))) | .tree |= without($id));
+
+  # The part of the tab that the tender takes.
+  def place($x; $y; $width; $height):
+    if .pane == $tender then [$x, $y, $width, $height]
+    elif .children then
+      (.children | map(.weight) | add) as $whole | .direction as $direction
+      | foreach .children[] as $child ({end: 0};
+          {start: .end, end: (.end + $child.weight / $whole), child: $child};
+          .start as $start | (.end - .start) as $part | .child
+          | if $direction == "right" then place($x + $start * $width; $y; $part * $width; $height)
+            else place($x; $y + $start * $height; $width; $part * $height) end)
+    else empty end;
+  def place: place(0; 0; 1; 1);
+  def same_place($other): . as $place | all(range(4); . as $side | $place[$side] | close_to($other[$side]));
+
+  # Something else places a tender by splitting a pane in two halves, with the
+  # tender on the right. It may put the tender first where it places both.
+  def as_placed($placed):
+    any(nodes | select(.children and .direction == "right"); position($tender) as $at
+      | $at != null
+        and (.children[neighbour($at)] as $neighbour
+          | $neighbour.pane != null
+            and (.children[$at].weight / (.children[$at].weight + $neighbour.weight) | close_to(0.5))
+            and ($at > 0 or ($placed | index($neighbour.pane)) == null)));
+
+  # A pane whose opening the adapter knows nothing of counts as the newest.
+  def newest_first($opened): sort_by(. as $id | $opened | index($id) // length) | reverse;
+
+  . as $now
+  | (.tree | tidy) as $tree
+  | ($tree | panes) as $here
+
+  | def first_look:
+      $before.panes as $panes | $before.placed as $placed
+      | ($tree | without_all($here - $panes - [$tender] | newest_first($now.opened))) as $then
+      | if $then.uneven then "unknown"
+        elif $then.tree | as_placed($placed) then "no"
+        elif ($panes - $here) != [] or ($panes - $placed | length) > 1 then "unknown"
+        else "yes" end;
+
+    def next_look:
+      ($before.tree | panes) as $there
+      | ($tree | without_all($here - $there | newest_first($now.opened))) as $then
+      | ($before.tree | without_all($there - $here | newest_first($now.opened)) | .tree) as $was
+      | if $now.tab != $before.tab or ($then.tree | place | same_place($was | place) | not) then "yes"
+        elif $then.uneven then "unknown"
+        else $before.answer end;
+
+  if $verb == "kept" and $before.tree == null then $before
+  else {
+    answer: (
+      if $before.answer == "yes" then "yes"
+      elif $verb == "laid" then "no"
+      elif $verb == "kept" then $before.answer
+      elif $before.tree then next_look
+      else first_look end),
+    tab: .tab,
+    tree: $tree
+  } end' <<<"$now")
+
+[ "$after" = "$before" ] || write_record <<<"$after"
+[ "$verb" != look ] || jq -r .answer <<<"$after"

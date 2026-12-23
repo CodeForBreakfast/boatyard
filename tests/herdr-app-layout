@@ -153,6 +153,7 @@ said=$(berth layout "$view" --below 2>&1 >/dev/null) && status=0 || status=$?
 check "laying it out with no window fails" 1 "$status"
 check "and says the layout was not applied" true "$(not_applied "$said")"
 check "berth writes no document of its own" null "$(kept value)"
+check "nobody can say who arranged a tender that no window has placed" unknown "$(berth rearranged "$view")"
 
 echo "# a tender is laid out in a split of its own with its opener"
 
@@ -217,6 +218,44 @@ window_keeps "$(document 'tab("tb0"; [view(1)]), tab("tb1"; [lead(1)])')"
 berth layout "$view" --below --share 50 >/dev/null
 check "a tender alone in another tab joins its opener" "row[column[$lead=50 $view=50]=100]" "$(tab)"
 check "the tab it leaves empty goes" 1 "$(kept value | jq '.spaces[0].tabs | length')"
+
+echo "# berth tells who arranged a tender from the document"
+
+pairs() { # <share of the opener> <share of the tender>
+  document "tab(\"tb1\"; [lead($1), view($2)])"
+}
+
+berth close "$view"
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+window_keeps "$(pairs 0.5 0.5)"
+check "a tender lies as the window placed it later" no "$(berth rearranged "$view")"
+window_keeps "$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')"
+check "a pane that shows no terminal may open beside it" no "$(berth rearranged "$view")"
+berth layout "$view" --beside --share 40 >/dev/null
+check "a layout of berth's own is no change of a person's" no "$(berth rearranged "$view")"
+window_keeps "$(jq -c '.spaces[0].tabs[0].root.children[0].type = "grid"' <<<"$(kept value)")"
+check "berth cannot tell from a tree it does not know" unknown "$(berth rearranged "$view")"
+window_keeps "$(pairs 0.61 0.39)"
+check "a border a person drags is a change of theirs" yes "$(berth rearranged "$view")"
+berth layout "$view" --beside --share 40 >/dev/null
+check "it is still said once berth lays the tender out again" yes "$(berth rearranged "$view")"
+
+berth close "$view"
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+window_keeps "$(pairs 0.6 0.4)"
+check "a tender a person resized before berth looked is a change of theirs" yes "$(berth rearranged "$view")"
+
+berth close "$view"
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+window_keeps "$(pairs 0.5 0.5)"
+berth rearranged "$view" >/dev/null
+window_keeps "$(pairs 0.61 0.39)"
+berth layout "$view" --below --share 30 >/dev/null
+check "a resize that only berth's own layout found is not lost" yes "$(berth rearranged "$view")"
+check "closing the tender forgets its record" "" \
+  "$(berth close "$view" && find "$XDG_STATE_HOME/berth" -name "$view.*.arrangement")"
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+row=$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')
 
 echo "# a layout berth does not know is left alone"
 

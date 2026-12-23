@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The part of the port contract that says how a tender lies against its opener
-# and how much room a berth has. Every adapter must pass it, as it must pass
+# The part of the port contract that says how a tender lies against its opener,
+# how much room a berth has, and whether a person has rearranged a tender. Every adapter must pass it, as it must pass
 # berth-contract. See docs/design.md, "The port: berth" and "Testing".
 #
 # Run it with berth on the path, and BERTH_BACKEND and BERTH_YARD naming a
@@ -10,7 +10,17 @@
 # says so. The suite reads nothing of any backend, so it tells a layout from
 # the room that berth size reports.
 #
-# Needs: bash, coreutils, jq, berth, and whatever BERTH_SHOW needs.
+# BERTH_PERSON names a command that does to a berth what a person would do in
+# the multiplexer, outside berth, called as `<command> <action> <berth>`:
+#
+#   resize         moves the border the berth shares with its opener
+#   swap           swaps it with another pane of its tab
+#   split          opens another pane in the lower half of it, and prints its id
+#   close          closes a pane that split opened
+#   resize-window  resizes the window that shows the yard
+#
+# Needs: bash, coreutils, jq, berth, and whatever BERTH_SHOW and BERTH_PERSON
+# need.
 set -uo pipefail
 
 : "${BERTH_BACKEND:?}" "${BERTH_YARD:?}"
@@ -69,6 +79,31 @@ about_share() { # <opener> <tender> <beside|below> <percent>
   [ $((part - $4)) -ge -6 ] && [ $((part - $4)) -le 6 ] && echo true || echo "$part%"
 }
 
+# Shows the yard to a person, and waits until the lead has a room.
+show() {
+  "$BERTH_SHOW" >"$work/shown.log" 2>&1 &
+  shown=$!
+  for _ in $(seq 1 100); do
+    [ "$(berth size "$lead")" = unknown ] || break
+    sleep 0.1
+  done
+}
+
+# Stops the yard's backend and serves it again. A backend may find its yard
+# briefly held just after a stop, so it is served until it stays.
+restart_yard() {
+  local _
+  kill "$shown"
+  wait "$shown" 2>/dev/null
+  berth stop "$BERTH_YARD"
+  for _ in $(seq 1 150); do
+    kill -0 "${serving:-}" 2>/dev/null || { berth serve "$BERTH_YARD" >>"$work/serve.log" 2>&1 & serving=$!; }
+    ! berth list >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+  show
+}
+
 echo "# a berth's room is not known while nobody is shown the yard"
 
 # shellcheck disable=SC2016 # the berth's own shell expands it
@@ -82,6 +117,9 @@ laid=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --
 check "a tender given a layout opens" true "$(listed "$laid")"
 check "it is its opener's tender" "tender $lead" "$(field "$laid" relationship) $(field "$laid" parent)"
 check "its room is not known either" unknown "$(berth size "$laid")"
+check "nobody is said to have moved it" true "$([ "$(berth rearranged "$laid")" != yes ] && echo true || echo false)"
+berth rearranged "$lead" >/dev/null 2>&1 && status=0 || status=$?
+check "a berth that is no tender has no layout to ask about" 1 "$status"
 berth close "$laid"
 
 echo "# a tender is laid out against its opener"
@@ -89,13 +127,8 @@ echo "# a tender is laid out against its opener"
 if [ -z "${BERTH_SHOW:-}" ]; then
   echo "not run: this run can show the yard to nobody"
 else
-  "$BERTH_SHOW" >"$work/shown.log" 2>&1 &
-  shown=$!
   trap 'kill "$shown" 2>/dev/null' EXIT
-  for _ in $(seq 1 100); do
-    [ "$(berth size "$lead")" = unknown ] || break
-    sleep 0.1
-  done
+  show
   check "a berth's room is known once it is shown" true \
     "$([[ $(berth size "$lead") =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]] && echo true || echo false)"
 
@@ -150,6 +183,68 @@ else
   check "a tender taken over from another tab joins its new opener" below "$(side "$next" "$moved" below)"
   check "it has its share of the new opener's room" true "$(about_share "$next" "$moved" below 40)"
   berth close "$next"
+  berth close "$moved"
+
+  echo "# a person rearranges a tender"
+
+  if [ -z "${BERTH_PERSON:-}" ]; then
+    echo "not run: this run has nobody to do it"
+  else
+    person() { "$BERTH_PERSON" "$@"; sleep 0.5; }
+
+    plain=$(BERTH_ID=$lead berth open --as tender --cwd "$work" --label plain -- sleep 600)
+    check "a tender opened with no layout is as berth left it" no "$(berth rearranged "$plain")"
+    check "a tender asks about itself with no id" no "$(BERTH_ID=$plain berth rearranged)"
+    before=$(berth size "$plain")
+    person resize-window "$plain"
+    check "the window's resize changes its room" true "$([ "$(berth size "$plain")" != "$before" ] && echo true || echo false)"
+    check "that is no change of a person's to the tender" no "$(berth rearranged "$plain")"
+    pane=$(person split "$plain")
+    check "nor is another pane that opens" no "$(berth rearranged "$plain")"
+    person close "$pane"
+    check "nor one that closes" no "$(berth rearranged "$plain")"
+    pane=$(person split "$lead")
+    person close "$pane"
+    check "nor one that opens and closes before berth looks" no "$(berth rearranged "$plain")"
+    person resize "$plain"
+    check "a person's resize is" yes "$(berth rearranged "$plain")"
+    berth layout "$plain" --beside --share 40 >/dev/null
+    check "it is still said once berth lays the tender out again" yes "$(berth rearranged "$plain")"
+    berth close "$plain"
+
+    between=$(BERTH_ID=$lead berth open --as tender --beside --share 30 --cwd "$work" --label between -- sleep 600)
+    berth layout "$between" --below --share 30 >/dev/null
+    check "a layout of berth's own is no change of a person's" no "$(berth rearranged "$between")"
+    berth layout "$between" --beside --share 30 >/dev/null
+    person resize "$between"
+    berth layout "$between" --below --share 40 >/dev/null
+    check "a resize between two of berth's layouts is" yes "$(berth rearranged "$between")"
+
+    beside=$(BERTH_ID=$lead berth open --as tender --cwd "$work" --label beside -- sleep 600)
+    other=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label other -- sleep 600)
+    berth layout "$other" --beside --share 40 >/dev/null
+    check "laying out one tender is no change of a person's to another" "no no" \
+      "$(berth rearranged "$beside") $(berth rearranged "$other")"
+    berth close "$other"
+    berth close "$between"
+
+    swapped=$(berth open --as independent --focus --cwd "$work" -- sleep 600)
+    tender=$(BERTH_ID=$swapped berth open --as tender --cwd "$work" --label swapped -- sleep 600)
+    person swap "$tender"
+    check "a person's move is" yes "$(berth rearranged "$tender")"
+
+    restart_yard
+    check "a person's change is still said after the backend restarts" yes "$(berth rearranged "$tender")"
+    check "and a tender nobody touched is still as berth left it" no "$(berth rearranged "$beside")"
+    successor=$(BERTH_ID=$swapped berth open --as worker --cwd "$work" -- sleep 600)
+    check "a successor takes the tender over" "$tender" \
+      "$(BERTH_ID=$successor berth open --as tender --cwd "$work" --label swapped -- true)"
+    check "and is told of the person's change" yes "$(berth rearranged "$tender")"
+    person resize "$beside"
+    check "a resize after the restart is a person's" yes "$(berth rearranged "$beside")"
+    berth close "$swapped"
+    berth close "$beside"
+  fi
 
   kill "$shown"
   wait "$shown" 2>/dev/null
@@ -161,6 +256,7 @@ else
   check "a berth's room is not known once nobody is shown it" unknown "$(berth size "$lead")"
 fi
 berth close "$lead"
+[ -z "${serving:-}" ] || berth stop "$BERTH_YARD"
 
 echo
 if [ "$failures" -gt 0 ]; then

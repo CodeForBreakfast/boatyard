@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# How berth tells a person's change to a tender's place from everything else
+# that moves it. See docs/design.md, "Who arranged a tender", and "Testing".
+#
+# Run it with berth-arrangement on the path.
+#
+# Needs: bash, coreutils, jq.
+set -uo pipefail
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+record=$work/records/view
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+# Prints a tab as an adapter describes it. Trees are written as jq over
+# right(<weight>; [<child>...]), down(...) and pane(<name>; <weight>). The
+# panes opened in the order lead, view, other, new, newer.
+tab() { # <tree> [<tab id>]
+  jq -nc --arg tab "${2:-tab1}" "
+    def pane(\$id; \$weight): {pane: \$id, weight: \$weight};
+    def right(\$weight; \$children): {direction: \"right\", weight: \$weight, children: \$children};
+    def down(\$weight; \$children): {direction: \"down\", weight: \$weight, children: \$children};
+    def lead(\$w): pane(\"lead\"; \$w); def view(\$w): pane(\"view\"; \$w); def other(\$w): pane(\"other\"; \$w);
+    def new(\$w): pane(\"new\"; \$w); def newer(\$w): pane(\"newer\"; \$w);
+    {tab: \$tab, tree: ($1), opened: [\"lead\", \"view\", \"other\", \"new\", \"newer\"]}"
+}
+
+arrange() { # <verb> <tab> [<argument>...]
+  berth-arrangement "$1" "$record" view "${@:3}" <<<"$2"
+}
+
+# Says what berth answers once a tab it laid out as the first tree looks like
+# the second.
+answers() { # <want> <what> <tree as laid> <tree now> [<tab id now>]
+  rm -rf "$work/records"
+  arrange laid "$(tab "$3")"
+  check "$2" "$1" "$(arrange look "$(tab "$4" "${5:-tab1}")")"
+}
+
+pair='right(1; [lead(0.5), view(0.5)])'
+
+echo "# nothing has moved"
+
+answers no "a tab as berth left it" "$pair" "$pair"
+answers no "weights that only the arithmetic has touched" "$pair" 'right(1; [lead(0.50000003), view(0.49999997)])'
+answers no "weights of another scale" "$pair" 'right(1; [lead(1), view(1)])'
+
+echo "# a person has moved or resized the tender"
+
+answers yes "a border dragged by a few pixels" "$pair" 'right(1; [lead(0.503), view(0.497)])'
+answers yes "the pair swapped" "$pair" 'right(1; [view(0.5), lead(0.5)])'
+answers yes "the pair turned" "$pair" 'down(1; [lead(0.5), view(0.5)])'
+answers yes "a tender moved to a tab of its own" "$pair" 'view(1)' tab2
+answers yes "a border the tender shares with a third pane" \
+  'right(1; [lead(0.5), view(0.25), other(0.25)])' 'right(1; [lead(0.5), view(0.3), other(0.2)])'
+answers yes "a border further out" \
+  'right(1; [down(0.5; [lead(1), view(1)]), other(0.5)])' 'right(1; [down(0.6; [lead(1), view(1)]), other(0.4)])'
+answers yes "a resize beside a pane that has opened since" "$pair" \
+  'right(1; [lead(0.3), new(0.3), view(0.4)])'
+
+echo "# other panes have changed"
+
+answers no "a pane opened beside the opener" "$pair" 'right(1; [lead(0.25), new(0.25), view(0.5)])'
+answers no "a pane opened below the opener" "$pair" 'right(1; [down(0.5; [lead(1), new(1)]), view(0.5)])'
+answers no "a pane opened beside the tender" "$pair" 'right(1; [lead(0.5), view(0.25), new(0.25)])'
+answers no "a pane opened below the tender" "$pair" 'right(1; [lead(0.5), down(0.5; [view(1), new(1)])])'
+answers no "two panes opened, one from the other" "$pair" \
+  'right(1; [lead(0.5), view(0.25), new(0.125), newer(0.125)])'
+answers no "two panes opened from the tender" "$pair" \
+  'right(1; [lead(0.5), view(0.125), newer(0.125), new(0.25)])'
+answers no "a pane opened as a split of a split" "$pair" \
+  'right(1; [lead(0.5), right(0.5; [view(0.5), new(0.5)])])'
+answers no "a third pane closed" 'right(1; [lead(0.5), view(0.25), other(0.25)])' "$pair"
+answers no "a third pane closed, and its split went" \
+  'right(1; [lead(0.7), down(0.3; [view(0.6), other(0.4)])])' 'right(1; [lead(0.7), view(0.3)])'
+answers no "the opener closed" "$pair" 'view(1)'
+answers no "a person's resize of two other panes" \
+  'right(1; [down(0.5; [lead(1), other(1)]), view(0.5)])' 'right(1; [down(0.5; [lead(1), other(3)]), view(0.5)])'
+answers no "a split that holds one child" "$pair" 'right(1; [right(1; [lead(0.5), view(0.5)])])'
+answers unknown "an uneven split with a pane berth has not seen before" "$pair" \
+  'right(1; [lead(0.5), view(0.35), new(0.15)])'
+
+echo "# what berth has seen, it keeps"
+
+rm -rf "$work/records"
+arrange laid "$(tab "$pair")"
+moved='right(1; [lead(0.7), view(0.3)])'
+check "a resize is seen" yes "$(arrange look "$(tab "$moved")")"
+check "it is still said once the person has put it back" yes "$(arrange look "$(tab "$pair")")"
+arrange laid "$(tab "$pair")"
+check "it is still said once berth lays the tender out again" yes "$(arrange look "$(tab "$pair")")"
+check "and where the tender is not to be seen" yes "$(arrange look null)"
+
+rm -rf "$work/records"
+arrange laid "$(tab "$pair")"
+opened='right(1; [lead(0.5), view(0.25), new(0.25)])'
+check "a pane that opens is taken in" no "$(arrange look "$(tab "$opened")")"
+check "so a border dragged against it is a person's" yes \
+  "$(arrange look "$(tab 'right(1; [lead(0.5), view(0.35), new(0.15)])')")"
+
+rm -rf "$work/records"
+arrange laid "$(tab "$pair")"
+uneven='right(1; [lead(0.5), view(0.35), new(0.15)])'
+check "what berth cannot tell" unknown "$(arrange look "$(tab "$uneven")")"
+check "it still cannot tell at the next look" unknown "$(arrange look "$(tab "$uneven")")"
+arrange kept "$(tab "$uneven")"
+check "nor after it lays out another tender in the tab" unknown "$(arrange look "$(tab "$uneven")")"
+arrange laid "$(tab "$uneven")"
+check "laying this one out settles it" no "$(arrange look "$(tab "$uneven")")"
+arrange look "$(tab 'right(1; [lead(0.5), view(0.35), new(0.15)])')" >/dev/null
+check "a later resize is a person's all the same" yes "$(arrange look "$(tab 'right(1; [lead(0.4), view(0.45), new(0.15)])')")"
+
+rm -rf "$work/records"
+arrange laid "$(tab "$pair")"
+check "a tender that is not to be seen now" unknown "$(arrange look null)"
+check "it is answered for once it is seen again" no "$(arrange look "$(tab "$pair")")"
+arrange look "$(tab "$pair")" >/dev/null
+arrange kept "$(tab "$moved")"
+check "a move of berth's own for another tender is not a person's" no "$(arrange look "$(tab "$moved")")"
+
+rm -rf "$work/records"
+check "a tender with no record" unknown "$(arrange look "$(tab "$pair")")"
+
+echo "# a tender that something else places after berth opens it"
+
+# Says what berth answers at its first look at a tender that was in no tree
+# when it opened, in a tab with the given panes, some of them in the tree.
+first_look() { # <want> <what> <panes in the tab> <panes in the tree> <tree now>
+  rm -rf "$work/records"
+  berth-arrangement opened "$record" view "$3" "$4"
+  check "$2" "$1" "$(arrange look "$(tab "$5")")"
+}
+
+rm -rf "$work/records"
+berth-arrangement opened "$record" view '["lead"]' '["lead"]'
+check "nothing has placed it" unknown "$(arrange look null)"
+check "it lies as it would be placed" no "$(arrange look "$(tab "$pair")")"
+check "a later resize is a person's" yes "$(arrange look "$(tab "$moved")")"
+
+first_look no "a half of the last pane" '["lead", "other"]' '["lead", "other"]' \
+  'right(1; [lead(0.7), other(0.15), view(0.15)])'
+first_look no "a half that a newer pane has split" '["lead"]' '["lead"]' \
+  'right(1; [lead(0.5), view(0.25), new(0.25)])'
+first_look no "placed together with its opener, in the other order" '["lead"]' '[]' 'right(1; [view(0.5), lead(0.5)])'
+first_look yes "uneven shares" '["lead"]' '["lead"]' "$moved"
+first_look yes "a half on the other side of a pane that was there" '["lead"]' '["lead"]' 'right(1; [view(0.5), lead(0.5)])'
+first_look yes "a half below" '["lead"]' '["lead"]' 'down(1; [lead(1), view(1)])'
+first_look unknown "uneven shares once a pane has closed" '["lead", "other"]' '["lead", "other"]' "$moved"
+first_look unknown "uneven shares where several panes were placed together" '["lead", "other"]' '[]' \
+  'right(1; [lead(0.5), view(0.3), other(0.2)])'
+first_look unknown "an uneven split with a newer pane" '["lead"]' '["lead"]' \
+  'right(1; [lead(0.5), view(0.35), new(0.15)])'
+first_look unknown "a tender alone in its tab once its opener has closed" '["lead"]' '["lead"]' 'view(1)'
+
+echo
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed."
+  exit 1
+fi
+echo "berth tells a person's change from the rest."
