@@ -43,7 +43,7 @@
 # than in a place of its own. <layout> is "<beside|below> <share>" for a
 # tender whose caller chose how it lies against its opener, and empty
 # otherwise. <share> is the tender's percentage of the room the two have.
-# size prints "<columns> <rows>", or unknown where nobody is shown the berth.
+# size prints "<columns> <rows>", or unknown where it cannot be told.
 # rearranged prints yes, no or unknown.
 #
 # Needs: bash, coreutils, ps, and whatever the adapter needs.

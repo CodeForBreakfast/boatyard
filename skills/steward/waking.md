@@ -113,11 +113,11 @@ This holds because a steward acquires its commy identity lazily, on its first po
     ```bash
     viewer=$(berth list | jq -r --arg me "$(berth id)" --arg label "<effort>" \
       '.[] | select(.parent == $me and .relationship == "tender" and .label == $label) | .id')
-    [ -z "$viewer" ] || { echo "$viewer"; berth rearranged "$viewer"; berth size "$viewer"; }
+    [ -z "$viewer" ] || { echo "$viewer"; berth rearranged "$viewer"; berth size "$viewer"; berth size; }
     ```
 
     - **`yes`** means the human changed it. Record that with `bd update <top-bead> --set-metadata viewer_rearranged=yes`, and never lay it out again.
-    - **`no`, with a size,** leaves the layout to you. Where the tree or the size has changed since you last looked, or you can't tell, judge it as *Refit it* in `viewer.md` says.
+    - **`no`, with a size,** leaves the layout to you. Where the tree or the size has changed since you last looked, the viewer has not had the layout you asked for, or you can't tell, judge it as *Refit it* in `viewer.md` says.
     - **Anything else** leaves it as it is until your next wake. Record nothing.
 
 You are now bound, reachable, and hold the whole state. Run the push gate before you rest.
