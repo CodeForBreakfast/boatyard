@@ -88,10 +88,8 @@ Once a bead has nothing left to fix, record that its text passed, with the finge
 bead-reviewed --record <id>=<fingerprint>...
 ```
 
-- **Where you edited a bead to fix a finding,** take a new fingerprint after the edit. Then read the bead back, check that it says what you meant and nothing else changed, and record the new fingerprint.
-- **Where the command refuses because the text has changed,** someone else edited the bead during your review. Review the text as it is now.
+- **Where you edited a bead after the review read it,** take a new fingerprint. Then read the bead back, check that it says what you meant and nothing else changed, and record the new fingerprint.
 - **Record only beads that hold work.** A question, an action for the human, a gate and a step poured from a formula get no review and no record.
-- **Never record another project's bead.** A seat in that project does.
 
 The record covers the title, description, design and acceptance criteria. It stops counting as soon as any of them changes, so a bead you edit later needs the review and the record again. Edges, notes, labels and status can change freely.
 

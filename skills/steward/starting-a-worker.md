@@ -21,11 +21,11 @@ Beads that go together are finished by one worker, under one pull request. Where
 bead-reviewed <bead>...
 ```
 
-- **A bead that reads `reviewed` is ready to brief.** Don't review it again.
-- **Review any other bead yourself before you brief it.** Load the skill with the Skill tool, naming `boatyard:file-beads`, and follow it from *Review the beads* to the end of *Record the review*. Then brief the worker.
-- **Read another project's bead as `<project>:<bead>`.** You can't record its review, because you write only your own tracker. Ask in that project's channel for whoever answers there to review it with `file-beads` and record it. Read it again once they reply, and then brief the worker. Where nobody answers, reach the project as your host asks.
+- **A bead that reads `reviewed` needs no second review.** The record covers its text and not its edges, so still read from the graph whether it is ready. Where you can see that the text is wrong all the same, treat the bead as not reviewed.
+- **Review any other bead yourself before you brief it.** Load the skill with the Skill tool, naming `boatyard:file-beads`, and follow it from *Review the beads* to the end of *Record the review*.
+- **Read another project's bead as `<project>:<bead>`.** You can't record its review, because you write only your own tracker. Ask in that project's channel for whoever answers there to review it with `file-beads` and record it. Read it again once they reply. Where nobody answers, reach the project as your host asks.
 
-**Check the beads the brief's Bead field names, and the small beads the worker takes with one of them.** Check nothing else. A question, an action for the human, a gate and a step poured from a formula never get this review, and you brief no worker on one, so none of them holds a brief up.
+**Check the beads the brief's Bead field names, and the small beads the worker takes with one of them.** Leave out questions, actions for the human, gates and steps poured from a formula, because they never get this review.
 
 **A bead filed before reviews were recorded reads as not reviewed.** Review it when you are about to brief it, and leave the rest of the backlog alone. A bead a seat already works, or one in delivery, needs no review unless you brief a new seat on it.
 
