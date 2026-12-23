@@ -29,7 +29,7 @@ You are an ephemeral seat. If your berth dies mid-task, a fresh worker starts on
 
    Before you believe an empty answer, ask something you know resolves. A wrong root and a wrong cursor position both return nothing.
 4. **Read the bead.** `bd show <id>` gives its current state, including notes a previous worker on this bead left for you.
-5. **Split a bead that is a big outcome before you pour or write any code,** and again at any seam you find later. The rules on splitting are in `references/good-bead.md` under the plugin's root, two directories above this skill's base directory. File the smaller beads, wire them as those rules say, and take them with your bead as `other-beads.md` says. A split that outgrows your seat goes back to the steward, so post it to your working topic.
+5. **Split a bead that is a big outcome before you pour or write any code,** and again at any seam you find later. The rules on splitting are in `references/good-bead.md` under the plugin's root, two directories above this skill's base directory. File the smaller beads, wire them as those rules say, and take them with your bead as `other-beads.md` says. Where the split outgrows your seat, take none of the smaller beads yet. Post the split to your working topic, because it goes back to the steward, who staffs them.
 
 If the brief is incomplete or contradicts the bead, don't guess. Post the discrepancy to the working topic and let the steward resolve it before you start.
 
