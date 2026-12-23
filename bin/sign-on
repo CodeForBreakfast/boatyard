@@ -275,9 +275,9 @@ if [ -z "$role" ]; then
 fi
 
 # Prints the memory available to a new seat in KiB, or fails where the host does
-# not report it. A host with vm_stat is a Mac, where it is what the kernel can
-# hand out without compressing or swapping: the free, purgeable and file-backed
-# pages. A launcher's path may leave out /usr/bin, where macOS keeps vm_stat.
+# not report it. A host with vm_stat is a Mac, where only pages the kernel can
+# hand out without compressing or swapping count. A launcher's path may leave
+# out /usr/bin, where macOS keeps vm_stat.
 available_kib() {
   local vm_stat key value line size="" pages=0 counts=0 _
   if vm_stat=$(PATH=$PATH:/usr/bin command -v vm_stat); then

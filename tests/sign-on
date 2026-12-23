@@ -577,8 +577,8 @@ check "a refusal for memory exits with the status that says try again later" 75 
 fails "a memory floor that is not a whole number" SIGN_ON_MIN_MEMORY \
   SIGN_ON_MIN_MEMORY=8GB sign-on --as independent --cwd "$work/project" "$prompt"
 
-# A stand-in vm_stat stands for a Mac. Its free, purgeable and file-backed
-# pages make 8 GiB of 16 KiB pages available, and no other count adds to it.
+# This vm_stat stands in for a Mac's. Its free, purgeable and file-backed pages
+# total 8 GiB, and no other count adds to that.
 mkdir "$work/mac" "$work/unreadable-mac"
 cat >"$work/mac/vm_stat" <<EOF
 #!$BASH
