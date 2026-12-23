@@ -1,6 +1,6 @@
 ---
 name: file-beads
-description: Files beads for engineering work, one per outcome, sets what each one depends on, and checks them before anyone picks them up. It starts none of the work. Use whenever you are about to file, split or rewrite beads, from one small bug to a large piece of work, such as when asked to write work up as beads, raise issues in a beads tracker or break work down. Not for doing the work, nor for filing a question for the human, an action for them or a gate.
+description: Files beads for engineering work, one per outcome, sets what each one depends on, and checks them before anyone picks them up. It starts none of the work. Use whenever you are about to file, split or rewrite beads, from one small bug to a large piece of work, such as when asked to write work up as beads, raise issues in a beads tracker or break work down. Use it too to review a bead that someone else filed, before a seat takes it. Not for doing the work, nor for filing a question for the human, an action for them or a gate.
 argument-hint: <the work, or the beads that hold it>
 ---
 
@@ -41,8 +41,8 @@ For each other project the work touches, hold a working session in that project'
 
 1. **Post the slice's context** in that project's channel, in a topic named for the work: what the work is, and which slice that project owns.
 2. **Find or create the beads.** Some slices already have beads and some don't. Work with them to find the beads that cover the slice, or to create new ones, and take their lead on how to decompose the slice, where its edges sit, and whether something already covers it.
-3. **Get the slice ready for a worker.** Its beads must meet the bar for each bead, and the slice must be **wired inside its home tracker so that one worker can drive it to done without an unwired stall**.
-4. **Collect the ids and the ready state** they report.
+3. **Get the slice ready for a worker.** Its beads must meet the bar for each bead, and the slice must be **wired inside its home tracker so that one worker can drive it to done without an unwired stall**. Ask them to review the beads with this skill and record it, because only a seat in that project writes its tracker.
+4. **Collect the ids and the ready state** they report, and check that `bead-reviewed <project>:<id>...` reads each bead as reviewed.
 5. **Wire it in** with `bd dep add` from the bead that waits for it to the foreign id they reported.
 
 Where nobody answers in that project's channel, reach the project as your host asks. A project that still does not answer, or pushes back on how the work is split or whether it can be done, is a blocker to raise with the human. Don't cover it with an edge to work nobody agreed to.
@@ -57,20 +57,43 @@ Wire each bead to the outcomes it needs with `bd dep add <waiting-bead> <needed-
 
 `bd dep cycles` returns nothing once the wiring is right.
 
-## Review what you filed
+## Review the beads
 
-No bead you filed or rewrote goes to a seat before this review. How much review it gets depends on the graph:
+No bead goes to a seat before this review. It covers every bead you filed or rewrote, and any bead you were asked to review, whoever filed it.
+
+**First take the fingerprint of each bead's text,** before you or a subagent reads it. Another seat can edit a bead while you review it, and the fingerprint says which text the review read:
+
+```bash
+bead-reviewed --fingerprint <id>...
+```
+
+How much review a bead gets depends on the graph:
 
 - **A single bead with no dependencies, which no other bead waits on, gets a self-check.** Read it back with `bd show`, take the bar's rules for each bead one at a time, and fix what fails. Start no subagent for it.
 - **Anything larger gets one throwaway subagent,** and so does a single bead with an edge in either direction.
 
-Give the subagent the bar's full path, the id of each bead you filed or rewrote, and the id of each bead at the other end of its edges. Say whether the beads belong to an effort, and name its top bead where they do. Its brief is to change nothing and to report:
+Give the subagent the bar's full path, the id of each bead under review, and the id of each bead at the other end of its edges. Say whether the beads belong to an effort, and name its top bead where they do. Its brief is to change nothing and to report:
 
 - every breach of the bar in those beads and edges, missing blockers and unwired work in other projects included
 - each bead that others hang off and that holds no check of its own, which is one where nothing would be lost if its dependents were wired straight to its dependencies
 - each edge for which it cannot say what the waiting bead's work or evidence takes from the other bead.
 
 Keep only its verdict, and fix what it finds. The review is your own quality check, not a gate on the human. Where your seat may not start subagents, give every bead and edge the self-check instead, and say so when you report.
+
+## Record the review
+
+Once a bead has nothing left to fix, record that its text passed, with the fingerprint you took:
+
+```bash
+bead-reviewed --record <id>=<fingerprint>...
+```
+
+- **Where you edited a bead to fix a finding,** take a new fingerprint after the edit. Then read the bead back, check that it says what you meant and nothing else changed, and record the new fingerprint.
+- **Where the command refuses because the text has changed,** someone else edited the bead during your review. Review the text as it is now.
+- **Record only beads that hold work.** A question, an action for the human, a gate and a step poured from a formula get no review and no record.
+- **Never record another project's bead.** A seat in that project does.
+
+The record covers the title, description, design and acceptance criteria. It stops counting as soon as any of them changes, so a bead you edit later needs the review and the record again. Edges, notes, labels and status can change freely.
 
 ## Finish
 

@@ -27,7 +27,8 @@ Later: the integrations that serve interactive panes only, such as a statusline,
 | Skill reload hook | Has a compacted steward or worker read its whole skill again | Claude Code |
 | App status hook | Reports a session's agent state and session id to its herdr app terminal | Claude Code |
 | Pane header mod | Shows a berth's status text beside its pane's name in the herdr app | the herdr app |
-| Skills | `file-beads`, `muster`, `steward`, `worker` and `tally` | `sign-on`, `berth` |
+| `bead-reviewed` | Says whether a bead's current text has passed its review, and records that it has | `bd`, `bdi` |
+| Skills | `file-beads`, `muster`, `steward`, `worker` and `tally` | `sign-on`, `berth`, `bead-reviewed` |
 
 The port knows only terminal mechanics. It knows nothing about Claude Code. The startup gate belongs to Claude Code, so it lives in `sign-on`. Compaction is useful without any orchestration, so it runs inside every session that loads the plugin, in a berth or not, and does not use the port.
 
@@ -128,12 +129,13 @@ Where a verb needs the caller, such as a worker's opener or the opener a berth o
 
 ### Contract for outside consumers
 
-A product outside boatyard may depend on four things, and on nothing else of boatyard's:
+A product outside boatyard may depend on five things, and on nothing else of boatyard's:
 
 - **The three variables** above, inherited by every process a berth runs.
 - **`berth list`'s JSON:** an array with one object per berth, each holding exactly the fields `id`, `label`, `relationship`, `parent`, `state`, `agent_state` and `agent_session`, with the values the verbs table and *Berth and agent states* give them. Only `--all` lists a null relationship.
 - **The `claude.session` label:** on a herdr app terminal running a Claude Code session that loads the plugin, the hc label `claude.session` holds that session's id, as *Agent state under the herdr app* says.
 - **The efforts output:** the JSON lines that `skills/tally/efforts` prints, one per open effort, each holding at least the fields `project`, `top`, `slug`, `steward`, `ready` and `restart`, with the meanings the tally skill gives them. Its other fields, `also`, `status`, `gates`, `moves`, `asks` and `seats`, are not part of the contract.
+- **`bead-reviewed <bead>...`:** its exit status, and a line for each bead that starts `<bead> reviewed` or `<bead> not reviewed`, as *The review record* gives them. The metadata key behind it is not part of the contract.
 
 Dropping, renaming or changing the meaning of a variable, a field or the label breaks the contract, and so does a new value that a consumer could not have expected. Boatyard cuts no releases, so the pull request making such a change marks it breaking with a `!` in its title, and the commit it lands as carries the mark on `main`. The port contract suite fails when a field is added, dropped or renamed, so no change to the shape lands unnoticed. The tally efforts check fails when one of the six efforts fields is dropped or renamed.
 
@@ -283,7 +285,7 @@ An effort is its top bead and everything that bead depends on, followed transiti
 
 The bar that each bead, the graph and the top bead meet is written once, in `references/good-bead.md`, and `file-beads`, `muster` and the steward all read it. It also holds for beads filed with no effort behind them, apart from the rules it marks as an effort's.
 
-The method for getting from work to reviewed beads is written once too, in `file-beads`. It finds the outcomes the work names, works out the intermediate outcomes between them and the goal, agrees other projects' slices in their channels, wires the beads and has them reviewed. A filer never splits a single outcome, because the worker that takes it sees the seams. The review scales. A single bead with no dependencies, which no other bead waits on, gets a self-check, and anything larger gets a throwaway subagent. `muster` follows `file-beads` for an effort's work and keeps the top bead, the readiness gate, the go-ahead and the handover. The steward follows it for work it discovers, and keeps how a change asked of a live worker is wired to its delivery gates.
+The method for getting from work to reviewed beads is written once too, in `file-beads`. It finds the outcomes the work names, works out the intermediate outcomes between them and the goal, agrees other projects' slices in their channels, wires the beads, has them reviewed and records that they passed. A filer never splits a single outcome, because the worker that takes it sees the seams. The review scales. A single bead with no dependencies, which no other bead waits on, gets a self-check, and anything larger gets a throwaway subagent. `muster` follows `file-beads` for an effort's work and keeps the top bead, the readiness gate, the go-ahead and the handover. The steward follows it for work it discovers, and keeps how a change asked of a live worker is wired to its delivery gates.
 
 The slash-only skill sets `disable-model-invocation: true`, because plugin skills cannot be disabled one at a time. Claude Code then refuses it to the Skill tool, so only a typed command or a launch prompt starts it.
 
@@ -294,6 +296,17 @@ Readiness comes from `bdi`, the reader in [beady-eye](https://github.com/CodeFor
 Every wait on a person is marked and watched. A question is a bead labelled `human`, an action only they can take is filed where the host keeps their actions or else as a bead labelled `human` in the effort's own tracker, and a gate whose next move is theirs carries `human-move`. A gate never carries `human`, because answering or dismissing such a bead closes it. Nothing meant for a person goes through commy, which carries only traffic between agents. The steward watches each wait while it runs, and hands the watch to whoever the host names when it parks or finishes. The host's instructions decide where a bug that a seat finds or hears of goes.
 
 Pull requests are GitHub's. The skills read, wait on and merge them with `gh` and bd's `gh:pr` gates, so a repo hosted anywhere else takes its work by a direct push.
+
+### The review record
+
+A bead shows whether its current text has passed the review in `file-beads`. The steward briefs a worker only on a bead whose record is current, and has any other bead reviewed first.
+
+- **The record is a fingerprint of the text that passed,** kept as `reviewed_text` in the bead's metadata, in the bead's own tracker. `bd` lets any seat edit a bead directly, so nothing relies on the editor clearing the record. A reader takes the fingerprint of the text as it is now, and the record counts only while the two match.
+- **The fingerprint covers the title, description, design and acceptance criteria.** Those say what the bead asks for, which is what the bar judges and what a worker is briefed from.
+- **Edges don't count.** Delivery, questions, change beads and splits all add edges to a bead as it is worked, so every claimed bead would read as not reviewed. The review of a new bead covers the edges it adds, at both ends. Notes, labels, status and other metadata don't count either, because seats write them as they work.
+- **`bead-reviewed <bead>...` reads it.** It prints a line per bead, and says of a bead that is not reviewed whether no review is recorded or the text has changed since. It exits 0 where every bead is reviewed, 1 where one is not, and 2 where one could not be read, so a tracker that fails to answer never reads as either.
+- **Recording takes the fingerprint of the text that was reviewed.** A seat takes it before the review reads the bead, and `bead-reviewed --record` refuses it once the text has changed, so an edit made during the review is never recorded as passed.
+- **A seat records only in its own tracker.** It reads another project's bead as `<project>:<bead>`, through `bdi`, and asks in that project's channel for the review.
 
 ## Packaging
 
@@ -315,6 +328,7 @@ Pull requests are GitHub's. The skills read, wait on and merge them with `gh` an
   - herdr treats a process named `claude` as an agent and reads its state from the screen. herdr-core takes the state Claude Code reports over OSC 7501. The suite drives the states with a stand-in process of that name, not with Claude Code, and the stand-in both draws Claude's screens and makes its reports.
 - **sign-on.** Its suite runs against a throwaway yard of each backend, set up as for the contract suite. Its stand-in for Claude Code records its session as Claude Code does in a herdr pane and the mod does in an app terminal, so the suite finds each seat it starts in `berth list` with its agent session. A seat that herdr resumed is tested under herdr alone.
 - **Resuming under herdr.** A suite of its own launches seats through `sign-on` in a throwaway yard, restarts herdr's server twice, and compares each resumed seat's flags and whole environment with the ones it was launched with. It checks that a resumed seat runs the host's new Claude Code command and names the latest version of its model, whether or not its launch named one.
+- **The review record.** A test runs `bead-reviewed` against the `bd` the flake pins. It reviews a bead, edits each field the fingerprint covers with plain `bd`, and writes what a seat writes as it works. A stand-in `bdi` serves the second project's bead.
 - **Choosing a backend.** The front end's usage test covers a host that runs both backends. A caller in an app terminal reaches the app's adapter, one in a herdr pane reaches herdr's, and one in both or in neither is refused.
 - **Who may stop a yard.** The same test runs the stop guard against a recording adapter, from no pane, from each multiplexer's pane, and from a pane whose adapter cannot name the yard's server.
 - **Unit tests.** The mod's compaction rule, its rules for a resumed steward and a compacted seat, and its reports to the herdr app have their own tests, run by `claude plugin test` against a stand-in engine. So does each adapter's mapping from backend states to the port's agent states, including the herdr parked-on-background-work and lost-agent corrections.

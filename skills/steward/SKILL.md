@@ -94,7 +94,7 @@ Each bead is one outcome, as the bar says. The bead graph is your plan for paral
 
 ## Starting a worker
 
-**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** Read `starting-a-worker.md` before each start, rework seats and strands in other projects included.
+**You start every worker yourself, with `sign-on`, and each start is a fresh seat.** Read `starting-a-worker.md` before each start, rework seats and strands in other projects included. **Brief a worker only on beads that `bead-reviewed` reads as reviewed,** and have any other bead reviewed first, as that file says.
 
 Starting workers is a **loop**, not a kickoff: start one whenever a bead goes ready. Never brief a seat that is already up, even one waiting for your word. **Seats are a real cost** against the account's usage limits, so start what the critical path needs, not a worker for every ready bead by reflex.
 
