@@ -40,7 +40,7 @@ For each bead that is ready, or each set of beads you brief together where every
    - **Deliverable**: the concrete outcome, in the project's terms.
    - **Definition of done**: how the worker, and you, know it is finished.
    - **Out of scope**: the edges of the lane, stated as explicit negatives.
-   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a test suite or a flake check. Before each one it reads the host's load average, and where that is above the core count it waits for the load to fall below it before it starts. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
+   - **Host**: how to share the host. Tell the worker to run one heavy job at a time, such as a build, a full test suite or a flake check, and to follow `references/heavy-jobs.md` under the plugin's root, two directories above the worker skill's base directory, before each one. That file says how to read the host's idle CPU and available memory, and when a job starts or waits. Name the host's topic, which shows what else is running there, as *Pacing to the host* says.
    - **Report in**: this working topic.
    - **Seat**: the berth id `sign-on` prints in step 3.
 
@@ -57,7 +57,7 @@ For each bead that is ready, or each set of beads you brief together where every
    ```bash
    bd update <bead> --set-metadata seat_model=<model or default> --set-metadata seat_effort=<level>
    ```
-3. **Start the seat, with no prompt, once the host has room for it.** *Pacing to the host* says how to judge the room.
+3. **Start the seat, with no prompt, once the host has the memory for it.** *Pacing to the host* says how to read it.
 
    ```bash
    sign-on --as worker --cwd <project-checkout> --label <bead> \
@@ -100,26 +100,19 @@ When steering an undersized worker has stopped working, post `stand down: restar
 
 ## Pacing to the host
 
-**Pace your seats and their heavy jobs to what the host can bear right now.** Your workers share the host's processors and memory with other stewards' workers and with the human's own work. A host driven far past its cores stalls everything on it. No fixed number of seats is right, because the right number depends on what each seat runs and on what else the host is doing.
+**Available memory decides when a seat starts. Idle CPU and available memory decide when a heavy job starts.** Your workers share the host with other stewards' workers and with the human's own work. A seat's Claude Code session is light on its own, and the load comes from the builds, test suites and flake checks it runs. Each worker checks the host before each of those, as `references/heavy-jobs.md` under the plugin's root says, so a busy CPU is no reason to hold a seat back. Never judge a host by its load average, which can sit above the core count while much of the CPU is idle.
 
-1. **Work out what the strand will run.** A seat's Claude Code session is light on its own. The load comes from the work: builds, test suites, flake checks and language servers. Read what the repo's check runs from its instructions, and read what this effort's seats have put on the host so far from the `seat_load` metadata on the top bead. A seat whose work builds or tests can hold several cores while it does.
-2. **Read the host as it is now.** Compare the load average with the number of cores, and look at the memory available:
-
-   ```bash
-   uptime; nproc; free -g
-   ```
-
-   On a host without `nproc` and `free`, such as macOS, `sysctl -n hw.ncpu` and `vm_stat` give the same. A load average near or above the core count means the host is already busy. The host has memory for a seat while what is available stays above `sign-on`'s floor once the seat's work has taken its share. The floor is `SIGN_ON_MIN_MEMORY` GiB where the host sets it, and 8 GiB otherwise.
-3. **Start a seat only where the host has room for what it adds.** Where the host is quiet, start each ready strand the effort needs without waiting. Where it is busy, leave the bead ready and start nothing, then look again when one of your seats finishes or at your next wake. Keep at least one seat moving, though: with none of your seats running, start one even on a busy host and say so in the host's topic, so that stewards running several make room.
-4. **Keep reading the host while your seats run, and learn from it.** At each wake, read the host again. Where it stayed busy with as many seats as you ran, run fewer next time. Where it had room to spare, you can run more. Record what you saw on the top bead, so a steward after a compaction or a restart starts from it:
+1. **Read the memory available now,** with the command for your host in `references/heavy-jobs.md`.
+2. **Start each ready strand the effort needs while the host has the memory for a seat,** however busy the CPU is and whatever heavy jobs the seat will run later. The host has the memory while what is available is at or above `sign-on`'s floor. The floor is `SIGN_ON_MIN_MEMORY` GiB where the host sets it, and 8 GiB otherwise. Read again before each further seat. Below the floor, start nothing and do as step 3 of *The steps* says for a seat that `sign-on` refuses.
+3. **Keep reading the host while your seats run, and learn from it.** At each wake, read its idle CPU and available memory again. Where memory ran short with as many seats as you ran, run fewer next time. Record what you saw on the top bead, so a steward after a compaction or a restart starts from it:
 
    ```bash
-   bd update <top-bead> --set-metadata seat_load="<what the seats ran, and the load and memory they left>"
+   bd update <top-bead> --set-metadata seat_load="<what the seats ran, and the idle CPU and memory they left>"
    ```
 
 **Stewards on one host coordinate in one topic per host.** Stewards of different projects share no project channel, so they meet in `#general`, in the topic `host-<host>`, where `<host>` is the lowercased output of `hostname -s`.
 
 - **On a fresh start, post one line there and stay subscribed.** Name your effort, its project, and what it expects to run, such as "up to three seats, each running a flake check".
-- **Post again when your demand changes materially**, such as when you scale up, hold back for the host, or start a run of heavy jobs, but not on progress.
-- **Take other stewards' posts into account before you start a seat.** When the host is busy, the steward running the most seats gives way first. Settle anything else there by asking the steward concerned.
+- **Post again when your demand changes materially**, such as when you scale up, hold back for memory, or start a run of heavy jobs, but not on progress.
+- **Take other stewards' posts into account before you start a seat.** When the host is short of memory, the steward running the most seats gives way first. Settle anything else there by asking the steward concerned.
 - **When you park or finish, post that your effort has left the host**, then unsubscribe from the topic.
