@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# What berth says of a tender that did not stay up, from what its terminal
+# shows. The terminal also shows the line that started the command, which may
+# hold secrets. See docs/design.md, "A tender that does not stay up".
+#
+# Needs: bash, coreutils, berth-tender.
+set -uo pipefail
+
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+launched='$ env TOKEN=an-invented-secret view
+berth: the command started at 09:00:00.
+no such tree
+
+berth: the command ended with status 1 at 09:00:01.
+$ env TOKEN=an-invented-secret view'
+open="The berth t2 is still open, at a shell. Open a tender labelled kiln again, and its command runs there."
+
+explained() { # <how it ended> <what the terminal shows>
+  berth-tender explain a-backend t2 kiln "$1" <<<"$2"
+}
+
+check "it says what the command printed, and nothing around it" \
+  "berth (a-backend): the tender t2 did not stay up. The command ended with status 1 at 09:00:01. It printed:
+no such tree
+$open" "$(explained "berth: the command ended with status 1 at 09:00:01." "$launched")"
+
+check "it says what the latest of two commands printed" \
+  "berth (a-backend): the tender t2 did not stay up. The command ended with status 3 at 09:00:09. It printed:
+no such leaf
+$open" "$(explained "berth: the command ended with status 3 at 09:00:09." "$launched
+berth: the command started at 09:00:08.
+no such leaf
+berth: the command ended with status 3 at 09:00:09.")"
+
+check "it says where the command printed nothing" \
+  "berth (a-backend): the tender t2 did not stay up. The command ended with status 0 at 09:00:09. It printed nothing.
+$open" "$(explained "berth: the command ended with status 0 at 09:00:09." "$launched
+berth: the command started at 09:00:08.
+berth: the command ended with status 0 at 09:00:09.")"
+
+check "a command that never started has nothing of the terminal shown" \
+  "berth (a-backend): the tender t2 did not stay up. The command had not started after 30 seconds.
+$open" "$(explained "berth: the command had not started after 30 seconds." "$launched")"
+
+[ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }

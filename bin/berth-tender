@@ -21,6 +21,7 @@ start_seconds=30
 printed_lines=20
 
 starts='berth: the command started at'
+ends='berth: the command ended with status'
 
 run() { # <record> <command>...
   local record=$1 status how
@@ -33,7 +34,7 @@ run() { # <record> <command>...
   status=$?
   if [ -e "$record" ]; then
     # The time tells this ending from an earlier one on the same screen.
-    printf -v how 'berth: the command ended with status %s at %(%H:%M:%S)T.' "$status" -1
+    printf -v how '%s %s at %(%H:%M:%S)T.' "$ends" "$status" -1
     printf '\n%s\n' "$how"
     printf '%s\n' "$how" >"$record"
   fi
@@ -65,15 +66,18 @@ watch() { # <record>
 # Only what follows the start is the command's. An adapter may type a tender's
 # whole environment to start it, secrets included, and the terminal shows that.
 explain() { # <backend> <id> <label> <how it ended>
-  local how=${4#berth: } line lines=() has_started=""
+  local how=${4#berth: } line lines=() has_started="" ended=""
   while IFS= read -r line; do
     case $line in
-      "$4"*) break ;;
+      "$4"*) ended=yes; break ;;
+      "$ends "*) has_started="" lines=() ;;
       "$starts "*) has_started=yes lines=() ;;
       *[![:space:]]*) [ -z "$has_started" ] || lines+=("$line") ;;
     esac
   done
-  if [ ${#lines[@]} = 0 ]; then
+  if [ -z "$ended" ]; then
+    echo "berth ($1): the tender $2 did not stay up. ${how^}"
+  elif [ ${#lines[@]} = 0 ]; then
     echo "berth ($1): the tender $2 did not stay up. ${how^} It printed nothing."
   else
     echo "berth ($1): the tender $2 did not stay up. ${how^} It printed:"
