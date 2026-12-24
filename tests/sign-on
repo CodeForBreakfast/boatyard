@@ -39,7 +39,6 @@ eventually() { # <command>...
 }
 
 gate="I am using this for local development"
-trust_prompt="Is this a project you created or one you trust?"
 
 # A backend knows Claude Code by its process name, so a copy of bash named
 # claude stands in for it. It shows the gate until it has had the given
@@ -53,18 +52,12 @@ prompt_box() { printf '\n────────\n❯ \n───────�
 scroll_away() { for _ in \$(seq 1 200); do echo; done; }
 reports() { printf '\e]7501;:state=%s:app=claude-code\e\\\\' "\$1"; }
 screen=\$1 enters=\$2 session=\$3
-# Like Claude Code, it asks first whether to trust a folder its config does
-# not trust, nor any folder above it, with the answer that quits focused.
-trusted=\$PWD
-until jq -e --arg d "\$trusted" '.projects[\$d].hasTrustDialogAccepted == true' \\
-  "\${CLAUDE_CONFIG_DIR:-\$HOME}/.claude.json" >/dev/null 2>&1; do
-  if [ "\$trusted" = / ]; then
-    printf '$trust_prompt\n❯ No, exit\n  Yes, I trust this folder\n'
-    read -r _
-    exit 1
-  fi
-  trusted=\$(dirname "\$trusted")
-done
+# Claude Code 2.1.357's trust dialog, with the answer that quits focused.
+trust_dialog() { # folder|repository
+  reports blocked
+  printf '────────\n Trust this %s?\n %s\n Files here can run code without asking. Learn more\n' "\$1" "\$PWD"
+  printf ' ❯ No, exit\n   Yes, I trust this %s\n enter to confirm · esc to cancel\n' "\$1"
+}
 # It records its session where its backend lists it, as Claude Code does in a
 # herdr pane and the plugin's mod does in a herdr app terminal.
 if [ -n "\${HERDR_PANE_ID:-}" ]; then
@@ -91,8 +84,11 @@ while :; do
   scroll_away
   case \$screen in
     rest) reports idle; printf '\e]0;✳ Claude\a'; prompt_box ;;
-    turn) reports working; printf '\e]0;⠂ Claude\a✻ Thinking… (esc to interrupt)\n' ;;
-    trust) printf '$trust_prompt\n❯ No, exit\n  Yes, I trust this folder\n' ;;
+    turn) reports working; printf '\e]0;⠂ Claude\a✻ Thinking… (esc to interrupt)\n'; prompt_box ;;
+    trust) trust_dialog folder ;;
+    trust-repository) trust_dialog repository ;;
+    late-trust) sleep 3; trust_dialog folder ;;
+    quoted-trust) trust_dialog folder; reports idle; prompt_box ;;
     mystery) printf 'Select a theme\n❯ 1. Dark\n  2. Light\n' ;;
   esac
   read -r screen
@@ -125,10 +121,16 @@ export SIGN_ON_START_TIMEOUT=30
 # The host running these tests may be short of memory, so only the tests of
 # the memory floor set one.
 export SIGN_ON_MIN_MEMORY=0
+config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+echo '{}' >"$config"
+answer_trust() { # <folder> true|false
+  jq --arg d "$(cd "$1" && pwd -P)" --argjson answer "$2" \
+    '.projects[$d].hasTrustDialogAccepted = $answer' "$config" >"$work/config" &&
+    cp "$work/config" "$config"
+}
 # A person has trusted the folder that holds every test's project, as they
 # would have opened a project before signing a seat on there.
-config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
-jq -n --arg d "$(cd "$work" && pwd -P)" '.projects[$d].hasTrustDialogAccepted = true' >"$config"
+answer_trust "$work" true
 mkdir -p "$work/project" "$work/extra"
 prompt="/boatyard:worker #project/effort-bead, then read this project's \"brief\" \$HOME \`id\` &"
 
@@ -286,6 +288,7 @@ git init --quiet "$work/repo"
 git -C "$work/repo" commit --quiet --allow-empty -m base
 git -C "$work/repo" worktree add --quiet "$work/linked" 2>/dev/null
 mkdir -p "$work/repo/sub"
+answer_trust "$work/repo" true
 
 SIGN_ON_CLAUDE=$(seat linked rest 0) \
   sign-on --as independent --cwd "$work/linked" "$prompt" >/dev/null 2>"$work/linked.err"
@@ -300,19 +303,42 @@ check "and sign-on says nothing of it" "" "$(cat "$work/sub.err")"
 
 echo "# a folder Claude Code does not trust"
 
-# Outside the trusted folder that holds the other tests' projects.
+# Each case is what Claude Code 2.1.357 was seen to do.
 outside=$(mktemp -d)
-mkdir -p "$outside/untrusted" "$outside/declined"
-jq --arg d "$(cd "$outside/declined" && pwd -P)" '.projects[$d].hasTrustDialogAccepted = false' \
-  "$config" >"$work/config" && cp "$work/config" "$config"
-for folder in untrusted declined; do
-  err=$(SIGN_ON_CLAUDE=$(seat "$folder" rest 0) \
-    sign-on --as independent --cwd "$outside/$folder" "$prompt" 2>&1 >/dev/null)
-  check "a launch into the $folder folder fails" 1 "$?"
-  check "and sign-on names the folder" true "$(contains "$err" "$outside/$folder")"
+refuses() { # <name> <folder> <the folder it names>
+  local err
+  err=$(SIGN_ON_CLAUDE=$(seat "$1" rest 0) \
+    sign-on --as independent --cwd "$2" "$prompt" 2>&1 >/dev/null)
+  check "a launch into the $1 folder fails" 1 "$?"
+  check "and sign-on names the folder to trust" true "$(contains "$err" "does not trust $3.")"
   check "and says a person opens it in Claude Code" true "$(contains "$err" "open it in Claude Code")"
-  check "and no berth opens for it" false "$(test -f "$work/$folder/args" && echo true || echo false)"
-done
+  check "and no berth opens for it" false "$(test -f "$work/$1/args" && echo true || echo false)"
+}
+launches() { # <name> <folder>
+  SIGN_ON_CLAUDE=$(seat "$1" rest 0) sign-on --as independent --cwd "$2" "$prompt" >/dev/null
+  check "a launch into the $1 folder succeeds" 0 "$?"
+}
+
+mkdir -p "$outside"/{untrusted,declined,plain/deep}
+answer_trust "$outside/declined" false
+refuses untrusted "$outside/untrusted" "$outside/untrusted"
+refuses declined "$outside/declined" "$outside/declined"
+
+answer_trust "$outside" true
+launches plain-under-trusted "$outside/plain/deep"
+
+# Claude Code looks no higher than the root of the folder's own repository.
+git init --quiet "$outside/repo"
+git init --quiet "$outside/repo/nested"
+mkdir -p "$outside/repo/sub/deep"
+refuses repo-under-trusted "$outside/repo" "$outside/repo"
+refuses inside-repo-under-trusted "$outside/repo/sub/deep" "$outside/repo"
+answer_trust "$outside/repo/sub" true
+launches trusted-inside-repo "$outside/repo/sub/deep"
+refuses above-trusted-inside-repo "$outside/repo" "$outside/repo"
+answer_trust "$outside/repo" true
+launches trusted-repo "$outside/repo"
+refuses repo-in-trusted-repo "$outside/repo/nested" "$outside/repo/nested"
 check "sign-on leaves Claude Code's config as it was" "$(cat "$work/config")" "$(cat "$config")"
 rm -rf "$outside"
 
@@ -322,15 +348,26 @@ keys() { # <name>
   if [ -f "$work/$1/keys" ]; then wc -l <"$work/$1/keys" | tr -d ' '; else echo 0; fi
 }
 
-err=$(SIGN_ON_CLAUDE="$(seat dialog trust 1)" SIGN_ON_GATE=$gate \
-  sign-on --as independent --cwd "$work/project" "$prompt" 2>&1 >/dev/null)
-check "a trust dialog after the first Enter fails" 1 "$?"
-check "and the first Enter was the only key sent" 1 "$(keys dialog)"
-check "and sign-on names the trust dialog" true "$(contains "$err" "trust dialog")"
-check "and the seat's folder" true "$(contains "$err" "$work/project")"
-check "and the berth" true "$(contains "$err" "berth ")"
-check "and leaves the berth open" true \
-  "$(berth list | jq -r --arg id "$(sed -n 's/.*the berth \([^ ]*\) .*/\1/p' <<<"$err")" 'any(.[]; .id == $id)')"
+stops_at_dialog() { # <name> <screen> <enters the gate takes> [<gate>]
+  local err
+  err=$(SIGN_ON_CLAUDE="$(seat "$1" "$2" "$3")" SIGN_ON_GATE=${4:-} \
+    sign-on --as independent --cwd "$work/project" "$prompt" 2>&1 >/dev/null)
+  check "$1: a launch that stops at the trust dialog fails" 1 "$?"
+  check "$1: and only the gate was sent a key" "$3" "$(keys "$1")"
+  check "$1: and sign-on names the trust dialog" true "$(contains "$err" "trust dialog")"
+  check "$1: and the seat's folder" true "$(contains "$err" "$work/project")"
+  check "$1: and the berth, which it leaves open" true \
+    "$(berth list | jq -r --arg id "$(sed -n 's/.*the berth \([^ ]*\) .*/\1/p' <<<"$err")" 'any(.[]; .id == $id)')"
+}
+stops_at_dialog dialog-ungated trust 0
+stops_at_dialog dialog-ungated-repository trust-repository 0
+stops_at_dialog dialog-ungated-late late-trust 0
+stops_at_dialog dialog-for-gate trust 0 "$gate"
+stops_at_dialog dialog-for-gate-repository trust-repository 0 "$gate"
+stops_at_dialog dialog-after-gate trust 1 "$gate"
+SIGN_ON_CLAUDE=$(seat quoted quoted-trust 0) \
+  sign-on --as independent --cwd "$work/project" "$prompt" >/dev/null
+check "a seat whose conversation quotes the dialog has started" 0 "$?"
 
 err=$(SIGN_ON_CLAUDE="$(seat mystery mystery 0)" SIGN_ON_GATE=$gate \
   sign-on --as independent --cwd "$work/project" "$prompt" 2>&1 >/dev/null)

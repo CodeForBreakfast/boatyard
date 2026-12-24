@@ -86,7 +86,7 @@ boatyard.packages.${system}.sign-on.override {
 
 Compaction is off unless a session opts in. `sign-on` opts in every seat it launches. To opt in every session, turn on the plugin's `compactAtRest` setting.
 
-`sign-on` launches a seat only in a folder that Claude Code already trusts. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
+`sign-on` launches a seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
 
 Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` command the same way, because it runs whatever command it is given.
 

@@ -8,7 +8,7 @@
 #                          baked in. sign-on appends the launch's flags, then
 #                          `--` and the prompt if there is one.
 #   SIGN_ON_GATE           the startup gate's text. Unset, sign-on waits only
-#                          for the agent to show.
+#                          for the agent to start, or to stop at a dialog.
 #   SIGN_ON_MCP_TIMEOUT    Claude Code's MCP start-up timeout, in milliseconds.
 #   SIGN_ON_START_TIMEOUT  how long the agent may take to show its gate, or to
 #                          show at all, in seconds.
@@ -69,26 +69,48 @@ die() {
 
 claude=${SIGN_ON_CLAUDE:-claude}
 gate=${SIGN_ON_GATE:-}
-trust_prompt="Is this a project you created or one you trust?"
 start_timeout=${SIGN_ON_START_TIMEOUT:-180}
 min_memory=${SIGN_ON_MIN_MEMORY:-8}
 folder=""
 
+# Claude Code draws its input box, a rule with the prompt under it, once it is
+# past its start-up dialogs, and keeps it on the screen during a turn.
+shows_input_box() { # <screen>
+  [[ $1 == *$'─\n❯'* ]]
+}
+
+# The screen may still hold what was there before the dialog, and a seat's own
+# conversation may quote one, so only a dialog with no input box below counts.
+shows_trust_dialog() { # <screen>
+  local below=${1##*Trust this }
+  [[ $below == @(folder|repository)\?*"No, exit"*"Yes, I trust this "* ]] && ! shows_input_box "$below"
+}
+
+# Claude Code's trust dialog is never answered, because a person decides what a
+# folder may run.
+stop_at_trust_dialog() { # <screen>
+  ! shows_trust_dialog "$1" ||
+    stuck "shows Claude Code's trust dialog${folder:+ for $folder}, which sign-on never answers"
+}
+
 # Gets the agent starting in the berth $id past its startup gate. Whoever calls
 # it defines stuck, which takes what the berth shows and does not return.
 pass_gate() {
+  local screen deadline=$((SECONDS + start_timeout))
   if [ -n "$gate" ]; then
-    berth wait-text "$id" "$gate" --timeout "$start_timeout" 2>/dev/null ||
-      stuck "did not show the gate '$gate' within ${start_timeout}s"
+    until berth wait-text "$id" "$gate" --timeout 1 2>/dev/null; do
+      screen=$(berth read "$id")
+      stop_at_trust_dialog "$screen"
+      [ "$SECONDS" -lt "$deadline" ] || stuck "did not show the gate '$gate' within ${start_timeout}s"
+    done
     # wait-text goes on finding the gate in recent output after it has gone,
     # so the screen is what says it cleared. An Enter goes only to a screen
-    # that shows the gate and nothing else sign-on knows. Claude Code's trust
-    # dialog is never answered, because a person decides what a folder may run.
-    local cleared="" sent=0 screen
+    # that shows the gate and nothing else sign-on knows.
+    local cleared="" sent=0
     while [ -z "$cleared" ]; do
       screen=$(berth read "$id")
+      stop_at_trust_dialog "$screen"
       case "$screen" in
-        *"$trust_prompt"*) stuck "shows Claude Code's trust dialog${folder:+ for $folder}, which sign-on never answers" ;;
         *"$gate"*)
           [ "$sent" -lt 10 ] || stuck "still shows the gate '$gate' after ten Enters"
           berth send-key "$id" Enter
@@ -103,12 +125,23 @@ pass_gate() {
     done
   else
     # A backend may read a starting agent as active before it has read the
-    # screen, so the first agent state after none cannot tell a gate from a
-    # turn. Once the agent has shown, a gate nobody configured is the watching
+    # screen, so an active agent has started only once it shows its input box.
+    # One that shows neither that nor the trust dialog by the deadline is
+    # taken to have started. A gate nobody configured is the watching
     # steward's to find, as a blocked agent.
-    local deadline=$((SECONDS + start_timeout))
-    until [ "$(berth agent-state "$id")" != none ]; do
-      [ "$SECONDS" -lt "$deadline" ] || stuck "still has no agent after ${start_timeout}s"
+    local state
+    while :; do
+      state=$(berth agent-state "$id")
+      screen=$(berth read "$id")
+      stop_at_trust_dialog "$screen"
+      case "$state" in
+        at-rest | blocked) return 0 ;;
+        active) ! shows_input_box "$screen" || return 0 ;;
+      esac
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        [ "$state" = none ] || return 0
+        stuck "still has no agent after ${start_timeout}s"
+      fi
       sleep 1
     done
   fi
@@ -341,14 +374,15 @@ else
   folder=$(cd "$cwd" && pwd -P) || die "cannot enter $cwd."
 fi
 
-# Claude Code asks whether to trust a folder when neither the folder nor any
-# folder above it is trusted in its config. A person answers that, never
-# sign-on.
+# Claude Code asks whether to trust a folder unless its config trusts that
+# folder or one above it, looking no higher than the first folder that holds a
+# .git. A person answers that, never sign-on.
 config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
 trusted=$(cd "$cwd" && pwd -P)
 until jq -e --arg d "$trusted" '.projects[$d].hasTrustDialogAccepted == true' "$config" >/dev/null 2>&1; do
-  [ "$trusted" != / ] ||
+  if [ "$trusted" = / ] || [ -e "$trusted/.git" ]; then
     die "Claude Code does not trust $folder. A person decides what a folder may run, so open it in Claude Code once and answer its trust dialog, then sign the seat on again."
+  fi
   trusted=$(dirname "$trusted")
 done
 
