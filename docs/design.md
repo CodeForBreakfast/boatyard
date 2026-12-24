@@ -290,7 +290,7 @@ A multiplexer that restores its session resumes each seat's conversation in a ne
 
 ## A compacted seat
 
-Claude Code keeps only the start of a loaded skill when it compacts a session, and tells the session not to load the skill again. The steward and worker skills are longer than what survives, so a compacted seat would run on the rules it remembers. The muster skill is short enough to survive whole. The plugin's mod gives it the whole skill back, whatever text survived the cut.
+Claude Code keeps only the start of a loaded skill when it compacts a session, and tells the session not to load the skill again. The steward and worker skills are longer than what survives, so a compacted seat would run on the rules it remembers. The plugin's mod gives it the whole skill back, whatever text survived the cut. The muster skill is short enough to survive whole, so the mod leaves a mustering seat alone.
 
 - **The mod records a seat's skill when the steward or worker skill loads.** It keeps the skill file's path in the plugin's own store under the session's id.
 - **On a compaction of a recorded session, the mod adds one line of context.** The line tells the seat to read the whole skill file again with the Read tool before it acts. The line arrives with the compaction, so it needs no new turn. Any other session gets nothing.
@@ -302,7 +302,7 @@ A steward answers most messages without running its wake ritual, so it doesn't n
 - **A command hook judges the viewer as each turn ends.** It runs in the background, so a slow or missing `berth`, `bd` or `bdi` never holds up a turn or fails one. Where it cannot read something, it says nothing. It is not part of the mod, so it also runs where a host's managed settings keep the mod from loading.
 - **It acts only for a seat that holds an effort and has a viewer.** That is a steward, or a seat mustering an effort it will steward. The session holds an effort where a bead in progress names it in `agent_session` and carries an `effort_slug`. The viewer is the seat's tender with the seat's own label. What the hook says points at the file with the fitting rules, so a seat can act on it without the steward skill loaded.
 - **It works out what the viewer can show from its size and the effort's tree.** It counts the titles cut too short to tell their beads apart and the open beads that do not fit, and sees whether most of the viewer is blank. It reads no screen, because a viewer in a hidden tab may still be drawn at an old size. The widths it allows for branch lines, ids and counts are how bdi draws a tree, and need to follow bdi if that changes.
-- **It speaks only where another layout would do better,** so a tree that no layout can hold does not nag. The steward then gets one message with what does not read, which wakes it if it is at rest.
+- **It speaks only where another layout would do better,** so a tree that no layout can hold does not nag. The seat then gets one message with what does not read, which wakes it if it is at rest.
 - **It says the same thing once.** It speaks again once the tree or the viewer's size has changed by more than a few beads or cells.
 - **A person's layout is never judged.** Where `berth rearranged` prints `yes`, the hook records that on the top bead as `viewer_rearranged`, and is silent for the rest of the effort. It is silent too on `unknown`, and where no size is known.
 

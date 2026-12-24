@@ -1,6 +1,6 @@
 # Fitting the bead viewer
 
-The human follows the effort in its viewer, so give the viewer a layout that shows the tree well, and keep it fitting as the tree changes. The viewer belongs to the effort's steward, and to a seat that musters an effort it will steward, from the moment the top bead exists. **Once the human moves or resizes it, the layout is theirs for the rest of the effort,** under every later steward and in every later viewer, even where they change it while the effort is still being mustered. `viewer_rearranged` in the top bead's metadata records that.
+The human follows the effort in its viewer, so give the viewer a layout that shows the tree well, and keep it fitting as the tree changes. The effort's steward does this, and so does a seat that is still mustering an effort it will steward. **Once the human moves or resizes it, the layout is theirs for the rest of the effort,** under every later steward and in every later viewer, even where they change it while the effort is still being mustered. `viewer_rearranged` in the top bead's metadata records that.
 
 ## Open it
 
@@ -44,7 +44,7 @@ Where a viewer with that label already lies in your line of work, from the muste
 
 **The plugin checks the viewer each time you end a turn, and wakes you when it no longer suits the effort.** It says nothing while the viewer reads well, or while no window shows the yard. It also records the human's change on the top bead, and says nothing from then on. So you never check the viewer yourself, but **refit it as soon as you are told**, because nobody else will. A viewer that lies where you didn't put it is not proof that the human moved it, because a window can place one too. Only `berth rearranged` tells.
 
-Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so. Room that beads you have yet to file will fill is not blank:
+Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well, and room that beads you have yet to file will fill is not blank. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
 
 ```bash
 berth layout <viewer> --beside|--below --share <percent>

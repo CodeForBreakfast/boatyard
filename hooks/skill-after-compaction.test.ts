@@ -52,6 +52,14 @@ test('a seat that muster handed to the steward skill is pointed at the steward s
   expect(result.additionalContext?.[0]).toContain(`${SKILLS}/steward/SKILL.md`)
 })
 
+test('a seat compacted while it musters an effort is not sent to the steward skill', async ($, on) => {
+  session(on)
+  await $.skill.prompt(loadSkill('muster'))
+
+  const result = await $.classic.SessionStart({ source: 'compact', session_id: 'session-1' })
+  expect(result.additionalContext ?? []).toEqual([])
+})
+
 test('a resumed steward is left to its wake ritual', async ($, on) => {
   session(on)
   await $.skill.prompt(loadSkill('steward'))

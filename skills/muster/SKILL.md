@@ -50,11 +50,11 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
    ```
 
    If the claim refuses, another seat holds the effort. Tell the person who holds it, and open no viewer.
-2. **Open the viewer** as *Open it* in `skills/steward/viewer.md` under the plugin's root says, with the slug as its label. That file holds every rule on fitting a viewer. The plugin tells you when the viewer no longer suits the tree, and you refit it as that file says.
+2. **Open the viewer** as `skills/steward/viewer.md` under the plugin's root says, with the slug as its label, and keep it fitting the tree as that file says.
 
 **The claim does not make you the steward.** Until *Take the effort over*, you follow this skill, after a resume or a compaction too.
 
-**If you stop before you take the effort over, leave nothing of yours on it.** That includes a person who decides on a separate steward after all, whose claim yours would refuse. Close the viewer as *Before you close it* in `viewer.md` says, then let the top bead go:
+**If you stop before you take the effort over, leave nothing of yours on it.** Do the same where the person decides on a separate steward after all, because your claim would keep that steward out. Close the viewer as *Before you close it* in `viewer.md` says, then let the top bead go:
 
 ```bash
 bd update <top-bead> --unset-metadata agent_pane --unset-metadata agent_session
