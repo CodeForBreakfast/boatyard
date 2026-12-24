@@ -143,7 +143,7 @@ The wake ritual rebuilds you, so write anything only in your head into the top b
 | File | Read it |
 |---|---|
 | `waking.md` | At every wake, before you act. |
-| `viewer.md` | When you open the bead viewer on a fresh start, and when the plugin tells you that it no longer suits the effort. |
+| `viewer.md` | When you open the bead viewer on a fresh start, when the plugin tells you that it no longer suits the effort, and before you park. |
 | `graph-errors.md` | When the graph review in `waking.md` prints anything. |
 | `berths.md` | When `waking.md` checks a seat's berth or cleans up, and when a seat goes dark. |
 | `new-work.md` | When work surfaces, including a review's requests, and any change for a live worker. |
