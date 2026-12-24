@@ -61,7 +61,7 @@ bd update <top-bead> --unset-metadata agent_pane --unset-metadata agent_session
 bd unclaim <top-bead>
 ```
 
-Where the effort has not passed the readiness gate, also clear its slug with `--unset-metadata effort_slug`, because `tally` offers to start a steward on any effort that carries one.
+Rename your berth too, so that nobody takes it for the effort's steward. Where the effort has not passed the readiness gate, also clear its slug with `--unset-metadata effort_slug`, because `tally` offers to start a steward on any effort that carries one.
 
 ## File the work as beads
 
