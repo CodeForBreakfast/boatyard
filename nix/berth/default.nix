@@ -84,6 +84,12 @@ in
       touch $out
     '';
 
+    berth-tender = pkgs.runCommand "berth-tender"
+      { nativeBuildInputs = [ berth pkgs.bash pkgs.coreutils ]; } ''
+      bash ${../../tests/berth-tender}
+      touch $out
+    '';
+
     berth-usage = pkgs.runCommand "berth-usage"
       { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.unixtools.ps ]; } ''
       bash ${../../tests/berth-usage} ${../../bin/berth}
@@ -93,7 +99,7 @@ in
     berth-shellcheck = pkgs.runCommand "berth-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
       shellcheck ${../../bin/berth} ${../../bin/berth-herdr} ${../../bin/berth-herdr-state} \
-        ${../../bin/berth-arrangement} ${../../tests/berth-arrangement} \
+        ${../../bin/berth-arrangement} ${../../bin/berth-tender} ${../../tests/berth-tender} ${../../tests/berth-arrangement} \
         ${../../tests/herdr-person} ${../../tests/herdr-app-person} \
         ${../../tests/with-herdr-yard} ${../../tests/berth-contract} \
         ${../../tests/berth-layout-contract} ${../../tests/herdr-layout} \

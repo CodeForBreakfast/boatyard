@@ -14,6 +14,7 @@ stdenvNoCC.mkDerivation {
       ../../bin/berth-herdr
       ../../bin/berth-herdr-state
       ../../bin/berth-herdr-app
+      ../../bin/berth-tender
     ];
   };
 
@@ -21,7 +22,7 @@ stdenvNoCC.mkDerivation {
   buildInputs = [ bash ];
 
   installPhase = ''
-    install -Dm755 -t $out/bin berth berth-arrangement berth-herdr berth-herdr-state berth-herdr-app
+    install -Dm755 -t $out/bin berth berth-arrangement berth-herdr berth-herdr-state berth-herdr-app berth-tender
     wrapProgram $out/bin/berth --prefix PATH : ${lib.makeBinPath [ coreutils unixtools.ps ]}
     wrapProgram $out/bin/berth-herdr --prefix PATH : ${lib.makeBinPath [ coreutils jq lsof unixtools.ps ]} \
       --set-default BERTH_HERDR ${herdr}/bin/herdr
