@@ -435,6 +435,7 @@ check "the berth it left is named" true "$(said "the tender $view")"
 
 open_view bash -c 'echo "and no such leaf"; exit 3'
 check "opening it again with a command that fails too is said" "1 " "$status $opened"
+check "and with nothing of the line that started it" false "$(said BERTH_YARD)"
 check "with how that one ended" "true false" "$(said "ended with status 3") $(said "ended with status 7")"
 check "and with what that one printed" "true false" "$(said "and no such leaf") $(said 'no such "tree"')"
 

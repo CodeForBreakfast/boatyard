@@ -411,7 +411,8 @@ run_in() { # <id> <command>...
 run_tender() { # <id> <label> <command>...
   local id=$1 label=$2 record how
   shift 2
-  record=$(mktemp)
+  mkdir -p "$saved_tokens/$yard/launches"
+  record=$(mktemp "$saved_tokens/$yard/launches/XXXXXX")
   run_in "$id" "$here/berth-tender" run "$record" "$@"
   keep_command "$id" "$@"
   how=$("$here/berth-tender" watch "$record")

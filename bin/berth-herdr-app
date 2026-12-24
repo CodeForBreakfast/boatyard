@@ -735,6 +735,11 @@ size() {
   printf '%s\n' "${size:-unknown}"
 }
 
+launch_record() {
+  mkdir -p "$(state_dir)"
+  mktemp "$(state_dir)/launch.XXXXXX"
+}
+
 # Fails where a tender's command does not stay up, saying what it printed.
 stays_up() { # <id> <label> <record>
   local id=$1 label=$2 how
@@ -790,7 +795,7 @@ open() {
       id=$(jq -r .address <<<"$tender")
       hc_call label "$id" "berth.parent=$opener" >/dev/null
       if jq -e "$at_a_shell" <<<"$(existing_terminal "$id" "it cannot be opened again")" >/dev/null && shell_settled "$id"; then
-        record=$(mktemp)
+        record=$(launch_record)
         type_command "$tender" "ran again" "$here/berth-tender" run "$record" "$@"
         keep_command "$id" "$@"
       fi
@@ -810,7 +815,7 @@ open() {
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
   [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
   if [ "$as" = tender ]; then
-    record=$(mktemp)
+    record=$(launch_record)
     launcher=("$here/berth-tender" run "$record")
   fi
   berth_command
