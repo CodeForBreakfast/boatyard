@@ -106,7 +106,7 @@ A berth's label is the name by which a person picks a seat out in the multiplexe
 
 ### A tender that does not stay up
 
-A berth outlives its command, so a tender whose command stops at launch is an open pane that shows nothing of use. The seat that opened it would not know. So `berth open` watches a tender's command for a few seconds once it has started.
+A berth outlives its command, so a tender whose command stops at launch is still an open pane. So `berth open` watches a tender's command for a few seconds once it has started.
 
 - **`open` fails where the command has ended by then, whatever its exit status.** It prints no id. On standard error it says how the command ended and what it printed, and names the tender.
 - **The tender stays open at its shell.** The next `open` with its label runs the command it is given there, so a second try takes the place of the first and keeps the layout.
