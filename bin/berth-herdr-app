@@ -240,6 +240,9 @@ keep_command() { # <id> <command>...
 # The berth.restore label names the shell the adapter has already acted on.
 restored='.pid != null and (.argv[1] != "-c" or .argv[3] != "berth")
   and ((.labels["berth.restore"] // "") | split(" ")[0]) != (.pid | tostring)'
+# A berth's command has ended once its shell has taken the command's place.
+at_a_shell='.pid != null and .foreground.pid == .pid
+  and (.foreground.argv[1] != "-c" or .foreground.argv[3] != "berth")'
 seat='(.labels["berth.relationship"] and .labels["claude.session"])'
 
 # Two berth calls at once would each type into the same restored shell, and
@@ -732,9 +735,21 @@ size() {
   printf '%s\n' "${size:-unknown}"
 }
 
+# Fails where a tender's command does not stay up, saying what it printed.
+stays_up() { # <id> <label> <record>
+  local id=$1 label=$2 how
+  how=$("$here/berth-tender" watch "$3")
+  [ -n "$how" ] || return 0
+  wait_text "$id" "$how" 5 || true
+  hc_call read "$id" --lines "$recent_lines" | jq -r .text |
+    "$here/berth-tender" explain herdr-app "$id" "$label" "$how" >&2
+  exit 1
+}
+
 open() {
   local as=$1 place=$2 focus=$3 cwd=$4 label=$5 opener=$6 layout=$7 id line="" opener_terminal space="" tab=""
   local workers_tab="" labels=() tender restoring terminal shown_at berth why_not="" laid=""
+  local record="" launcher=()
   local +x document
   shift 7
   resume_seats
@@ -764,8 +779,8 @@ open() {
   fi
   labels+=(${space:+--label "herdr.space=$space"} ${tab:+--label "herdr.tab=$tab"})
 
-  # A tender that herdr-core restored is adopted with its command started
-  # again.
+  # A tender whose command is not running, because it ended or because
+  # herdr-core restored the tender, is adopted with its command started again.
   if [ "$as" = tender ] && [ -n "$label" ]; then
     restore_lock
     tender=$(terminals | jq -c --arg line "$line" --arg label "$label" '
@@ -774,13 +789,15 @@ open() {
     if [ -n "$tender" ]; then
       id=$(jq -r .address <<<"$tender")
       hc_call label "$id" "berth.parent=$opener" >/dev/null
-      if jq -e "$restored" <<<"$tender" >/dev/null && shell_settled "$id"; then
-        type_command "$tender" "ran again" "$@"
+      if jq -e "$at_a_shell" <<<"$(existing_terminal "$id" "it cannot be opened again")" >/dev/null && shell_settled "$id"; then
+        record=$(mktemp)
+        type_command "$tender" "ran again" "$here/berth-tender" run "$record" "$@"
         keep_command "$id" "$@"
       fi
       restore_unlock
       [ -z "$layout" ] ||
         echo "berth (herdr-app): the berth $id was already open, so the layout was not applied. berth layout changes it." >&2
+      [ -z "$record" ] || stays_up "$id" "$label" "$record"
       printf '%s\n' "$id"
       return
     fi
@@ -792,11 +809,15 @@ open() {
   # restarts, where a terminal not kept would come back finished.
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
   [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
+  if [ "$as" = tender ]; then
+    record=$(mktemp)
+    launcher=("$here/berth-tender" run "$record")
+  fi
   berth_command
   id=$(hc_call run --bg --keep --no-parent --no-notify --cwd "$cwd" \
     --label "berth.relationship=$as" --label "berth.place=$place" \
     ${label:+--label "berth.label=$label"} "${labels[@]}" \
-    -- "${berth[@]}" "$@" | jq -r .address)
+    -- "${berth[@]}" "${launcher[@]}" "$@" | jq -r .address)
   keep_command "$id" "$@"
   [ -n "$line" ] || hc_call label "$id" "berth.line=$id" >/dev/null
   terminal=$(hc_call get "$id")
@@ -815,6 +836,7 @@ open() {
   fi
   [ -z "$layout" ] || [ -n "$laid" ] ||
     echo "berth (herdr-app): the berth $id is open, but its layout was not applied, because $why_not." >&2
+  [ -z "$record" ] || stays_up "$id" "$label" "$record"
   printf '%s\n' "$id"
 }
 

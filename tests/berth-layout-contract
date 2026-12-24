@@ -165,7 +165,7 @@ else
   check "laying it out as it is changes nothing" "$moved $(berth size "$moved")" \
     "$(berth layout "$moved" --beside --share 40) $(berth size "$moved")"
 
-  again=$(BERTH_ID=$lead berth open --as tender --below --cwd "$work" --label laid -- true 2>"$work/said")
+  again=$(BERTH_ID=$lead berth open --as tender --below --cwd "$work" --label laid -- sleep 600 2>"$work/said")
   check "opening it again gives the moved tender" "$moved" "$again"
   check "opening it again with a layout leaves its layout alone" beside "$(side "$lead" "$moved" beside)"
   check "and says the layout was not applied" true \
@@ -185,7 +185,7 @@ else
   berth close "$unseen"
 
   next=$(BERTH_ID=$lead berth open --as independent --tab --focus --cwd "$work" --label next -- sleep 600)
-  BERTH_ID=$next berth open --as tender --cwd "$work" --label laid -- true >/dev/null
+  BERTH_ID=$next berth open --as tender --cwd "$work" --label laid -- sleep 600 >/dev/null
   moved=$(berth layout "$moved" --below --share 40)
   check "a tender taken over from another tab joins its new opener" below "$(side "$next" "$moved" below)"
   check "it has its share of the new opener's room" true "$(about_share "$next" "$moved" below 40)"
@@ -245,7 +245,7 @@ else
     check "and a tender nobody touched is still as berth left it" no "$(berth rearranged "$beside")"
     successor=$(BERTH_ID=$swapped berth open --as worker --cwd "$work" -- sleep 600)
     check "a successor takes the tender over" "$tender" \
-      "$(BERTH_ID=$successor berth open --as tender --cwd "$work" --label swapped -- true)"
+      "$(BERTH_ID=$successor berth open --as tender --cwd "$work" --label swapped -- sleep 600)"
     check "and is told of the person's change" yes "$(berth rearranged "$tender")"
     person resize "$beside"
     check "a resize after the restart is a person's" yes "$(berth rearranged "$beside")"

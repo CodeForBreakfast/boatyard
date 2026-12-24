@@ -23,7 +23,7 @@ check() { # <what> <want> <got>
   fi
 }
 
-mkdir -p "$work/bin" "$work/project"
+mkdir -p "$work/bin" "$work/project/.beads" "$work/other-project/.beads"
 export PATH="$work/bin:$PATH" WORK=$work
 export BERTH_ID=t1 CLAUDE_PLUGIN_ROOT=/plugin CLAUDE_PLUGIN_DATA=$work/data CLAUDE_PROJECT_DIR=$work/project
 
@@ -45,10 +45,11 @@ stand_in bd <<'EOF2'
 case "$1" in
   list) cat "$WORK/top.json" ;;
   update) echo "$*" >>"$WORK/updates" ;;
+  where) jq -n --arg path "$(cat "$WORK/tracker")/.beads" '{path: $path}' ;;
 esac
 EOF2
 stand_in bdi <<'EOF2'
-[ "$PWD" = "$CLAUDE_PROJECT_DIR" ] && [ "$*" = "--json --all ex-top" ] || exit 1
+[ "$PWD" = "$(cat "$WORK/tracker")" ] && [ "$*" = "--json --all ex-top" ] || exit 1
 echo read >>"$WORK/trees-read"
 cat "$WORK/tree.json"
 EOF2
@@ -64,6 +65,7 @@ steward() {
     {id: "t4", label: "other", relationship: "tender", parent: "t9"}]' >"$work/berths.json"
   top_bead '{"effort_slug": "kiln"}'
   echo no >"$work/rearranged"
+  echo "$work/project" >"$work/tracker"
 }
 
 top_bead() { # <metadata>
@@ -127,6 +129,11 @@ check "it is told the viewer, its size and the effort's" yes \
   "$(says "viewer t2 no longer suits its effort. It is 80 columns by 52 rows, and the effort has 25 open beads in 11 levels.")"
 check "it is told that the layout is its own" yes "$(says "No person has moved or resized it")"
 check "it is sent to the skill's own page" yes "$(says "Read /plugin/skills/steward/viewer.md")"
+
+echo "# an effort whose beads live in another project's tracker"
+steward
+echo "$work/other-project" >"$work/tracker"
+told "the steward is told"
 
 echo "# a tree with more beads than its viewer has rows"
 steward

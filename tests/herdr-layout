@@ -78,17 +78,17 @@ done
 
 echo "# a tender splits beside its opener"
 
-tender=$(BERTH_ID=$first berth open --as tender --cwd "$work" -- true)
+tender=$(BERTH_ID=$first berth open --as tender --cwd "$work" -- sleep 600)
 check "a tender opens in its opener's tab" "$(pane "$first" tab_id)" "$(pane "$tender" tab_id)"
 
 echo "# a labelled tender opens once in a workspace"
 
-viewer=$(BERTH_ID=$first berth open --as tender --cwd "$work" --label "a view" -- true)
+viewer=$(BERTH_ID=$first berth open --as tender --cwd "$work" --label "a view" -- sleep 600)
 # A steward started again by hand, in a new pane of the old workspace.
 restarted=$(herdr --session "$BERTH_YARD" pane split "$first" --direction right --no-focus |
   jq -r .result.pane.pane_id)
 check "a pane opened by hand in the workspace gives the open tender" "$viewer" \
-  "$(env -u BERTH_ID HERDR_PANE_ID="$restarted" berth open --as tender --cwd "$work" --label "a view" -- true)"
+  "$(env -u BERTH_ID HERDR_PANE_ID="$restarted" berth open --as tender --cwd "$work" --label "a view" -- sleep 600)"
 herdr --session "$BERTH_YARD" pane close "$restarted" >/dev/null
 
 echo "# the cascade takes the whole workspace"
@@ -175,7 +175,7 @@ behind=$(BERTH_ID=$landed berth open --as worker --cwd "$work" -- true)
 check "a berth opened without --focus does not have focus" false "$(pane "$behind" focused)"
 check "a berth opened without --focus leaves focus where it was" true "$(pane "$landed" focused)"
 for as in worker tender; do
-  beside=$(BERTH_ID=$landed berth open --as "$as" --focus --cwd "$work" -- true)
+  beside=$(BERTH_ID=$landed berth open --as "$as" --focus --cwd "$work" -- sleep 600)
   check "a $as opened with --focus has focus" true "$(pane "$beside" focused)"
 done
 
@@ -195,7 +195,7 @@ lead=$(berth open --as independent --cwd "$work" -- true)
 right=$(herdr --session "$BERTH_YARD" pane split "$lead" --direction right --no-focus | jq -r .result.pane.pane_id)
 neighbour=$(rects "$lead" | grep "^$right ")
 watched=$(berth open --as independent --focus --cwd "$work" -- true)
-view=$(BERTH_ID=$lead berth open --as tender --below --share 25 --cwd "$work" --label view -- true)
+view=$(BERTH_ID=$lead berth open --as tender --below --share 25 --cwd "$work" --label view -- sleep 600)
 check "it opens below its opener with its share" "$lead 0 0 60 30
 $view 0 30 60 10" "$(rects "$lead" | grep -v "^$right ")"
 check "opening it leaves the other pane as it was" "$neighbour" "$(rects "$lead" | grep "^$right ")"
@@ -208,7 +208,7 @@ check "moving it leaves no tab behind" 1 \
 check "the watcher's focus stays in another workspace" "$watched" "$(focused)"
 
 landed=$(berth open --as independent --focus --cwd "$work" -- true)
-view_focused=$(BERTH_ID=$landed berth open --as tender --focus --cwd "$work" -- true)
+view_focused=$(BERTH_ID=$landed berth open --as tender --focus --cwd "$work" -- sleep 600)
 berth layout "$view_focused" --beside --share 30 >/dev/null
 check "a tender with the focus keeps it when it moves" "$view_focused" "$(focused)"
 herdr --session "$BERTH_YARD" pane focus --direction left --pane "$view_focused" >/dev/null

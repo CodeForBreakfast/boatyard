@@ -14,6 +14,9 @@ exec 3>&2 2>/dev/null
 session=$(jq -r .session_id)
 said=$CLAUDE_PLUGIN_DATA/outgrown-viewer/$session.json
 cd "$CLAUDE_PROJECT_DIR" || exit 0
+# bdi takes a bare id in the directory of the project that holds the bead, and
+# a seat's beads may live in another project's tracker than its directory's.
+tracker=$(bd where --json | jq -r .path) || exit 0
 
 viewer=$(berth list | jq -r --arg me "$BERTH_ID" '
   (.[] | select(.id == $me).label) as $effort
@@ -95,7 +98,7 @@ judge='
     ] | join(" "))'
 
 as_size='{cols: (.[0] | tonumber), rows: (.[1] | tonumber)}'
-verdict=$(bdi --json --all "$top" | jq -c --arg top "$top" --arg viewer "$viewer" --arg root "$CLAUDE_PLUGIN_ROOT" \
+verdict=$( (cd "${tracker%/*}" && bdi --json --all "$top") | jq -c --arg top "$top" --arg viewer "$viewer" --arg root "$CLAUDE_PLUGIN_ROOT" \
   --argjson size "$(jq -Rc "split(\" \") | $as_size" <<<"$size")" \
   --argjson own "$(jq -Rc "split(\" \") | $as_size" <<<"$own")" \
   --argjson said "$(cat "$said" || echo '{}')" "$judge") || exit 0

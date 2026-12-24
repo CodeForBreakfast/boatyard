@@ -93,7 +93,7 @@ in
     berth-shellcheck = pkgs.runCommand "berth-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
       shellcheck ${../../bin/berth} ${../../bin/berth-herdr} ${../../bin/berth-herdr-state} \
-        ${../../bin/berth-arrangement} ${../../tests/berth-arrangement} \
+        ${../../bin/berth-arrangement} ${../../bin/berth-tender} ${../../tests/berth-arrangement} \
         ${../../tests/herdr-person} ${../../tests/herdr-app-person} \
         ${../../tests/with-herdr-yard} ${../../tests/berth-contract} \
         ${../../tests/berth-layout-contract} ${../../tests/herdr-layout} \

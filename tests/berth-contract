@@ -72,7 +72,7 @@ listed() { # <id> [--all]
 open_recording() { # <relationship> <label> <record>
   # shellcheck disable=SC2016 # the berth's own shell expands it
   berth open --as "$1" --cwd "$work" --label "$2" -- \
-    bash -c 'env >"$1.part" && mv "$1.part" "$1"' recorder "$3"
+    bash -c 'env >"$1.part" && mv "$1.part" "$1" && exec sleep 600' recorder "$3"
 }
 
 recorded() { # <record> <variable>
@@ -344,7 +344,7 @@ check "closing a worker leaves its sibling" true "$(listed "$worker")"
 berth close "$second_worker"
 check "closing a closed berth succeeds" 0 "$?"
 
-nested=$(BERTH_ID=$worker berth open --as tender --cwd "$work" -- true)
+nested=$(BERTH_ID=$worker berth open --as tender --cwd "$work" -- sleep 600)
 BERTH_ID=$worker berth close
 check "close with no id closes the calling berth" false "$(listed "$worker")"
 check "closing a berth closes what it opened" false "$(listed "$nested")"
@@ -390,28 +390,75 @@ berth close "$tabbed"
 echo "# a labelled tender opens once in a line of work"
 
 line=$(berth open --as independent --cwd "$work" -- true)
-view=$(BERTH_ID=$line berth open --as tender --cwd "$work" --label "a view" -- true)
+view=$(BERTH_ID=$line berth open --as tender --cwd "$work" --label "a view" -- sleep 600)
 again=$(BERTH_ID=$line open_recording tender "a view" "$work/again")
 check "opening it again gives the open tender" "$view" "$again"
 check "opening it again runs no command" "" "$(recorded "$work/again" BERTH_ID)"
 check "opening it again leaves one tender" 1 "$(berth list | jq '[.[] | select(.relationship == "tender")] | length')"
-other=$(BERTH_ID=$line berth open --as tender --cwd "$work" --label "another view" -- true)
+other=$(BERTH_ID=$line berth open --as tender --cwd "$work" --label "another view" -- sleep 600)
 check "a tender with another label opens anew" true "$([ "$other" != "$view" ] && echo true || echo false)"
 
 successor=$(BERTH_ID=$line berth open --as independent --beside --cwd "$work" -- true)
 check "a berth beside the opener gives the open tender" "$view" \
-  "$(BERTH_ID=$successor berth open --as tender --cwd "$work" --label "a view" -- true)"
+  "$(BERTH_ID=$successor berth open --as tender --cwd "$work" --label "a view" -- sleep 600)"
 check "it is still a tender" tender "$(field "$view" relationship)"
 check "its parent becomes the berth that opened it again" "$successor" "$(field "$view" parent)"
 
 apart=$(berth open --as independent --cwd "$work" -- true)
-elsewhere=$(BERTH_ID=$apart berth open --as tender --cwd "$work" --label "a view" -- true)
+elsewhere=$(BERTH_ID=$apart berth open --as tender --cwd "$work" --label "a view" -- sleep 600)
 check "a line of work apart opens a tender of its own" true "$([ "$elsewhere" != "$view" ] && echo true || echo false)"
 
 berth close "$successor"
 check "closing the berth that opened it again closes it" false "$(listed "$view")"
 berth close "$line"
 berth close "$apart"
+
+echo "# a tender whose command does not stay up"
+
+# Opens a view, and leaves its id in opened, its exit status in status and its
+# words in the file said.
+open_view() { # <command>...
+  opened=$(BERTH_ID=$line berth open --as tender --cwd "$work" --label "a view" -- "$@" 2>"$work/said") && status=0 || status=$?
+}
+
+said() { # <text>
+  grep -qF -- "$1" "$work/said" && echo true || echo false
+}
+
+line=$(berth open --as independent --cwd "$work" -- true)
+open_view bash -c 'echo "no such \"tree\""; exit 7'
+check "opening it fails, and prints no id" "1 " "$status $opened"
+check "it is said that the command ended, and how" true "$(said "ended with status 7")"
+check "what the command printed is said" true "$(said 'no such "tree"')"
+view=$(berth list | jq -r '.[] | select(.relationship == "tender").id')
+check "the berth it left is named" true "$(said "the tender $view")"
+
+open_view bash -c 'echo "and no such leaf"; exit 3'
+check "opening it again with a command that fails too is said" "1 " "$status $opened"
+check "with how that one ended" "true false" "$(said "ended with status 3") $(said "ended with status 7")"
+check "and with what that one printed" "true false" "$(said "and no such leaf") $(said 'no such "tree"')"
+
+open_view true
+check "a command that ends well has not stayed up either" "1 true" "$status $(said "ended with status 0")"
+
+open_view no-such-command
+check "nor has one that is not found" "1 true" "$status $(said "ended with status 127")"
+
+# shellcheck disable=SC2016 # the berth's own shell expands it
+open_view bash -c 'echo run >>"$1"; until [ -e "$2" ]; do sleep 0.1; done' view "$work/view-runs" "$work/quit"
+check "a command that stays up runs in the berth the others left" "0 $view" "$status $opened"
+check "and nothing is said" "" "$(cat "$work/said")"
+check "one tender is open" 1 "$(berth list | jq '[.[] | select(.relationship == "tender")] | length')"
+
+touch "$work/quit"
+sleep 2
+rm "$work/quit"
+# shellcheck disable=SC2016 # the berth's own shell expands it
+open_view bash -c 'echo run >>"$1"; exec sleep 600' view "$work/view-runs"
+check "a tender whose command has since ended runs the one it is opened again with" "0 $view 2" \
+  "$status $opened $(wc -l <"$work/view-runs")"
+check "and nothing is said of the one that ended" "" "$(cat "$work/said")"
+berth close "$line"
 
 echo "# serve and stop"
 

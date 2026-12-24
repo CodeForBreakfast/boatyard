@@ -76,7 +76,7 @@ check "a worker fills the room a closed worker left" "$tab" "$(place "$refill" t
 
 echo "# a tender opens in its opener's tab"
 
-tender=$(BERTH_ID=$first berth open --as tender --cwd "$work" -- true)
+tender=$(BERTH_ID=$first berth open --as tender --cwd "$work" -- sleep 600)
 check "it opens in its opener's space" "$space" "$(place "$tender" space)"
 check "it opens in its opener's tab" "$(place "$first" tab)" "$(place "$tender" tab)"
 
@@ -111,7 +111,7 @@ echo "# a berth opened beside a terminal the window does not show stays hidden t
 hidden=$(hand run --bg --no-parent --no-notify --cwd "$work" | jq -r .address)
 for as in worker tender; do
   joined=$(env -u BERTH_ID HC_TERMINAL_ID="$hidden" HC_SESSION="$BERTH_YARD" \
-    berth open --as "$as" --cwd "$work" -- true)
+    berth open --as "$as" --cwd "$work" -- sleep 600)
   check "a $as of a hidden opener has no space" none "$(place "$joined" space)"
   check "a $as of a hidden opener has no tab" none "$(place "$joined" tab)"
 done
@@ -146,7 +146,7 @@ not_applied() { # <what berth said>
 }
 
 lead=$(berth open --as independent --cwd "$work" -- true)
-view=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label view -- true 2>"$work/said")
+view=$(BERTH_ID=$lead berth open --as tender --below --share 30 --cwd "$work" --label view -- sleep 600 2>"$work/said")
 check "the tender opens with no window" true "$(exists "$view")"
 check "berth says its layout was not applied" true "$(not_applied "$(cat "$work/said")")"
 said=$(berth layout "$view" --below 2>&1 >/dev/null) && status=0 || status=$?
@@ -226,7 +226,7 @@ pairs() { # <share of the opener> <share of the tender>
 }
 
 berth close "$view"
-view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- sleep 600)
 window_keeps "$(pairs 0.5 0.5)"
 check "a tender lies as the window placed it later" no "$(berth rearranged "$view")"
 window_keeps "$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')"
@@ -241,12 +241,12 @@ berth layout "$view" --beside --share 40 >/dev/null
 check "it is still said once berth lays the tender out again" yes "$(berth rearranged "$view")"
 
 berth close "$view"
-view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- sleep 600)
 window_keeps "$(pairs 0.6 0.4)"
 check "a tender a person resized before berth looked is a change of theirs" yes "$(berth rearranged "$view")"
 
 berth close "$view"
-view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- sleep 600)
 window_keeps "$(pairs 0.5 0.5)"
 berth rearranged "$view" >/dev/null
 window_keeps "$(pairs 0.61 0.39)"
@@ -254,7 +254,7 @@ berth layout "$view" --below --share 30 >/dev/null
 check "a resize that only berth's own layout found is not lost" yes "$(berth rearranged "$view")"
 check "closing the tender forgets its record" "" \
   "$(berth close "$view" && find "$XDG_STATE_HOME/berth" -name "$view.*.arrangement")"
-view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- true)
+view=$(BERTH_ID=$lead berth open --as tender --cwd "$work" -- sleep 600)
 row=$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')
 
 echo "# a layout berth does not know is left alone"

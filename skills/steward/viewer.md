@@ -13,16 +13,20 @@ bd show <top-bead> --json | jq -r '.[0].metadata.viewer_rearranged // "no"'
 **Where it prints `yes`, open the viewer with no layout, and never lay it out:**
 
 ```bash
-berth open --as tender --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
+berth open --as tender --cwd "$PWD" --label "<effort>" -- bdi <project>:<top-bead>
 ```
 
 Otherwise choose a layout, and ask for it as you open the viewer:
 
 ```bash
-berth open --as tender --beside|--below --share <percent> --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
+berth open --as tender --beside|--below --share <percent> --cwd "$PWD" --label "<effort>" -- bdi <project>:<top-bead>
 ```
 
-Where a viewer with that label already lies in your line of work, from the muster or an earlier steward, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and *Refit it* below comes back to the layout.
+`<project>` is the one whose tracker holds the top bead, by the name bdi knows it. That need not be the project of your own directory, and bdi refuses a bare id from another project's tracker.
+
+Where a viewer with that label already lies in your line of work, from the muster or an earlier steward, `berth` hands it to you as it lies. If bdi is no longer running in it, `berth` starts it again there. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and *Refit it* below comes back to the layout.
+
+**Where `berth open` fails, you have no working viewer.** It fails when bdi stops just after it starts, and says what bdi printed. Put right what that names, and run the command once more with the same label. If that fails too, stop trying. Close the viewer it names, and raise it with the human, with what bdi printed: in your berth while they are talking to you there, and otherwise as an action, as `human-actions.md` beside this file says. Go on with the effort meanwhile.
 
 ## Choose a layout
 

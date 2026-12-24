@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# berth-tender: tells an adapter whether a tender's command stays up once it
+# starts. See docs/design.md, "A tender that does not stay up".
+#
+#   berth-tender run <record> <command>...
+#     Runs the command, in the tender. While the record exists, it says there
+#     that the command has started, and how it ended.
+#   berth-tender watch <record>
+#     Prints how the command ended, if it did so soon after it started, and
+#     removes the record.
+#   berth-tender explain <backend> <id> <label> <how it ended>
+#     Reads the tender's recent output, and says that the command did not stay
+#     up, with the last of what it printed.
+#
+# Needs: bash, and coreutils for all but run, which starts the command in the
+# environment it was given.
+set -uo pipefail
+
+launch_seconds=3
+start_seconds=30
+printed_lines=20
+
+says_how='berth: the command ended with status'
+
+run() { # <record> <command>...
+  local record=$1 status how
+  shift
+  [ ! -e "$record" ] || echo started >"$record"
+  "$@"
+  status=$?
+  if [ -e "$record" ]; then
+    # The time tells this ending from an earlier one on the same screen.
+    printf -v how '%s %s at %(%H:%M:%S)T.' "$says_how" "$status" -1
+    printf '\n%s\n' "$how"
+    printf '%s\n' "$how" >"$record"
+  fi
+  return "$status"
+}
+
+watch() { # <record>
+  local record=$1 how="" deadline=$((SECONDS + start_seconds)) started=""
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    how=$(cat "$record")
+    case $how in
+      "") ;;
+      started)
+        [ -n "$started" ] || deadline=$((SECONDS + launch_seconds + 1))
+        started=yes
+        ;;
+      *) break ;;
+    esac
+    sleep 0.1
+  done
+  rm -f "$record"
+  case $how in
+    started) ;;
+    "") echo "berth: the command had not started after $start_seconds seconds." ;;
+    *) printf '%s\n' "$how" ;;
+  esac
+}
+
+explain() { # <backend> <id> <label> <how it ended>
+  local how=${4#berth: } line lines=()
+  while IFS= read -r line; do
+    case $line in
+      "$4"*) break ;;
+      "$says_how "*) lines=() ;;
+      *[![:space:]]*) lines+=("$line") ;;
+    esac
+  done
+  if [ ${#lines[@]} = 0 ]; then
+    echo "berth ($1): the tender $2 did not stay up. ${how^} It printed nothing."
+  else
+    echo "berth ($1): the tender $2 did not stay up. ${how^} It printed:"
+    printf '%s\n' "${lines[@]}" | tail -n "$printed_lines"
+  fi
+  echo "The berth $2 is still open, at a shell.${3:+ Open a tender labelled $3 again, and its command runs there.}"
+}
+
+"$@"
