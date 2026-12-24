@@ -63,6 +63,14 @@ test('a resumed worker is left alone', async ($, on) => {
   expect(seat.prompts).toEqual([])
 })
 
+test('a seat resumed while it musters an effort does not wake as its steward', async ($, on) => {
+  const seat = session(on)
+  await $.skill.prompt(loadSkill('boatyard:muster'))
+
+  await start($, seat, 'resume')
+  expect(seat.prompts).toEqual([])
+})
+
 test("a person's resumed session is left alone", async ($, on) => {
   const person = session(on)
   await start($, person, 'resume')

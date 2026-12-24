@@ -92,6 +92,12 @@
           touch $out
         '';
 
+        musterClaimTest = pkgs.runCommand "muster-claim-test"
+          { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.jq ]; } ''
+          bash ${./tests/muster-claim}
+          touch $out
+        '';
+
         beadReviewedTest = pkgs.runCommand "bead-reviewed-test"
           { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.jq pkgs.perl ]; } ''
           install -D ${./bin/bead-reviewed} "$TMPDIR/bin/bead-reviewed"
@@ -428,6 +434,7 @@ and a second line"
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
           muster-go-ahead-test = musterGoAheadTest;
+          muster-claim-test = musterClaimTest;
           bead-reviewed-test = beadReviewedTest;
           maintainer-shell-test = maintainerShellTest;
         };

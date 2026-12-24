@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Tells a steward that its bead viewer no longer suits its effort. Claude Code
-# runs this in the background as each turn ends, and an exit of 2 wakes the
-# session with what it wrote on standard error. Where anything cannot be read,
-# it exits 0 and says nothing. See docs/design.md, "A viewer its effort has
-# outgrown".
+# Tells a steward, or a seat mustering an effort it will steward, that its bead
+# viewer no longer suits the effort. Claude Code runs this in the background as
+# each turn ends, and an exit of 2 wakes the session with what it wrote on
+# standard error. Where anything cannot be read, it exits 0 and says nothing.
+# See docs/design.md, "A viewer its effort has outgrown".
 #
 # Needs: bash, coreutils, jq, berth, bd, bdi.
 set -uo pipefail
@@ -20,7 +20,7 @@ viewer=$(berth list | jq -r --arg me "$BERTH_ID" '
   | first(.[] | select(.parent == $me and .relationship == "tender" and .label == $effort)).id // empty') || exit 0
 [ -n "$viewer" ] || exit 0
 
-# An effort's top bead carries its slug, and names the session that stewards it.
+# An effort's top bead carries its slug, and names the session that holds it.
 top=$(bd list --metadata-field agent_session="$session" --status in_progress --limit 0 --json |
   jq -c 'first(.[] | select(.metadata.effort_slug)) | {id, arranged: (.metadata.viewer_rearranged == "yes")}') || exit 0
 [ -n "$top" ] || exit 0

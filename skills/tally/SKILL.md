@@ -11,7 +11,7 @@ One screen that answers one question: **across every project, which efforts are 
 
 An effort is a top bead carrying `effort_slug` metadata, and everything that bead depends on, followed transitively across trackers. Parent links put nothing in an effort, so a child bead with a slug of its own is an effort of its own. Two beads in one project that share a slug are one effort, and the shorter id is its top bead. An effort bead that another effort depends on is part of that effort, and is not listed on its own.
 
-An effort is open while its top bead is unfinished. Its steward is whoever holds a live claim on the top bead, because a steward claims it as it binds and the claim's lease stays live while the steward runs, on whichever machine.
+An effort is open while its top bead is unfinished. Its steward is whoever holds a live claim on the top bead, because a steward claims it as it binds and the claim's lease stays live while the steward runs, on whichever machine. A seat that musters an effort it will steward claims the top bead as soon as that exists, so it counts as the steward while it prepares the effort.
 
 ## Steps
 

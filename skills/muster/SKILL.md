@@ -34,6 +34,35 @@ The top bead states the outcome the effort delivers, such as "installed and work
 
 The top bead is the effort's cold-restart record, as the bar describes. It lives in the project you are running in, which is the project the steward runs in. Whoever closes it has seen the evidence that its outcome is true, and the effort ends when it closes.
 
+## Open the viewer, where your seat will be the steward
+
+**Decide now who will steward the effort,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. It does so as soon as the top bead exists, before it files, wires or reviews any other bead, so the human can watch the graph being built. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too.
+
+1. **Claim the top bead and name your berth on it.** The viewer folds away a tree with no live agent, so this comes before the viewer opens. The effort's slug names your berth, the viewer and the effort:
+
+   ```bash
+   berth name "<slug>"
+   bd reclaim --id <top-bead> --older-than 0s
+   bd update <top-bead> --claim
+   bd update <top-bead> --set-metadata effort_slug=<slug> \
+                        --set-metadata agent_pane="$(berth id)" \
+                        --set-metadata agent_session="$CLAUDE_CODE_SESSION_ID"
+   ```
+
+   If the claim refuses, another seat holds the effort. Tell the person who holds it, and open no viewer.
+2. **Open the viewer** as `skills/steward/viewer.md` under the plugin's root says, with the slug as its label, and keep it fitting the tree as that file says.
+
+**The claim does not make you the steward.** Until *Take the effort over*, you follow this skill, after a resume or a compaction too.
+
+**If you stop before you take the effort over, leave nothing of yours on it.** Do the same where the person decides on a separate steward after all, because your claim would keep that steward out. Close the viewer as *Before you close it* in `viewer.md` says, then let the top bead go:
+
+```bash
+bd update <top-bead> --unset-metadata agent_pane --unset-metadata agent_session
+bd unclaim <top-bead>
+```
+
+Rename your berth too, so that nobody takes it for the effort's steward. Where the effort has not passed the readiness gate, also clear its slug with `--unset-metadata effort_slug`, because `tally` offers to start a steward on any effort that carries one.
+
 ## File the work as beads
 
 Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, and follow it for everything in scope, beads that already exist included. In an effort:
@@ -44,7 +73,7 @@ Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, a
 
 ## Make the top bead a cold-restart record
 
-Write the top bead to the bar for the top bead. Put the effort's slug in its metadata:
+Write the top bead to the bar for the top bead. Put the effort's slug in its metadata, unless you did so when you opened the viewer:
 
 ```bash
 bd update <top-bead> --set-metadata effort_slug=<slug>
@@ -67,7 +96,7 @@ Each wait on the human needs an agent watching it. A steward you start, or becom
 Once the review's findings are fixed, confirm that the graph can be driven. All of these must hold, and you hand over no effort while one of them fails:
 
 - `bd dep cycles` returns nothing.
-- Something in the effort can start now: bdi lists it under `ready` in the top bead's tree. Read the tree from your project's directory, and never scope the read with `--project`, because a blocker in a project left out then reads as not ready. A ready gate, or a ready bead labelled `human`, is a wait and does not count.
+- Something in the effort can start now: bdi lists it under `ready` in the top bead's tree. Read the tree from your project's directory, and never scope the read with `--project`, because a blocker in a project left out then reads as not ready. A ready gate, or a ready bead labelled `human`, is a wait and does not count. Your own claim keeps the top bead out of `ready`. So where the top bead is the only work, it counts when bdi lists it under `waiting` with no unmet dependencies.
 
   ```bash
   bdi --beads --brief <project>:<top-bead> | jq -r '.ready[] | "\(.project):\(.id) \(.labels | join(",")) \(.title)"'
@@ -111,7 +140,7 @@ Ask once, after the readiness gate. The human's yes covers the whole effort.
 
 ### Take the effort over
 
-Sign off first, as *Sign off* says, because the preparation ends here. Then load the steward skill in this seat with the Skill tool, naming `boatyard:steward` and passing the top bead as its argument. From then on this seat follows the steward skill, not this one.
+Sign off first, as *Sign off* says, because the preparation ends here. Then load the steward skill in this seat with the Skill tool, naming `boatyard:steward` and passing the top bead as its argument. From then on this seat follows the steward skill, not this one. Leave your claim and the viewer as they are, because the steward's start-up keeps both.
 
 **Start the steward fresh, whatever `current_identity` says.** Your seat may have bound its commy identity while you prepared, and the steward's wake ritual would read that as a compaction and skip its reachable half. So do the reachable half of the wake ritual, then the reconstruct half.
 

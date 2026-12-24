@@ -1,6 +1,6 @@
 # Fitting the bead viewer
 
-The human follows the effort in its viewer, so give the viewer a layout that shows the tree well, and keep it fitting as the tree changes. **Once the human moves or resizes it, the layout is theirs for the rest of the effort,** under every later steward and in every later viewer. `viewer_rearranged` in the top bead's metadata records that.
+The human follows the effort in its viewer, so give the viewer a layout that shows the tree well, and keep it fitting as the tree changes. The effort's steward does this, and so does a seat that is still mustering an effort it will steward. **Once the human moves or resizes it, the layout is theirs for the rest of the effort,** under every later steward and in every later viewer, even where they change it while the effort is still being mustered. `viewer_rearranged` in the top bead's metadata records that.
 
 ## Open it
 
@@ -22,7 +22,7 @@ Otherwise choose a layout, and ask for it as you open the viewer:
 berth open --as tender --beside|--below --share <percent> --cwd "$PWD" --label "<effort>" -- bdi <top-bead>
 ```
 
-Where an earlier steward left a viewer with that label in your line of work, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and *Refit it* below comes back to the layout.
+Where a viewer with that label already lies in your line of work, from the muster or an earlier steward, `berth` hands it to you as it lies. A viewer opened while no window shows the yard may get no layout either, and the window then gives it half your room when it opens. `berth` says so each time, and *Refit it* below comes back to the layout.
 
 ## Choose a layout
 
@@ -37,16 +37,29 @@ Where an earlier steward left a viewer with that label in your line of work, `be
     | [.nodes[] | select(.status != "closed")] | unique_by(.id)
     | {open_beads: length, levels: (map(.depth) | max), longest_title: (map(.title | length) | max)}'
   ```
+- **The beads still to come.** While an effort is being mustered, its tree starts as one bead. Choose a layout for the tree you expect once the work is filed.
 - **Your own berth.** The human reads and answers you there, so leave it the room to show a question whole.
 
 ## Refit it
 
 **The plugin checks the viewer each time you end a turn, and wakes you when it no longer suits the effort.** It says nothing while the viewer reads well, or while no window shows the yard. It also records the human's change on the top bead, and says nothing from then on. So you never check the viewer yourself, but **refit it as soon as you are told**, because nobody else will. A viewer that lies where you didn't put it is not proof that the human moved it, because a window can place one too. Only `berth rearranged` tells.
 
-Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
+Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well, and room that beads you have yet to file will fill is not blank. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
 
 ```bash
 berth layout <viewer> --beside|--below --share <percent>
 ```
 
-Then read both again. Where `berth` could not apply the layout, such as while a pane is zoomed, try again at your next wake, because you are told only once until the tree or the size changes.
+Then read both again. Where `berth` could not apply the layout, such as while a pane is zoomed, try again when you next act, because you are told only once until the tree or the size changes.
+
+## Before you close it
+
+Closing the viewer, or your berth with it, loses what `berth` knew of the human's change. So record the change first:
+
+```bash
+if [ "$(berth rearranged <viewer>)" = yes ]; then
+  bd update <top-bead> --set-metadata viewer_rearranged=yes
+fi
+```
+
+Closing your berth then closes the viewer. Where your berth stays open, close the viewer with `berth close <viewer>`.
