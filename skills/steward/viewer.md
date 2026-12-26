@@ -28,6 +28,10 @@ Where a viewer with that label already lies in your line of work, from the muste
 
 **Where `berth open` fails, you have no working viewer.** It fails when bdi stops just after it starts, and says what bdi printed. Put right what that names, and run the command once more with the same label. If that fails too, stop trying. Close the viewer it names, and raise it with the human, with what bdi printed: in your berth while they are talking to you there, and otherwise as an action, as `human-actions.md` beside this file says. Go on with the effort meanwhile.
 
+### Where it shows no tree
+
+`berth open` does not notice a viewer that stays up and shows no tree. Read the whole of such a viewer with `berth read <viewer>`. While it says it is still reading the tracker, wait, for a minute at most. Otherwise put right what it names, close it as *Before you close it* says, and open it once more. If the new one shows no tree either, stop trying. Close it, raise it with the human as above, and go on with the effort.
+
 ## Choose a layout
 
 `--beside` gives the viewer your berth's full height and a share of its width. `--below` gives it the full width and a share of the height. Weigh these:
@@ -46,7 +50,7 @@ Where a viewer with that label already lies in your line of work, from the muste
 
 ## Refit it
 
-**The plugin checks the viewer each time you end a turn, and wakes you when it no longer suits the effort.** It says nothing while the viewer reads well, or while no window shows the yard. It also records the human's change on the top bead, and says nothing from then on. So you never check the viewer yourself, but **refit it as soon as you are told**, because nobody else will. A viewer that lies where you didn't put it is not proof that the human moved it, because a window can place one too. Only `berth rearranged` tells.
+**The plugin checks the viewer each time you end a turn, and wakes you when it no longer suits the effort.** It says nothing while the viewer reads well, or while no window shows the yard. It also records the human's change on the top bead, and says nothing from then on. So you never check the layout yourself, but **refit it as soon as you are told**, because nobody else will. A viewer that lies where you didn't put it is not proof that the human moved it, because a window can place one too. Only `berth rearranged` tells.
 
 Read what the viewer shows with `berth read <viewer>`, and its room with `berth size <viewer>`. A viewer in a tab nobody has on show may still be drawn at an older size. So judge how much of its room the tree's rows and titles will fill, not how the screen looks. **Leave a layout that reads well.** A long title that loses its end still reads well, and room that beads you have yet to file will fill is not blank. Change the layout only where titles are cut so short that beads can't be told apart, where open beads don't fit, or where most of the viewer is blank and another layout would leave less of it so:
 
