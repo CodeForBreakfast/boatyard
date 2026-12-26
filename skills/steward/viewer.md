@@ -30,7 +30,7 @@ Where a viewer with that label already lies in your line of work, from the muste
 
 ### Where it shows no tree
 
-A viewer can stay up and show no tree, and `berth open` does not see that. If yours does, read the whole of it with `berth read <viewer>`, and put right what it names. Then close it as *Before you close it* says, and open it once more. If the new one shows no tree either, stop trying, and close it and raise it with the human as above. Go on with the effort meanwhile.
+`berth open` does not notice a viewer that stays up and shows no tree. Read the whole of such a viewer with `berth read <viewer>`. While it says it is still reading the tracker, wait, for a minute at most. Otherwise put right what it names, close it as *Before you close it* says, and open it once more. If the new one shows no tree either, stop trying. Close it, raise it with the human as above, and go on with the effort.
 
 ## Choose a layout
 

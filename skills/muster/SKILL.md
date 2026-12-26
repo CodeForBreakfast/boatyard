@@ -59,7 +59,7 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
    for _ in $(seq 20); do berth read <viewer> | grep -F <top-bead> && break; sleep 1; done
    ```
 
-   Once it prints the row, go on to *File the work as beads*. If it prints nothing, follow *Where it shows no tree* in `viewer.md`. A viewer you cannot get working does not stop the muster, so go on once that file tells you to stop trying.
+   Once it prints the row, go on to *File the work as beads*. If it prints nothing, follow *Where it shows no tree* in `viewer.md`.
 
 **The claim does not make you the steward.** Until *Take the effort over*, you follow this skill, after a resume or a compaction too.
 
@@ -74,7 +74,7 @@ Rename your berth too, so that nobody takes it for the effort's steward. Where t
 
 ## File the work as beads
 
-**Where your seat will be the steward, start here only once step 3 above has printed the top bead's row,** or you have stopped trying for a viewer.
+**Where your seat opens the viewer, start here only once you have read the top bead in it,** or once `viewer.md` has told you to stop trying.
 
 Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, and follow it for everything in scope, beads that already exist included. In an effort:
 
