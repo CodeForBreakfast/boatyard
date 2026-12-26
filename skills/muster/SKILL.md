@@ -36,7 +36,9 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
 
 ## Open the viewer, where your seat will be the steward
 
-**Decide now who will steward the effort,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. It does so as soon as the top bead exists, before it files, wires or reviews any other bead, so the human can watch the graph being built. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too.
+**Decide who will steward the effort before you file anything,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too.
+
+**Until you have read the top bead in the viewer, the top bead is the only bead you touch.** The human watches the graph grow from its first bead, and a script that files the graph and then opens the viewer shows them only the finished one. Knowing every bead you will file changes nothing. So file or adopt the top bead in a Bash call of its own, and give each step below a call of its own, after the one before has returned. Put no command that files, wires or reviews another bead in any of them, or in a call sent alongside them. A title and a first description are enough for the top bead, because you finish it later.
 
 1. **Claim the top bead and name your berth on it.** The viewer folds away a tree with no live agent, so this comes before the viewer opens. The effort's slug names your berth, the viewer and the effort:
 
@@ -50,7 +52,14 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
    ```
 
    If the claim refuses, another seat holds the effort. Tell the person who holds it, and open no viewer.
-2. **Open the viewer** as `skills/steward/viewer.md` under the plugin's root says, with the slug as its label, and keep it fitting the tree as that file says.
+2. **Open the viewer** as `skills/steward/viewer.md` under the plugin's root says, with the slug as its label, and keep it fitting the tree as that file says. `berth open` prints the viewer's id.
+3. **Read the top bead in the viewer.** This waits for its row and prints it:
+
+   ```bash
+   for _ in $(seq 20); do berth read <viewer> | grep -F <top-bead> && break; sleep 1; done
+   ```
+
+   Once it prints the row, go on to *File the work as beads*. If it prints nothing, follow *Where it shows no tree* in `viewer.md`. A viewer you cannot get working does not stop the muster, so go on once that file tells you to stop trying.
 
 **The claim does not make you the steward.** Until *Take the effort over*, you follow this skill, after a resume or a compaction too.
 
@@ -64,6 +73,8 @@ bd unclaim <top-bead>
 Rename your berth too, so that nobody takes it for the effort's steward. Where the effort has not passed the readiness gate, also clear its slug with `--unset-metadata effort_slug`, because `tally` offers to start a steward on any effort that carries one.
 
 ## File the work as beads
+
+**Where your seat will be the steward, start here only once step 3 above has printed the top bead's row,** or you have stopped trying for a viewer.
 
 Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, and follow it for everything in scope, beads that already exist included. In an effort:
 
