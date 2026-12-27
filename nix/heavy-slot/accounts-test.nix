@@ -167,8 +167,8 @@ pkgs.testers.runNixOSTest {
             assert "done" in said and f"{huge} is damaged" in said, said
             machine.succeed(as_account("robin", "heavy-slot true"))
             machine.fail(f"test -e {huge}")
+
     with subtest("a quiet time that one account books holds back the other"):
-        machine.succeed("kill -9 $(cat /home/robin/robin-second.pid)")
         booked = machine.succeed(as_account("alex", "heavy-slot --book now 1h timing-runs")).strip()
         for reader in ["alex", "robin", "root"]:
             bookings = machine.succeed(as_account(reader, "heavy-slot --bookings")).splitlines()
