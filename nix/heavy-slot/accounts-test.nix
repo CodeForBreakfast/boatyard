@@ -150,6 +150,22 @@ pkgs.testers.runNixOSTest {
         machine.succeed(as_account("robin", "heavy-slot true"))
         machine.fail(f"test -e {damaged}")
 
+    with subtest("no name that one account gives a record sends the other's terminal a command"):
+        name = r"0-\302\233\233\033[31m\n0.json"
+        machine.succeed(f"cd {shared} && runuser -u robin -- sh -c 'umask 022 && echo {{}} > \"$(printf \"$1\")\"' sh '{name}'")
+        said = machine.succeed(as_account("alex", "heavy-slot echo done 2>&1"))
+        assert "done" in said and rf"{shared}/0-\xc2\x9b\x9b\x1b[31m\x0a0.json is damaged" in said, said
+        assert all(line.isascii() and line.isprintable() for line in said.splitlines()), said
+        machine.succeed(as_account("robin", "heavy-slot true"))
+
+    with subtest("a huge record that one account leaves does not use up the other's memory"):
+        huge = f"{shared}/0-huge.json"
+        machine.succeed(as_account("robin", f"truncate -s 1G {huge} && chmod 644 {huge}"))
+        said = machine.succeed(as_account("alex", "ulimit -v 524288 && heavy-slot echo done 2>&1"))
+        assert "done" in said and f"{huge} is damaged" in said, said
+        machine.succeed(as_account("robin", "heavy-slot true"))
+        machine.fail(f"test -e {huge}")
+
     with subtest("an account that is not let in is told so, and takes no slot of its own"):
         status, said = machine.execute(as_account("visitor", "heavy-slot touch ran 2>&1"))
         assert status == 2 and shared in said, said

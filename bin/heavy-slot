@@ -8,6 +8,7 @@ use strict;
 use warnings;
 
 use Cwd qw(getcwd);
+use Digest::SHA qw(sha256_hex);
 use Fcntl qw(LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
@@ -71,6 +72,8 @@ my $default_slots = 2;
 my $longest_hold = 5 * 60;
 my $never_promised = 1 / 8;
 my $most_assumed_gib = 8;
+my $longest_record = 256 * 1024;
+my $longest_field = 4096;
 my $home = $ENV{HOME} || (getpwuid $<)[7];
 my $state = ($ENV{XDG_STATE_HOME} || "$home/.local/state") . '/boatyard/heavy-slot';
 
@@ -185,7 +188,7 @@ sub save {
     print $out $json->encode($job);
     chmod 0644, $out if $is_shared;
     close $out or refuse("cannot write $part: $!");
-    rename $part, $file or refuse("cannot write $file: $!");
+    rename $part, $file or refuse('cannot write ' . printable($file) . ": $!");
 }
 
 # A job's file was last changed when the job was last seen, so that its end is
@@ -230,8 +233,9 @@ sub open_record {
 
 sub job_in {
     my ($file, $in) = @_;
-    local $/;
-    my $job = eval { $json->decode(scalar <$in>) };
+    read $in, my $text, $longest_record + 1;
+    return if length $text > $longest_record;
+    my $job = eval { $json->decode($text) };
     return unless ref $job eq 'HASH' && defined $job->{id} && file_of($job) eq $file;
     return unless ref $job->{command} eq 'ARRAY' && ref $job->{process} eq 'HASH';
     return unless ($job->{process}{pid} // '') =~ /^[1-9][0-9]*\z/;
@@ -255,10 +259,10 @@ sub current_jobs {
         }
         elsif ($job) { record_end($job) if $is_own }
         elsif ($is_own) {
-            print STDERR "heavy-slot: removed $file, which was damaged\n";
+            print STDERR 'heavy-slot: removed ' . printable($file) . ", which was damaged\n";
             unlink $file;
         }
-        else { say_once('another account\'s ' . on_one_line($file) . ' is damaged, so its job does not count') }
+        else { say_once('another account\'s ' . printable($file) . ' is damaged, so its job does not count') }
     }
     return @current;
 }
@@ -286,7 +290,7 @@ use constant { REALISE => 102, BUILD => 105 };
 
 sub follow_nix {
     my ($job) = @_;
-    return unless $job->{started} && is_followed($job);
+    return unless $job->{started} && is_followed($job) && !$job->{outgrew_record};
     open my $log, '<', nix_log_of($job) or return;
     my $nix = $job->{nix} //= { read => 0, realising => {}, here => {}, elsewhere => {} };
     my $before = $nix->{read};
@@ -303,7 +307,16 @@ sub follow_nix {
         # Between two builds elsewhere, Nix copies files and waits.
         elsif (!%{ $nix->{realising} }) { comes_home($job, time) }
     }
+    stop_following($job) if length $json->encode($job) > $longest_record;
     save($job) if $nix->{read} != $before;
+}
+
+# A record too long to read would cost the job its slot.
+sub stop_following {
+    my ($job) = @_;
+    comes_home($job, time);
+    delete $job->{nix};
+    $job->{outgrew_record} = 1;
 }
 
 sub note_event {
@@ -458,6 +471,9 @@ sub slots {
     return $default_slots;
 }
 
+# Some terminals also take commands in bytes outside ASCII.
+sub printable { return $_[0] =~ s/([^\x20-\x7e]|\\)/sprintf '\\x%02x', ord $1/gre }
+
 # Another account's text could otherwise send the reader's terminal commands.
 sub on_one_line { return $_[0] =~ s/[\s[:cntrl:]]+/ /gr }
 
@@ -478,6 +494,24 @@ sub describe {
 
 # --- Running a job -----------------------------------------------------------
 
+sub shortened {
+    my ($text) = @_;
+    return $text if length($text // '') <= $longest_field;
+    return substr($text, 0, $longest_field) . '...';
+}
+
+sub shortened_command {
+    my ($program, @arguments) = @_;
+    return [$program, @arguments] if length $json->encode([$program, @arguments]) <= $longest_record / 4;
+    return [map { shortened($_) } $program, join ' ', @arguments];
+}
+
+# Jobs are compared by their tests, so two long ones that differ stay apart.
+sub test_on_record {
+    my ($test) = @_;
+    return length($test // '') <= $longest_field ? $test : sha256_hex($test);
+}
+
 sub join_queue {
     my ($alone, $test, $memory, @command) = @_;
     return locked(sub {
@@ -486,12 +520,12 @@ sub join_queue {
             id => sprintf('%017.6f-%d', $asked, $$),
             asked => $asked,
             alone => $alone,
-            test => $test,
+            test => test_on_record($test),
             memory_gib => $memory,
-            command => \@command,
-            cwd => getcwd() // '',
-            berth => $ENV{BERTH_ID},
-            session => $ENV{CLAUDE_CODE_SESSION_ID},
+            command => shortened_command(@command),
+            cwd => shortened(getcwd() // ''),
+            berth => shortened($ENV{BERTH_ID}),
+            session => shortened($ENV{CLAUDE_CODE_SESSION_ID}),
             process => process($$),
         };
         save($job);
