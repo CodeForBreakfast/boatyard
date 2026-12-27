@@ -20,7 +20,9 @@ let
         args = [ "-c" '''
           PATH=/run/current-system/sw/bin
           # This passes for a connection that builds something, and must not count.
-          (exec -a nix-daemon bash -c "sleep 1000 & wait" --stdio) &
+          # Nix waits for all that holds the build's output, so this lets go of it.
+          ln -s "$(type -p bash)" nix-daemon
+          ./nix-daemon -c "sleep 1000 & wait" --stdio > /dev/null 2>&1 &
           touch /signals/$name.started
           until [ -e /signals/$name.finish ]; do sleep 0.2; done
           echo done > $out
@@ -115,6 +117,7 @@ pkgs.testers.runNixOSTest {
     def send(name):
         home.succeed(seat(nix_build(name)) + f" > /tmp/{name}.log 2>&1 &")
         builder.wait_for_file(f"/signals/{name}.started", timeout=120)
+        builder.wait_until_succeeds("pgrep -G nixbld -x nix-daemon", timeout=30)
         listed = builder.succeed(seat("heavy-slot --list"))
         assert listed.count("building for another machine ") == 1, listed
 
