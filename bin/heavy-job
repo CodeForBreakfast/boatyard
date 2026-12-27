@@ -39,7 +39,8 @@ sandbox with no network, no credentials and nothing typed to it.
 
   --memory <GiB>        the most memory the job takes. Without it, the job
                         counts as 8 GiB, or as half the machine's memory
-                        where that is less.
+                        where that is less. A job that takes more is stopped,
+                        and exits 137.
   --needs <thing>       run only on a machine that offers this, such as gpu
   --on <machine>        run only there. here is this machine.
   --alone               run with no other heavy job on the machine
@@ -56,7 +57,8 @@ in your home instead.
 
 heavy-job says which machine runs the job, prints the job's output and exits
 with the job's own status. It exits 125 where the machine was lost or the job
-could not be run there, and then brings back no results.
+could not be run there. Neither then nor where a job there was stopped for
+memory does it bring back results.
 
 --delete-kept deletes all that this project's jobs left with --keep, on every
 machine that the settings name or on one of them. It exits 125 where it could
@@ -73,6 +75,7 @@ my $beat = 5;
 my $longest_silence = 60;
 my $chunk = 65536;
 my $own_failure = 125;
+my $stopped_for_memory = 137;
 my $days_kept_unused = 7;
 my $least_disk_free = 0.1;
 
@@ -732,6 +735,18 @@ sub stop_asking {
     delete $ask->{pid};
 }
 
+# The status of an ssh that has closed its output, so it is about to end.
+sub status_of_ended {
+    my ($ask) = @_;
+    my $until = time + 5;
+    until (waitpid($ask->{pid}, POSIX::WNOHANG()) == $ask->{pid}) {
+        return -1 if time > $until;
+        sleep 0.05;
+    }
+    delete $ask->{pid};
+    return $? >> 8;
+}
+
 # What ssh said last, which is its reason.
 sub reason {
     my ($ask) = @_;
@@ -977,8 +992,16 @@ sub run_there {
     my $status;
     my $next = sub {
         while (1) {
-            my $message = wait_for_message($ask->{reader})
-                // fail("$name was lost before the job finished, so nothing was brought back: " . reason($ask));
+            my $message = wait_for_message($ask->{reader});
+            if (!$message) {
+                my $ended = status_of_ended($ask);
+                my $why = reason($ask);
+                fail("$name was lost before the job finished, so nothing was brought back: $why")
+                    unless $ended == $stopped_for_memory;
+                say_so("$name: $why");
+                say_so('nothing was brought back') if @results;
+                exit $stopped_for_memory;
+            }
             my ($letter, $body) = @$message;
             if ($letter =~ /[OX]/) {
                 # Whoever read the output may have seen enough.
@@ -1364,6 +1387,12 @@ sub serve {
     1 while IO::Select->new($errors)->can_read(0) && $pass_on_errors->();
     my ($last) = $said =~ /([^\n]*)\n*\z/;
     $never->($last || 'its heavy-slot ended before the job had a slot') unless $has_job;
+    # The job may have been stopped halfway through a message, so the seat could
+    # not read another one after it.
+    if ($status >> 8 == $stopped_for_memory && $last =~ /stopped this job, because/) {
+        print STDERR "$last\n";
+        exit $stopped_for_memory;
+    }
     send_message(\*STDOUT, 'S', $last) if $status && length $last;
     exit 0;
 }

@@ -101,6 +101,8 @@ note('request', $request);
 my $has_files = $request !~ /"delete_kept"/;
 message('R', '') if $has_files;
 if ($answer[0] eq 'gone') { hear(); exit }
+my $is_over_its_memory = $answer[0] eq 'over';
+shift @answer if $is_over_its_memory;
 while ($has_files) {
     my ($letter, $body) = hear();
     note('sent', "$letter $body") if $letter =~ /[FD]/;
@@ -110,6 +112,11 @@ for (@answer) {
     my ($letter, $body) = split / /, $_, 2;
     if ($letter eq 'sleep') { sleep $body; next }
     message($letter, $body // '');
+}
+if ($is_over_its_memory) {
+    syswrite STDOUT, pack('a1N', 'O', 1000) . 'half of what the job printed';
+    print STDERR "heavy-slot: stopped this job, because it took too much\n";
+    exit 137;
 }
 SSH
 chmod +x "$work"/bin/*
@@ -566,6 +573,13 @@ for ending in 'a machine lost while the job runs' 'a machine lost while results 
   says "$ending is reported" "nothing was brought back"
   fails "$ending leaves no result" test -e out
 done
+answers over 'O working' "$(folder out)" "$(file out/result)" 'D half'
+run --on workshop --results out true
+check "a job that the other machine stopped for its memory exits as it would here" 137 "$status"
+says "and the seat learns why" "workshop: heavy-slot: stopped this job, because it took too much"
+says "and that there are no results" "nothing was brought back"
+holds "and does not hear that the machine was lost" test "${said#*was lost}" = "$said"
+fails "and the checkout has none" test -e out
 large=$(printf '%01000000d' 0)
 answers 'C 0' 'sleep 4' "$(folder out)" "$(file out/large)" "D $large" "D $large" "D $large" E
 began=$SECONDS

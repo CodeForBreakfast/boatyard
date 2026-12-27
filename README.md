@@ -106,6 +106,30 @@ The first command prints the heavy jobs that still run, which are left to finish
 
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 
+### Holding heavy jobs to their memory
+
+A heavy job that takes more memory than it asked for is stopped. On Linux the kernel does that, through systemd, and no account needs sudo for it. The host needs these:
+
+- **systemd 253 or later,** with cgroup v2, which current distributions use.
+- **A systemd user manager for each account that runs heavy jobs.** Logging in starts one, over ssh too. It ends at the last logout, and takes the account's heavy jobs with it. So an account whose seats run while nobody is logged in to it needs one that stays. As root:
+
+  ```sh
+  loginctl enable-linger seats
+  ```
+
+  On NixOS, set `users.users.seats.linger = true;`.
+- **`vm.panic_on_oom` at 0 or 1.** It is 0 unless you changed it. At 2, the kernel crashes the host where a job reaches its limit, so `heavy-slot` sets no limit.
+
+To check, run this as the account, in the way that its seats run. It says so where the kernel does not hold the job, and why:
+
+```sh
+heavy-slot --memory 0.1 true
+```
+
+Where the kernel can't hold a job, and always on a Mac, `heavy-slot` checks the job's memory every second and stops it then. A job that grows fast can take much more than it asked for before that.
+
+The limit does not hold builds that the Nix daemon runs, because they are not the job's own processes.
+
 ### Sharing the slots between accounts
 
 Each account on a host has slots of its own until you set the host up to share them. You need this only where more than one account runs heavy jobs, and it works on Linux. As root, make a group for those accounts and one folder:
@@ -164,7 +188,8 @@ A machine that takes jobs from another needs these:
 - **Linux, and [bubblewrap](https://github.com/containers/bubblewrap)** able to make a sandbox without root. A Mac takes no jobs from another machine.
 - **An account for the jobs,** with no credentials and no sudo. Jobs from every project share it, and the sandbox keeps them apart. Let it into the machine's shared slots, as above.
 - **A login to that account** that needs nobody to type anything, from an ssh key of its own.
-- **`heavy-job` on the path** of a command that ssh runs, at the same revision as at home. The package brings everything it runs.
+- **`heavy-job` on the path** of a command that ssh runs, at the same revision as at home. The package brings everything it runs except systemd.
+- **What it takes to hold the jobs to their memory,** as above. The login over ssh starts the account's user manager where the machine's sshd uses PAM. Run the check there with `ssh workshop-jobs heavy-slot --memory 0.1 true`.
 
 A project's jobs can leave their files on that machine for the next one, with `heavy-job --keep`. They are in the account's `~/.local/state/boatyard/heavy-job`, or under `XDG_STATE_HOME` where that is set, in folders whose names start with `kept-`. Each is deleted once no job has used it for 7 days, and the ones unused longest go sooner while less than a tenth of the disk is free. The machine checks whenever another machine sends it a job. `heavy-job --delete-kept`, run in a checkout of the project, deletes all of that project's.
 

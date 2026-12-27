@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# heavy-slot, holding real jobs to the memory they asked for. Its jobs take up
+# to 1.5 GiB. See docs/design.md, "Heavy-job slots".
+#
+#   HELD_BY   kernel or watch: fail unless that is what holds the jobs
+#
+# Run it with heavy-slot on the path. It keeps its slots in a throwaway home.
+#
+# Needs: bash, coreutils or macOS's own tools, perl, heavy-slot.
+set -uo pipefail
+
+work=$(mktemp -d)
+failures=0
+unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB
+export HOME="$work/home"
+export HEAVY_SLOT_SHARED="$work/not-shared"
+export HEAVY_SLOT_HOST_MEMORY="$work/host-memory"
+mkdir -p "$HOME"
+echo 64 60 > "$work/host-memory"
+
+end_every_job() {
+  local pid
+  for pid in "$work"/*.pid; do
+    [ -e "$pid" ] && kill -9 "$(cat "$pid")" 2>/dev/null
+  done
+}
+trap 'end_every_job; rm -rf "$work"' EXIT
+
+holds() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then echo "ok: $what"; else echo "FAIL: $what"; failures=$((failures + 1)); fi
+}
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1: wanted '$2', got '$3'"; failures=$((failures + 1)); fi
+}
+soon() { # <what> <command>...
+  local what=$1 tries=0
+  shift
+  until "$@" || [ "$tries" -gt 150 ]; do
+    tries=$((tries + 1))
+    sleep 0.2
+  done
+  holds "$what" "$@"
+}
+
+# Takes memory 16 MiB at a time, and notes how much it holds. The kernel could
+# share or compress memory that repeats, so each piece is different.
+cat > "$work/takes" <<'PERL'
+use strict;
+use warnings;
+use Time::HiRes 'sleep';
+my ($name, $most, $pause, $stays) = @ARGV;
+sub note { open my $out, '>', "$name.$_[0].part" or die; print $out $_[1]; close $out; rename "$name.$_[0].part", "$name.$_[0]" }
+note('pid', $$);
+open my $in, '<', '/dev/urandom' or die;
+my @held;
+while (16 * @held < $most) {
+    read $in, my $piece, 16 * 2 ** 20 or die;
+    push @held, $piece;
+    note('held', 16 * @held);
+    sleep $pause;
+}
+note('done', 1);
+sleep $stays;
+PERL
+
+# macOS has no timeout. What matters of it here is that it makes a process
+# group of its own.
+cat > "$work/apart" <<'SH'
+#!/bin/sh
+if command -v timeout >/dev/null; then exec timeout 300 "$@"; fi
+exec perl -e 'setpgrp 0, 0; exec @ARGV' "$@"
+SH
+chmod +x "$work/apart"
+
+takes="perl $work/takes $work"
+held() { cat "$work/$1.held"; }
+is_there() { kill -0 "$(cat "$work/$1.pid")" 2>/dev/null; }
+is_gone() { ! is_there "$1"; }
+runs() { [ -e "$work/$1.pid" ]; }
+
+run() { # <name> <script> [<heavy-slot's options>...]
+  local name=$1 script=$2
+  shift 2
+  heavy-slot "$@" sh -c "$script" 2>"$work/$name.said"
+  status=$?
+  said=$(grep -v 'the kernel does not hold' "$work/$name.said")
+}
+stopped() { # <what> <name> <reason>
+  check "$1 is stopped" 137 "$status"
+  holds "and its seat reads why" grep -q "stopped this job, because .* $3" <<<"$said"
+  holds "and how to ask for more" grep -q -e '--memory <GiB>' <<<"$said"
+  soon "and nothing of it is left" is_gone "$2"
+}
+
+echo "# what holds a job to its memory"
+heavy-slot true 2>"$work/plain.said"
+if grep -q 'the kernel does not hold' "$work/plain.said" || [ "$(uname)" = Darwin ]; then by=watch; else by=kernel; fi
+cat "$work/plain.said"
+check "it is held by the ${HELD_BY:-$by}" "${HELD_BY:-$by}" "$by"
+
+echo "# a job whose child takes more than the job asked for, beside another job"
+heavy-slot --memory 0.25 sh -c "$takes/beside 64 0 0; until [ -e $work/finish ]; do sleep 0.2; done; echo finished" \
+  >"$work/beside.out" 2>/dev/null &
+beside=$!
+soon "a job runs" runs beside
+run over "$work/apart $takes/over 1536 0.1 0; echo ran on" --memory 0.25
+stopped "a job over its need" over "0.25 GiB it asked for"
+echo "$said"
+echo "it asked for 256 MiB, and its child held $(held over) MiB"
+holds "before its child has all that it wanted" test ! -e "$work/over.done"
+touch "$work/finish"
+wait "$beside"
+check "the job beside it ends well" 0 "$?"
+check "and has run to its end" finished "$(cat "$work/beside.out")"
+
+echo "# a job that names no need"
+echo 0.5 0.5 > "$work/host-memory"
+run unstated "$takes/unstated 1536 0.1 0; echo ran on"
+stopped "it" unstated "0.25 GiB that a job may take where it does not say"
+echo 64 60 > "$work/host-memory"
+
+echo "# processes that are each within the job's need, and together over it"
+run several "$takes/first 192 0.05 60 & $takes/second 192 0.05 60 & wait; echo ran on" --memory 0.25
+stopped "the job" first "0.25 GiB it asked for"
+soon "with every one of them" is_gone second
+
+echo "# a process that has left its group and lost its parent"
+run orphan "$work/apart sh -c 'sleep 4; $takes/orphan 1536 0.1 0 & sleep 3' ; sleep 60; echo ran on" --memory 0.25
+stopped "the job" orphan "0.25 GiB it asked for"
+
+echo "# a process that keeps starting others, in a group of its own"
+mkdir "$work/started"
+cat > "$work/starts" <<'PERL'
+setpgrp 0, 0;
+$SIG{CHLD} = 'IGNORE';
+my ($folder, $held) = @ARGV;
+for (1 .. 200) {
+    fork or do { open my $out, '>', "$folder/$$"; close $out; exec 'sleep', 60 };
+    $held = pack('N', 7) x (80 * 2 ** 20) if $_ == 50;
+    select undef, undef, undef, 0.02;
+}
+sleep 60;
+PERL
+none_started_is_left() {
+  local pid
+  for pid in "$work"/started/*; do ! kill -0 "${pid##*/}" 2>/dev/null || return 1; done
+}
+run starts "perl $work/starts $work/started; echo ran on" --memory 0.25
+check "the job is stopped" 137 "$status"
+soon "with every process it started" none_started_is_left
+
+echo "# a job that is ended while it starts"
+statuses=
+for wait in 0.05 0.1 0.15 0.2 0.3; do
+  heavy-slot --memory 0.25 sleep 60 2>>"$work/early.said" &
+  sleep "$wait"
+  kill -TERM $!
+  wait $!
+  statuses="$statuses$? "
+done
+check "it passes on the signal" "143 143 143 143 143 " "$statuses"
+check "and nothing else is said" "" "$(grep -v 'the kernel does not hold' "$work/early.said")"
+
+echo "# a job that keeps to its need"
+# Each child shows its parent's memory as its own, which must count once.
+# shellcheck disable=SC2016 # The dollar signs belong to Perl.
+sharing='open my $in, "<", "/dev/urandom"; my @held; read $in, $held[$_], 2 ** 20 for 0 .. 159;
+  for (1 .. 4) { fork or do { sleep 4; exit } } 1 while wait > 0'
+run sharing "perl -e '$sharing'; exit 7" --memory 0.25
+check "a job whose processes share their memory runs to its end" 7 "$status"
+check "and nothing is said of it" "" "$said"
+run within "$takes/within 320 0 2; exit 7" --memory 0.5
+check "so does one that takes most of its need" 7 "$status"
+run killed "kill -9 \$\$" --memory 0.25
+check "a job that something else kills passes on its status" 137 "$status"
+check "and memory is not given as the reason" "" "$said"
+began=$SECONDS
+run survived "$takes/survivor 16 0 20 & until [ -e $work/survivor.done ]; do sleep 0.1; done; kill -9 \$\$" --memory 0.25
+check "so does one whose first process is killed while another runs on" 137 "$status"
+holds "at once" test $((SECONDS - began)) -lt 10
+
+[ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
+echo "all passed"
