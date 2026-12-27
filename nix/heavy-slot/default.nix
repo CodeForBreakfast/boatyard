@@ -25,7 +25,6 @@ in
   } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     heavy-slot-accounts = import ./accounts-test.nix { inherit pkgs heavySlot; };
     heavy-slot-limit = import ./limit-test.nix { inherit pkgs heavySlot; };
-    heavy-slot-measure = import ./measure.nix { inherit pkgs heavySlot; };
     heavy-slot-two-machines = import ./two-machines.nix { inherit pkgs heavySlot; };
   };
 }
