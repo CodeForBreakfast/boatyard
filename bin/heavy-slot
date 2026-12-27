@@ -1195,8 +1195,10 @@ sub say_stopped_for_memory {
         . '. If it needs more, start it again and ask for more with --memory <GiB>.');
 }
 
-# Something else may have killed the job's first process alone, and the process
-# that writes the verdict then waits for the others.
+# The job's first process may end in any way once the kernel has killed another:
+# systemd sends the rest a SIGTERM meanwhile, or a script reaches its last line.
+# The process that writes the verdict waits for all of them, which can take long
+# where the job was not stopped, so the kernel is asked first.
 sub was_stopped_for_memory {
     my ($verdict, $held_in) = @_;
     if (defined $held_in) {
@@ -1210,9 +1212,11 @@ sub was_stopped_for_memory {
 sub finish {
     my ($job, $pid, $verdict, $held_in) = @_;
     my ($status, $had_terminal) = wait_for_end($pid);
+    if (was_stopped_for_memory($verdict, $held_in)) {
+        say_stopped_for_memory($job);
+        $status = POSIX::SIGKILL();
+    }
     seen($job);
-    say_stopped_for_memory($job)
-        if ($status & 127) == POSIX::SIGKILL() && was_stopped_for_memory($verdict, $held_in);
     locked(\&current_jobs);
     if ($had_terminal && ($status & 127) == POSIX::SIGINT()) {
         # Ctrl-C reached the job alone, and a script around it should end too.
