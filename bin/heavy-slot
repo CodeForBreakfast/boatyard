@@ -7,8 +7,9 @@ use strict;
 use warnings;
 
 use Cwd qw(getcwd);
-use Fcntl qw(LOCK_EX);
+use Fcntl qw(LOCK_EX O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
+use File::Temp ();
 use JSON::PP;
 use POSIX ();
 use Time::HiRes qw(sleep time);
@@ -147,14 +148,18 @@ sub locked {
 
 sub file_of { return "$jobs/$_[0]{id}.json" }
 
+# Under a name that another account could guess, it could plant a link to one of
+# this account's files, and the record would be written there.
 sub save {
     my ($job) = @_;
     my $file = file_of($job);
-    open my $out, '>', "$file.part" or refuse("cannot write $file.part: $!");
+    my $out = eval { File::Temp->new(TEMPLATE => '.recordXXXXXXXXXX', DIR => $jobs, UNLINK => 0) }
+        or refuse("cannot write in $jobs: $!");
+    my $part = $out->filename;
     print $out $json->encode($job);
-    close $out or refuse("cannot write $file.part: $!");
-    chmod 0644, "$file.part" if $is_shared;
-    rename "$file.part", $file or refuse("cannot write $file: $!");
+    chmod 0644, $out if $is_shared;
+    close $out or refuse("cannot write $part: $!");
+    rename $part, $file or refuse("cannot write $file: $!");
 }
 
 # A job's file was last changed when the job was last seen, so that its end is
@@ -187,10 +192,18 @@ sub record_end {
     unlink file_of($job);
 }
 
-# Another account may have written the record, so nothing in it is trusted.
-sub job_in {
+# Another account may have put anything in the folder, so only a plain file is
+# opened, and nothing in it is trusted.
+sub open_record {
     my ($file) = @_;
-    my $job = eval { $json->decode(slurp($file) // '') };
+    sysopen my $in, $file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK or return;
+    return -f $in ? $in : undef;
+}
+
+sub job_in {
+    my ($file, $in) = @_;
+    local $/;
+    my $job = eval { $json->decode(scalar <$in>) };
     return unless ref $job eq 'HASH' && defined $job->{id} && file_of($job) eq $file;
     return unless ref $job->{command} eq 'ARRAY' && ref $job->{process} eq 'HASH';
     return unless ($job->{process}{pid} // '') =~ /^[1-9][0-9]*\z/;
@@ -205,16 +218,16 @@ sub job_in {
 sub current_jobs {
     my @current;
     for my $file (sort glob "'$jobs/*.json'") {
-        next unless -e $file;
-        my $is_own = -o _;
-        my $job = job_in($file);
+        my $in = open_record($file) // next;
+        my $is_own = -o $in;
+        my $job = job_in($file, $in);
         if ($job && is_running($job)) { push @current, $job }
         elsif ($job) { record_end($job) if $is_own }
         elsif ($is_own) {
             print STDERR "heavy-slot: removed $file, which was damaged\n";
             unlink $file;
         }
-        else { say_once("another account's $file is damaged, so its job does not count") }
+        else { say_once('another account\'s ' . on_one_line($file) . ' is damaged, so its job does not count') }
     }
     return @current;
 }
@@ -226,17 +239,19 @@ sub slots {
     return $default_slots;
 }
 
+# Another account's text could otherwise send the reader's terminal commands.
+sub on_one_line { return $_[0] =~ s/[\s[:cntrl:]]+/ /gr }
+
 sub describe {
     my ($job, @current) = @_;
-    my $command = join ' ', @{ $job->{command} };
-    s/[\s[:cntrl:]]+/ /g for $command, my $cwd = $job->{cwd};
     my ($doing, $since) = $job->{started} ? ('running', $job->{taken})
         : (grep { $_->{tries_again} || $_->{found_room} } $job, jobs_it_waits_behind($job, @current))
             ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
         : ('waiting', $job->{asked});
     return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
-        $job->{alone} ? ' alone' : '', $command, $cwd;
+        $job->{alone} ? ' alone' : '', on_one_line(join ' ', @{ $job->{command} }),
+        on_one_line($job->{cwd} // '');
 }
 
 # --- Running a job -----------------------------------------------------------

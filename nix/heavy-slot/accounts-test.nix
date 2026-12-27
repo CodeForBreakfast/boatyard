@@ -89,6 +89,12 @@ pkgs.testers.runNixOSTest {
             machine.fail(as_account(account, f"mv {record} {record}.moved"))
             machine.fail(as_account(account, f"echo >> {record}"))
 
+    with subtest("a link or a pipe that one account plants does the other no harm"):
+        machine.succeed(as_account("robin", f"ln -s /home/alex/notes {record_of('alex-second')}.part"))
+        machine.succeed(as_account("robin", f"ln -s /home/alex/notes {shared}/0-link.json"))
+        machine.succeed(as_account("robin", f"mkfifo -m 644 {shared}/0-pipe.json"))
+        machine.succeed(as_account("alex", "timeout 10 heavy-slot --list"))
+
     with subtest("a job killed with all that ran it frees its slot for the other account"):
         machine.succeed("systemctl kill --signal=KILL alex-first")
         starts("robin", "robin-second")
@@ -97,6 +103,7 @@ pkgs.testers.runNixOSTest {
     with subtest("a job killed alone frees its slot for the other account"):
         machine.succeed("kill -9 $(cat /home/robin/robin-first.pid)")
         starts("alex", "alex-second")
+        machine.succeed("grep -x private /home/alex/notes")
 
     with subtest("each account keeps its own history"):
         history = machine.succeed(as_account("alex", "heavy-slot --history"))
