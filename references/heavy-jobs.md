@@ -47,9 +47,11 @@ Some projects' jobs never leave your machine. The settings say which, and `heavy
 heavy-job --keep --memory 6 --results out -- make test
 ```
 
-On another machine, the job then starts with everything that your checkout's last `--keep` job there left in it, such as cargo's `target`. On your own machine `--keep` changes nothing, because the job runs in your checkout.
+On another machine, the job then starts with everything that your checkout's last `--keep` job there left in it, such as cargo's `target`, apart from the results folders it names. On your own machine `--keep` changes nothing, because the job runs in your checkout.
 
-- **Your files are sent each time, as they stand now.** One that you changed is dated by that machine's clock, so a build tool builds it again. One that you deleted, or no longer send, is deleted there too.
+- **Your files are sent each time, as they stand now.** One that you changed gets a new date there, so a build tool builds it again. So does each file that you changed later than that one, in case either was made from the other. One that you deleted, or no longer send, is deleted there too.
+- **A job that changes a file git tracks makes the next one build more.** Your version of the file goes back, and counts as changed.
+- **Each folder you name with `--results` starts with only the files you send,** so an old result never passes for a new one. Don't name the folder a build tool works in, such as `target`, or nothing in it is reused. Have the job copy what you need to a folder of its own.
 - **Only what is inside the checkout is kept.** The home starts empty each time, apart from the packages you send. Where a tool keeps its cache in the home, as Go does, set that cache to a folder in the checkout.
 - **Each worktree keeps its own files,** because many tools write full paths into what they build. So the first job from a new worktree starts afresh.
 - **Two jobs at once don't share the files.** The second starts afresh, and the one that ends last leaves its files for the next.

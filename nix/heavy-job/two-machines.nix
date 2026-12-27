@@ -42,6 +42,27 @@ let
     done
   '';
 
+  # Asks the workshop for a job that keeps its files, and never says to start it.
+  asks_only = pkgs.writeScript "asks-only" ''
+    #!${pkgs.perl}/bin/perl
+    use strict;
+    use warnings;
+    use IPC::Open2;
+    my $pid = open2(my $from, my $to, 'ssh', 'workshop', 'heavy-job --serve');
+    my $id = 'a' x 32;
+    my $request = qq({"version":2,"command":["true"],"memory":0.1,"needs":[],"results":[],"root":"/home/alex/app",)
+        . qq("dir":"","home":"/home/alex","keep":{"project":"$id","checkout":"$id"}});
+    syswrite $to, pack('a1N', 'Q', length $request) . $request;
+    while (1) {
+        read($from, my $head, 5) == 5 or exit 1;
+        my ($letter, $length) = unpack 'a1N', $head;
+        read($from, my $body, $length) if $length;
+        last if $letter eq 'R';
+    }
+    open my $told, '>', '/tmp/told' or die;
+    sleep 1000;
+  '';
+
   # Speaks heavy-job's own messages to the workshop, as no real seat would:
   # it sends a link and then a file through it.
   through_a_link = pkgs.writeScript "through-a-link" ''
@@ -287,9 +308,40 @@ pkgs.testers.runNixOSTest {
         assert "starts afresh" in laptop.succeed("cat /tmp/said")
         assert len(kept_folders()) == 1, kept_folders()
         assert kept("sh build") == ""
-        # Older than what was built from it, as after a checkout or by a slow clock.
-        laptop.succeed(seat("echo changed > src/two && touch -d '1 day ago' src/two && rm src/three"))
+        laptop.succeed(seat("echo changed > src/two && rm src/three"))
         assert kept("sh -c 'sh build; ls src'") == "built changed\none\ntwo\n"
+        # Older than what was built from it, as when it is copied with its date.
+        laptop.succeed(seat("echo older > src/two && touch -d '1 day ago' src/two"))
+        assert "built older" in kept("sh build")
+
+    with subtest("a file made from another is out of date there where it is at the seat, though git tracks both"):
+        # The source comes first by name, and was changed last.
+        laptop.succeed(seat("mkdir api && echo made-from-0 > api/made && sleep 0.1 && echo 1 > api/definition && git add api"))
+        make = "sh -c 'test api/definition -nt api/made && cp api/definition api/made; cat api/made'"
+        assert kept(make) == "1\n"
+        # The seat still sends the one that the last job made again.
+        assert kept(make) == "1\n"
+        laptop.succeed(seat("echo 2 > api/definition"))
+        assert kept(make) == "2\n"
+        laptop.succeed(seat("echo made-from-2 > api/made"))
+        assert kept(make) == "made-from-2\n"
+        laptop.succeed(seat("git rm -rqf api"))
+
+    with subtest("a job's results are its own, and not what an earlier job left in the same folder"):
+        kept("sh -c 'echo old > out/unit'", "--results out")
+        assert result("unit") == "old\n"
+        laptop.succeed(seat("echo newer > out/unit"))
+        kept("sh -c 'echo new > out/lint'", "--results out")
+        assert result("lint") + result("unit") == "new\nnewer\n"
+        laptop.succeed(seat("rm -r out"))
+        kept("true", "--results out")
+        laptop.fail(seat("test -e out/unit || test -e out/lint"))
+
+    with subtest("files that a job made into one file are separate again for the next"):
+        laptop.succeed(seat("echo same > run && echo same > text && chmod +x run && git add run text"))
+        kept("ln -f run text")
+        kept("sh -c 'test -x run && test ! -x text'")
+        laptop.succeed(seat("git rm -qf run text"))
 
     with subtest("a job that does not ask for the kept folder gets a fresh one"):
         output = laptop.succeed(seat("heavy-job --on workshop --memory 0.1 ls 2>/dev/null"))
@@ -305,7 +357,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a link that a job left in the kept folder is not followed when the next one's files are sent"):
         workshop.succeed("su - jobs -c 'mkdir -p target && echo mine > target/one'")
-        kept("sh -c 'rm -r src probe; ln -s /home/jobs/target src; ln -s /home/jobs/target/one probe; ln -s /home/jobs/target out'")
+        kept("sh -c 'rm -r src probe out; ln -s /home/jobs/target src; ln -s /home/jobs/target/one probe; ln -s /home/jobs/target out'")
         kept_folder = f"{folders}/{kept_folders()[0]}"
         workshop.succeed(f"test -L {kept_folder}/files/src && test -L {kept_folder}/files/probe")
         laptop.succeed(seat("rm src/two && rm -rf out"))
@@ -353,6 +405,30 @@ pkgs.testers.runNixOSTest {
         status_of("running")
         assert len(kept_folders()) == 2, kept_folders()
         kept("sh -c 'test ! -e made'")
+
+    with subtest("a job counts as running from before its files are sent, so that it leaves nothing either"):
+        ask("asks-only", "sh -c ${asks_only}")
+        laptop.wait_until_succeeds("test -e /tmp/told", timeout=60)
+        assert workshop.succeed(f"cat {folders}/job-*/project") == "a" * 32
+        laptop.succeed("systemctl stop asks-only")
+        no_folder_is_left()
+
+    with subtest("a job cannot leave a folder that is too deep to delete"):
+        deep = "i=0; while [ $i -lt 1500 ]; do mkdir dddddddd && cd dddddddd || exit 1; i=$((i + 1)); done; mkdir shut; chmod 0 shut"
+        laptop.succeed(seat(f"echo '{deep}' > deep && git add deep"))
+        kept("sh -c 'here=$PWD; (. ./deep) && cd && . $here/deep'")
+        assert kept("sh -c 'ls -A ~'") == "app\n"
+        printed = laptop.succeed(seat("heavy-job --delete-kept 2>&1"))
+        assert printed == "heavy-job: workshop: kept folders deleted: 1\n", printed
+        laptop.succeed(seat("git rm -qf deep"))
+
+    with subtest("no job gets a kept folder whose deletion was cut short"):
+        kept("sh -c 'mkdir many && cd many && seq 60000 | xargs touch'")
+        ask("deleting", "heavy-job --delete-kept")
+        workshop.wait_until_succeeds(f"test $(find {folders} | wc -l) -lt 60000", timeout=60)
+        workshop.execute("pkill -KILL -f 'heavy-job --serv[e]'")
+        status_of("deleting")
+        assert kept("sh -c 'test ! -e many'") == ""
 
     with subtest("a job that is stopped leaves nothing for the next"):
         ask("stopped", "heavy-job --on workshop --memory 0.1 --keep sleep 3456")

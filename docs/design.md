@@ -479,15 +479,17 @@ The jobs of every project share one account there. So the account is no barrier 
 
 A repeated build is slow without the last one's output. So a job started with `--keep` leaves its copy of the checkout for that checkout's next such job.
 
-- **A clone is known by an id that `heavy-job` makes up and keeps in the clone's `.git`.** The path alone would not do, because another project may later be cloned to it and would then see the first one's files.
+- **A clone is known by an id that `heavy-job` makes up and keeps in the clone's `.git`, and each worktree by another in its own git folder.** The path alone would not do, because another project may later be cloned to it and would then see the first one's files. The id of a checkout covers its path too, because one that has moved can't use what was built at the old path.
 - **Each worktree has a folder of its own.** Tools write full paths into what they build, and CMake refuses a build folder that has moved. Sharing one between worktrees would break such builds to save the first build in each worktree.
 - **A job takes the kept folder into its own, and puts it back when it ends.** So two jobs at once never work in one folder, and no lock makes one wait. The second starts afresh.
 - **A job that is stopped leaves nothing.** Its folder goes the way of any that a stopped job leaves. A half-written file is newer than its source, so a build tool would take it for finished.
 - **The files that the seat sends arrive in a fresh folder first.** Nothing that an earlier job left is there, so a link it planted can't lead them astray. They then move into the kept folder, where a link in the way is replaced.
-- **A file that changed takes the time at which it moves in.** Build tools compare a source's time with that of what they built from it. The seat's own time could be earlier than the last build, where the two clocks differ or git brought back an older file, and the tool would then build from stale output. A file with the same content is left alone, so nothing is built again for it.
-- **The folder has a list of what the seat sent last.** A file on it that the seat no longer sends is deleted, and what a job made is not. The home holds no such output, so all that was not sent goes from there.
+- **A file that changed takes the time at which it moves in.** Build tools compare a source's time with that of what they built from it. The seat's own time could be earlier than the last build, where the two clocks differ or git brought back an older file, and the tool would then build from stale output. A file with the same content keeps its date, so nothing is built again for it.
+- **Files that changed keep the seat's order, and so does any file the seat changed after one of them.** git may track both a source and a file made from it, and only the order at the seat says that the second is out of date. The other machine can't tell which files belong together, so it sometimes builds more than it has to. Dates are sent to a fraction of a second, because one command may write both files.
+- **A results folder is emptied of what earlier jobs left.** Otherwise a job that wrote no report would bring back the last one's as its own.
+- **The folder has a list of what the seat sent last.** A file on it that the seat no longer sends is deleted, and what a job made is not. The home holds no such output, so it is made afresh from what was sent.
 - **Every file is sent again each time.** `--keep` saves the building, not the copying.
-- **Age and free disk decide what goes, not a size for each project.** Measuring a folder means reading all of it, and what matters is whether the disk fills. A disk whose free space can't be read counts as full.
+- **Age and free disk decide what goes, not a size for each project.** Measuring a folder means reading all of it, and what matters is whether the disk fills. A folder is renamed before it is deleted, so no job is given one that is half gone. A disk whose free space can't be read counts as full.
 
 **Linux can hold a job to its memory without sudo,** where systemd manages the account's processes. In a trial the limit also held a process that `timeout` had moved out of the job's group. On macOS we know of no kernel limit for a whole job, so something has to watch its memory and stop it.
 

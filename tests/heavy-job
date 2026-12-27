@@ -439,6 +439,16 @@ check "the next job, from any folder in the checkout, names the same" "$kept" "$
 cd "$work/worktree" && run --on workshop --keep true
 check "a worktree is the same project" "${kept% *}" "$(asked_to_keep | cut -d' ' -f1)"
 fails "but another checkout" test "$kept" = "$(asked_to_keep)"
+git worktree add --quiet "$work/again" >/dev/null 2>&1
+cd "$work/again" && run --on workshop --keep true
+removed=$(asked_to_keep)
+cd "$project" || exit 1
+git worktree remove "$work/again"
+git worktree add --quiet "$work/again" >/dev/null 2>&1
+cd "$work/again" && run --on workshop --keep true
+cd "$project" || exit 1
+fails "a new worktree does not get what one removed from the same path kept" test "$removed" = "$(asked_to_keep)"
+git worktree remove "$work/again"
 cd "$work/clone" && run --on workshop --keep true
 cd "$project" || exit 1
 fails "a clone is a project of its own" test "${kept% *}" = "$(asked_to_keep | cut -d' ' -f1)"

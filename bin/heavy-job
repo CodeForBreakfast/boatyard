@@ -223,23 +223,33 @@ sub project {
     return {
         root => realpath($root),
         shared => shared_folder('.'),
+        own => git_folder('.', '--git-dir'),
         dir => (git_line('.', 'rev-parse', '--show-prefix') // '') =~ s{/\z}{}r,
     };
 }
 
 # The same for every worktree of one clone.
-sub shared_folder {
-    my ($folder) = @_;
-    my $shared = git_line($folder, 'rev-parse', '--git-common-dir') // return;
-    return realpath($shared =~ m{^/} ? $shared : "$folder/$shared");
+sub shared_folder { return git_folder($_[0], '--git-common-dir') }
+
+sub git_folder {
+    my ($folder, $which) = @_;
+    my $found = git_line($folder, 'rev-parse', $which) // return;
+    return realpath($found =~ m{^/} ? $found : "$folder/$found");
 }
 
-# Made up for each clone, because another project may later have the same path.
-sub project_id {
-    my ($project) = @_;
-    my $file = id_file($project);
+sub project_id { return id_in($_[0]{shared}) }
+
+# Tools write full paths into what they build, so a checkout that has moved is
+# another one.
+sub checkout_id { return substr sha256_hex(id_in($_[0]{own}) . $_[0]{root}), 0, 32 }
+
+# Made up for each clone and each worktree, because another may later have the
+# same path.
+sub id_in {
+    my ($git_folder) = @_;
+    my $file = id_file($git_folder);
     my $id = eval {
-        locked($project->{shared}, sub {
+        locked($git_folder, sub {
             return slurp($file) if -s $file;
             open my $random, '<:raw', '/dev/urandom' or die "cannot read /dev/urandom: $!\n";
             read($random, my $bytes, 16) == 16 or die "cannot read /dev/urandom\n";
@@ -251,7 +261,7 @@ sub project_id {
     return $id;
 }
 
-sub id_file { return "$_[0]{shared}/heavy-job.id" }
+sub id_file { return "$_[0]/heavy-job.id" }
 
 sub is_id { return defined $_[0] && $_[0] =~ /^[0-9a-f]{32}\z/ }
 
@@ -565,7 +575,7 @@ sub send_tree {
     my $full = "$folder/$path";
     my $left_out = sub { $copy->{left_out}->("$path: $_[0]") };
     lstat $full or return $left_out->("$!");
-    my ($mode, $changed) = (stat _)[2, 9];
+    my ($mode, $changed) = (Time::HiRes::lstat $full)[2, 9];
     my %entry = (base => $base, path => $path);
     if (S_ISLNK($mode)) { return $copy->{tell}->('F', { %entry, link => readlink $full }) }
     if (S_ISDIR($mode)) {
@@ -584,6 +594,12 @@ sub send_tree {
         last unless $read;
         $copy->{tell}->('D', $bytes);
     }
+}
+
+# Build tools tell two files of the same second apart.
+sub date_file {
+    my ($file, $date) = @_;
+    Time::HiRes::d_hires_utime() ? Time::HiRes::utime($date, $date, $file) : utime($date, $date, $file);
 }
 
 # Makes a folder, and each one above it, and goes through no link.
@@ -607,7 +623,7 @@ sub receive_files {
         return unless $out;
         close $out or die "cannot write $entry->{path}: $!\n";
         chmod $entry->{mode} & 0777 | 0600, $file;
-        utime $entry->{changed}, $entry->{changed}, $file;
+        date_file($file, $entry->{changed});
         undef $out;
     };
     while (my $message = $next->()) {
@@ -1011,7 +1027,7 @@ sub run_there {
 # Each machine deletes its own, and needs no slot to do it.
 sub delete_kept {
     my ($project, @machines) = @_;
-    my $id = -e id_file($project) ? project_id($project) : undef;
+    my $id = -e id_file($project->{shared}) ? project_id($project) : undef;
     if (!defined $id) {
         say_so('no job of this project has been started with --keep, so nothing is kept');
         return 0;
@@ -1059,30 +1075,43 @@ sub delete_folder {
     my ($folder) = @_;
     let_in($folder);
     remove_tree($folder, { error => \my $errors });
-    say_so("cannot delete $folder, which a job left") if lstat $folder;
+    return 1 unless lstat $folder;
+    say_so("cannot delete $folder, which a job left");
+    return;
 }
 
-# A job may leave folders that even their owner cannot look into.
+# A job may leave folders that even their owner cannot look into, and nest them
+# deeper than a path can name.
 sub let_in {
     my ($folder) = @_;
-    chmod 0700, $folder;
-    opendir my $listing, $folder or return;
-    my @names = grep { $_ ne '.' && $_ ne '..' } readdir $listing;
-    closedir $listing;
-    for my $path (map { "$folder/$_" } @names) {
-        let_in($path) if lstat $path && -d _;
-    }
+    opendir my $start, '.' or return;
+    let_into($folder);
+    chdir $start or die "cannot go back to the folder heavy-job was in: $!\n";
 }
 
-# Deletes the ones that were left first.
+sub let_into {
+    my ($name) = @_;
+    chmod 0700, $name;
+    chdir $name or return;
+    if (opendir my $listing, '.') {
+        my @names = grep { $_ ne '.' && $_ ne '..' } readdir $listing;
+        closedir $listing;
+        for (@names) { let_into($_) if lstat $_ && -d _ }
+    }
+    chdir '..' or die "cannot leave a folder that a job made: $!\n";
+}
+
+# Deletes the ones that were left first. $prepare is given the new one before
+# anyone else can look for it.
 sub locked_folder {
-    my ($in, $prefix) = @_;
+    my ($in, $prefix, $prepare) = @_;
     return locked($in, sub {
         delete_left_folders($in, $prefix);
         my $folder = File::Temp::tempdir("${prefix}XXXXXXXX", DIR => $in);
         push @at_end, sub { delete_folder($folder) if lstat $folder };
         open my $lock, '<', $folder or die "cannot open $folder: $!\n";
         flock $lock, LOCK_EX or die "cannot lock $folder: $!\n";
+        $prepare->($folder) if $prepare;
         return { path => $folder, lock => $lock };
     });
 }
@@ -1098,21 +1127,29 @@ sub kept_name { return "kept-$_[0]{project}-$_[0]{checkout}" }
 sub mark { return "$_[0]/project" }
 
 sub take_kept {
-    my ($folder, $keep) = @_;
+    my ($folder, $keep, @results) = @_;
     my $kept = "$folder/kept";
-    my $is_there = locked($folders, sub { rename "$folders/" . kept_name($keep), $kept });
-    if ($is_there) { let_in($kept) }
-    else {
+    my $sent_before;
+    if (locked($folders, sub { rename "$folders/" . kept_name($keep), $kept })) {
+        let_in($kept);
+        $sent_before = eval { decode(slurp("$kept/sent") // '') };
+        delete_folder($kept) unless $sent_before;
+    }
+    if (!$sent_before) {
         mkdir $_, 0700 or die "cannot make a folder for the job: $!\n" for $kept, "$kept/files", "$kept/home";
     }
-    my @sent_before = $is_there ? @{ decode(slurp("$kept/sent") // die "cannot read $kept/sent: $!\n") } : ();
     my @sent = paths_in("$folder/files");
-    # The home holds only what the seat sent, whatever an earlier job left there.
-    bring_up_to_date("$folder/home", "$kept/home", paths_in("$kept/home"));
-    bring_up_to_date("$folder/files", "$kept/files", @sent_before);
+    date_files("$folder/$_", "$kept/$_") for qw(files home);
+    # What an earlier job left in these would pass for a package that the seat
+    # sent, or for a result of this job.
+    for my $left ("$kept/home", map { "$kept/files/$_" } grep { !link_in("$kept/files", $_) } @results) {
+        delete_folder($left) or die "cannot empty a folder for the job\n";
+    }
+    rename "$folder/home", "$kept/home" or die "cannot make a folder for the job: $!\n";
+    move_files("$folder/files", "$kept/files", @{ $sent_before // [] });
     put_file("$kept/sent", $json->encode(\@sent));
     mkdir "$kept/tmp", 0700 or die "cannot make a folder for the job: $!\n";
-    return ($kept, $is_there);
+    return ($kept, defined $sent_before);
 }
 
 sub leave_kept {
@@ -1121,7 +1158,7 @@ sub leave_kept {
     return locked($folders, sub {
         return unless -e mark($folder);
         my $place = "$folders/" . kept_name($keep);
-        delete_folder($place) if lstat $place;
+        delete_kept_folder($place) if lstat $place;
         utime undef, undef, "$folder/kept";
         rename "$folder/kept", $place or die "cannot keep the job's files: $!\n";
         return 1;
@@ -1138,11 +1175,34 @@ sub paths_in {
     return sort @paths;
 }
 
-# Moves what is new or changed from one tree into another, and deletes those of
-# the paths in @before that the first tree lacks. A changed file is dated now,
-# by the clock that dated what earlier jobs made, so build tools see that it is
-# newer.
-sub bring_up_to_date {
+# Dates the files that arrived so that build tools build again what needs it. A
+# file that the last job left with the same content keeps the date it has there.
+# Any other is dated now, by the clock that dated what earlier jobs made. So is
+# each file that the seat changed after one of those, because one may have been
+# made from the other, and the seat's order says which is out of date.
+sub date_files {
+    my ($arrived, $kept) = @_;
+    my (%changed, %date);
+    for my $path (paths_in($arrived)) {
+        my ($new, $old) = ("$arrived/$path", "$kept/$path");
+        next unless lstat $new && -f _;
+        $changed{$path} = (Time::HiRes::lstat $new)[9];
+        $date{$path} = (Time::HiRes::lstat $old)[9] if !link_in($kept, parent($path)) && is_same_file($new, $old);
+    }
+    my @in_order = sort { $changed{$a} <=> $changed{$b} } keys %changed;
+    my ($first) = grep { !defined $date{$_} } @in_order;
+    my ($now, $last) = (time);
+    for my $path (@in_order) {
+        $now += 1e-6 if defined $last && $changed{$path} > $last;
+        $last = $changed{$path};
+        my $stays = defined $date{$path} && (!defined $first || $changed{$path} <= $changed{$first});
+        date_file("$arrived/$path", $stays ? $date{$path} : $now);
+    }
+}
+
+# Moves one tree into another, and deletes those of the paths in @before that
+# the first tree lacks.
+sub move_files {
     my ($from, $to, @before) = @_;
     my @paths = paths_in($from);
     my %is_sent = map { $_ => 1 } @paths;
@@ -1154,17 +1214,12 @@ sub bring_up_to_date {
     for my $path (@paths) {
         my ($new, $old) = ("$from/$path", "$to/$path");
         lstat $new or die "cannot read $path: $!\n";
-        my $is_folder = -d _;
-        my $mode = (stat _)[2] & 0777;
-        if ($is_folder) {
+        if (-d _) {
             real_folder_again($to, $path) or die "cannot make $path: $!\n";
+            next;
         }
-        elsif (is_same_file($new, $old)) { chmod $mode, $old }
-        else {
-            delete_folder($old) if lstat $old && -d _;
-            utime undef, undef, $new unless -l $new;
-            rename $new, $old or die "cannot write $path: $!\n";
-        }
+        delete_folder($old) if lstat $old && -d _;
+        rename $new, $old or die "cannot write $path: $!\n";
     }
 }
 
@@ -1186,8 +1241,15 @@ sub kept_folders {
 sub delete_unused_kept {
     my %used = map { $_ => (stat)[9] // 0 } kept_folders();
     for my $kept (sort { $used{$a} <=> $used{$b} } keys %used) {
-        delete_folder($kept) if time - $used{$kept} > $days_kept_unused * 86400 || disk_free() < $least_disk_free;
+        delete_kept_folder($kept) if time - $used{$kept} > $days_kept_unused * 86400 || disk_free() < $least_disk_free;
     }
+}
+
+# Renames it first, so that no job is given one whose deletion was cut short.
+sub delete_kept_folder {
+    my ($kept) = @_;
+    my $going = "$folders/job-" . join '', map { ('a' .. 'z')[rand 26] } 1 .. 8;
+    return delete_folder(rename($kept, $going) ? $going : $kept);
 }
 
 # As a share of the disk that the folders are on. A disk that cannot be read
@@ -1201,14 +1263,14 @@ sub disk_free {
 sub delete_kept_here {
     my ($project) = @_;
     return locked($folders, sub {
-        my @kept = kept_folders($project);
-        delete_folder($_) for @kept;
         opendir my $listing, $folders or die "cannot read $folders: $!\n";
         my @running = grep { (slurp($_) // '') eq $project } map { mark("$folders/$_") } grep { /^job-/ } readdir $listing;
         unlink @running;
-        my $left = grep { lstat } @kept;
+        delete_left_folders($folders, 'job-');
+        my @kept = kept_folders($project);
+        my $left = grep { !delete_kept_folder($_) } @kept;
         die "$left of its kept folders could not be deleted\n" if $left;
-        return 'kept folders deleted: ' . @kept . (@running && ', and jobs still running that will leave none: ' . @running);
+        return 'kept folders deleted: ' . @kept . (@running ? ', and jobs still running that will leave none: ' . @running : '');
     });
 }
 
@@ -1321,28 +1383,28 @@ sub run_for_another_machine {
     # A seat may take its time to read, and the part that ssh started watches
     # for one that has gone.
     my $tell = sub { send_message(\*STDOUT, @_) or exit 1 };
+    my $keep = $request->{keep};
+    die "that is not a project's id\n" if $keep && !(is_id($keep->{project}) && is_id($keep->{checkout}));
+    my $own = locked_folder($folders, 'job-', $keep && sub { put_file(mark($_[0]), $keep->{project}) });
+    my $folder = $own->{path};
+    # The seat may read its files from here on, so the mark has to be there for
+    # whoever deletes what the project keeps.
     $tell->('R');
     my $word = wait_for_message($seat);
     exit 1 unless $word && $word->[0] eq 'G';
 
     eval {
-        my $keep = $request->{keep};
-        !$keep || is_id($keep->{project}) && is_id($keep->{checkout}) or die "that is not a project's id\n";
+        my @needed = grep { $_ ne '' } $request->{dir}, @{ $request->{results} };
+        is_safe_path($_) or die "cannot make $_\n" for @needed;
         locked($folders, \&delete_unused_kept);
-        my $own = locked_folder($folders, 'job-');
-        my $folder = $own->{path};
-        put_file(mark($folder), $keep->{project}) if $keep;
         mkdir "$folder/$_", 0700 or die "cannot make a folder for the job: $!\n" for qw(files home tmp);
         my $end = receive_files(sub { wait_for_message($seat) // exit 1 },
             { files => "$folder/files", home => "$folder/home" },
             sub { return }, sub { die "cannot take $_[0]\n" });
         die "the files did not all come\n" unless $end->[0] eq 'E';
-        my ($place, $is_kept) = $keep ? take_kept($folder, $keep) : ($folder);
+        my ($place, $is_kept) = $keep ? take_kept($folder, $keep, @{ $request->{results} }) : ($folder);
         $tell->('S', 'nothing is kept here from an earlier job, so this one starts afresh') if $keep && !$is_kept;
-        for my $needed ($request->{dir}, @{ $request->{results} }) {
-            next if $needed eq '';
-            is_safe_path($needed) && real_folder_again("$place/files", $needed) or die "cannot make $needed\n";
-        }
+        real_folder_again("$place/files", $_) or die "cannot make $_\n" for @needed;
 
         $tell->('C', run_in_sandbox($settings, $request, $place, $seat, $tell));
         my $copy = { tell => $tell, left_out => sub { $tell->('S', "not brought back, $_[0]") } };
@@ -1560,7 +1622,7 @@ my $request = {
     ($project ? (root => $project->{root}, dir => $project->{dir}) : ()),
     home => realpath($home) // $home,
     ($given{keep} && @elsewhere
-        ? (keep => { project => project_id($project), checkout => substr(sha256_hex($project->{root}), 0, 32) })
+        ? (keep => { project => project_id($project), checkout => checkout_id($project) })
         : ()),
 };
 if (@elsewhere && length $json->encode($request) > $longest_message) {
