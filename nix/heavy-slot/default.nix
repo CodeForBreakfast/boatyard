@@ -1,8 +1,9 @@
 { pkgs }:
 
 let
-  heavySlot = pkgs.runCommand "heavy-slot" { nativeBuildInputs = [ pkgs.perl ]; } ''
+  heavySlot = pkgs.runCommand "heavy-slot" { nativeBuildInputs = [ pkgs.bash pkgs.perl ]; } ''
     install -D ${../../bin/heavy-slot} "$out/bin/heavy-slot"
+    install -D ${../../bin/mac-has-room} "$out/bin/mac-has-room"
     patchShebangs "$out/bin"
   '';
 in
@@ -17,7 +18,7 @@ in
 
     heavy-slot-shellcheck = pkgs.runCommand "heavy-slot-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-      shellcheck ${../../tests/heavy-slot}
+      shellcheck ${../../tests/heavy-slot} ${../../tests/heavy-slot-memory}
       touch $out
     '';
   } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {

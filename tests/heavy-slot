@@ -14,6 +14,7 @@ failures=0
 unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB
 export HOME="$work/home"
 export HEAVY_SLOT_SHARED="$work/not-shared"
+export HEAVY_SLOT_HOST_MEMORY="$work/host-memory"
 config="$HOME/.config/boatyard/heavy-slots"
 mkdir -p "$HOME/.config/boatyard"
 
@@ -24,6 +25,11 @@ end_every_job() {
   done
 }
 trap 'end_every_job; rm -rf "$work"' EXIT
+
+host_has() { # <GiB in all> <GiB available>
+  echo "$1 $2" > "$work/host-memory.part" && mv "$work/host-memory.part" "$work/host-memory"
+}
+host_has 64 60
 
 ok() { echo "ok: $1"; }
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
@@ -325,7 +331,7 @@ soon "a later job waits" waits behind-one
 soon "another later job waits" waits behind-two
 sleep 18
 check "no later job starts, however often the check fails" "" "$(running behind-one || running behind-two && echo started)"
-check "the list says what the lone job waits for" 1 "$(heavy-slot --list | grep -c '^waiting for room on the host [0-9]*s alone: .*/project-lone$')"
+check "the list says what the lone job waits for" 1 "$(heavy-slot --list | grep -c '^waiting for room on the host [0-9]*s alone with 8 GiB: .*/project-lone$')"
 touch "$work/quiet"
 soon "it starts once its check passes" running lone
 check "and it starts before the later jobs" "" "$(running behind-one || running behind-two && echo started)"
@@ -371,7 +377,8 @@ mkdir "$work/impatient"
 sed 's/^my [$]longest_hold = .*/my $longest_hold = 4;/' "$(command -v heavy-slot)" > "$work/impatient/heavy-slot"
 chmod +x "$work/impatient/heavy-slot"
 check "the test shortens how long it holds the slots" 1 "$(grep -c 'longest_hold = 4;' "$work/impatient/heavy-slot")"
-(PATH="$work/impatient:$PATH" && ask hopeless --alone --when "$quiet")
+ask_impatiently() { PATH="$work/impatient:$PATH" ask "$@"; }
+ask_impatiently hopeless --alone --when "$quiet"
 soon "its check fails" said hopeless 'no room'
 ask patient
 soon "a later job waits" waits patient
@@ -426,8 +433,27 @@ soon "and the first starts once it goes on" running eighteen
 finish eighteen
 wait "$(asker seventeen)" "$(asker eighteen)" "$(asker nineteen)"
 
-echo "# records that are damaged, lost or cannot be written"
+echo "# a job that waits a long time for its turn to read the slots"
 state="$HOME/.local/state/boatyard/heavy-slot"
+ask twenty-two
+soon "a job starts" running twenty-two
+ask twenty-three
+soon "a job waits" waits twenty-three
+# shellcheck disable=SC2016 # The dollar signs belong to Perl.
+check "its record still says that it is there" there "$(perl -MFcntl=:flock -MTime::HiRes=time,sleep,stat -e '
+  my $jobs = shift;
+  open my $lock, "<", $jobs or die;
+  flock $lock, LOCK_EX or die;
+  sleep 4;
+  my @ages = map { time - (stat)[9] } glob "$jobs/*.json";
+  print @ages == 2 && !(grep { $_ > 2.5 } @ages) ? "there" : "gone: @ages";
+' "$state/jobs")"
+finish twenty-two
+soon "and it starts in its turn" running twenty-three
+finish twenty-three
+wait "$(asker twenty-two)" "$(asker twenty-three)"
+
+echo "# records that are damaged, lost or cannot be written"
 : > "$state/jobs/0-damaged.json"
 check "a damaged record is reported" 1 "$(heavy-slot true 2>&1 | grep -c 'damaged')"
 check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
@@ -479,7 +505,7 @@ soon "it starts" running wordy
 ask after-wordy
 soon "and keeps its slot, so another job waits" waits after-wordy
 holds "and goes on waiting" stays_waiting after-wordy
-holds "the list shows how its command begins" grep -q "^running [0-9]*s: $work/job $work/wordy 0.*, in .*/project-wordy\$" <(heavy-slot --list)
+holds "the list shows how its command begins" grep -q "^running [0-9]*s with 8 GiB: $work/job $work/wordy 0.*, in .*/project-wordy\$" <(heavy-slot --list)
 finish wordy
 wait "$(asker wordy)"
 soon "the other job starts once it ends" running after-wordy
@@ -614,6 +640,194 @@ wait "$(asker alone-nix)" "$(asker beside)"
 check "nix gets its other arguments unchanged" "run --option a b" \
   "$(heavy-slot "$work/nix-bin/nix" run --option a b)"
 rm "$config"
+
+echo "# memory that is promised to a job which has not taken it yet"
+waits_for_memory() { heavy-slot --list | grep "^waiting for memory .*/project-$1\$" >/dev/null; }
+memory_line() { heavy-slot --list | sed -n 2p; }
+has_left() { # <GiB> <GiB>: what is left for a new job is between the two
+  memory_line | awk -v from="$1" -v to="$2" '{exit !($1 >= from && $1 <= to)}'
+}
+host_has 64 40
+check "an eighth of the host's memory is left out" \
+  "32 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+ask promised --memory 20
+soon "a job starts" running promised
+check "its need is set aside" "12 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+ask squeezed --memory 20
+soon "a second job waits for memory, with a slot free" waits_for_memory squeezed
+holds "and goes on waiting" stays_waiting squeezed
+ask modest --memory 5.5
+soon "a later job that fits goes ahead of it" running modest
+finish modest
+wait "$(asker modest)"
+kill_job promised
+soon "it starts once the first is killed" running squeezed
+finish squeezed
+wait "$(asker promised)" "$(asker squeezed)"
+check "the history has the memory a job asked for" 20 "$(history_of squeezed | jq '.memory_gib')"
+
+echo "# memory that something other than a heavy job uses"
+host_has 64 20
+ask crowded --memory 20
+soon "a job waits for it, though no heavy job runs" waits_for_memory crowded
+host_has 64 40
+soon "and starts once it is free" running crowded
+finish crowded
+wait "$(asker crowded)"
+
+echo "# a host that says it has more available than it has in all"
+host_has 64 72
+check "an eighth of its memory is still left out" \
+  "56 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+ask half --memory 32
+soon "a job starts" running half
+check "and still is once a job has its promise" \
+  "24 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+finish half
+wait "$(asker half)"
+host_has 64 40
+
+echo "# a job that no amount of waiting would give enough memory"
+said_of_giant=$(heavy-slot --memory 57 touch "$work/giant" 2>&1)
+check "it is refused" 2 "$?"
+check "and told what the host can give" 1 "$(echo "$said_of_giant" | grep -c '57 GiB .* 56 GiB')"
+holds "and does not run" test ! -e "$work/giant"
+check "and does not wait" "" "$(heavy-slot --list | grep giant)"
+for wrong in 0 -1 6GiB ""; do
+  heavy-slot --memory "$wrong" true 2>/dev/null
+  check "'$wrong' GiB is a misuse" 2 "$?"
+done
+
+heavy-slot --memory 0.00001 "$work/job" "$work/tiny" &
+soon "a job that needs next to nothing starts" running tiny
+holds "and does not count as one that names no need" has_left 31.9 32
+finish tiny
+wait "$!"
+
+echo "# a job that names no need"
+ask unstated
+soon "it runs" running unstated
+check "and counts as 8 GiB" "24 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+finish unstated
+wait "$(asker unstated)"
+host_has 8 7
+ask unstated-small
+soon "it runs on a small host" running unstated-small
+check "and counts there as half the memory" "2 GiB of memory for a new job now, and never more than 7 GiB" "$(memory_line)"
+finish unstated-small
+wait "$(asker unstated-small)"
+
+echo "# a job that has taken some of its memory"
+cat > "$work/taker" <<'TAKER'
+# Perl keeps a second copy of a string whose length is a constant.
+my $length = 256 * 1024 ** 2;
+my $taken = 'a' x $length;
+my ($name, $copies) = @ARGV or sleep;
+for (1 .. $copies // 0) {
+    next if fork;
+    sleep 1 until -e "$name.finish";
+    exit;
+}
+open my $out, '>', "$name.part" or die;
+print $out getpgrp, "\n";
+close $out;
+rename "$name.part", "$name.pid";
+sleep 1 until -e "$name.finish";
+TAKER
+host_has 4 3
+heavy-slot --memory 1 perl "$work/taker" "$work/taken" &
+soon "a job takes a quarter of a GiB" running taken
+soon "only the rest of its need is still set aside" has_left 1.7 1.8
+finish taken
+wait "$!"
+heavy-slot --memory 1 perl -e 'if (!fork) { setpgrp; exec @ARGV } wait' perl "$work/taker" "$work/moved" &
+soon "a job's child takes memory in a group of its own" running moved
+soon "and that counts as the job's" has_left 1.7 1.8
+finish moved
+wait "$!"
+heavy-slot --memory 1 perl "$work/taker" "$work/copied" 5 &
+soon "a job takes a quarter of a GiB, and then copies itself five times" running copied
+soon "what the copies share with it counts once" has_left 1.7 1.8
+finish copied
+wait "$!"
+ask client --memory 1
+soon "a job starts" running client
+holds "and has taken next to nothing" has_left 1.4 1.5
+if [ "$(uname)" = Linux ]; then
+  # Nix's daemon gives each client a process, which names the client's own after
+  # it. Perl under that name reads the client's id as the script to run.
+  ln -s "$(command -v perl)" "$work/nix-daemon"
+  cp "$work/taker" "$work/$(cat "$work/client.pid")"
+  (cd "$work" && exec -a nix-daemon ./nix-daemon "$(cat client.pid)") &
+  daemon=$!
+  soon "what Nix's daemon takes for the job counts as the job's" has_left 1.7 1.8
+  kill "$daemon"
+  wait "$daemon" 2>/dev/null
+fi
+finish client
+wait "$(asker client)"
+host_has 64 40
+
+echo "# memory and a check of the host"
+echo 2 > "$config"
+ask huge --memory 30 --when "$room"
+soon "a job's check fails" said huge 'no room'
+check "it holds no memory while it waits" "32 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+ask holder --memory 10
+soon "another job starts" running holder
+touch "$work/room"
+soon "the first job then waits for memory" waits_for_memory huge
+ask nimble --memory 10 --when "$room"
+soon "a later job with the same check fits, and does not wait behind it" running nimble
+finish holder
+finish nimble
+soon "the first starts once it fits" running huge
+finish huge
+wait "$(asker huge)" "$(asker holder)" "$(asker nimble)"
+rm "$work/room" "$config"
+ask overtaken --memory 20 --when "[ -e '$work/room' ] || echo 64 20 > '$work/host-memory'"
+soon "a job waits for memory that something took during its check" waits_for_memory overtaken
+holds "and goes on waiting, though the check passed" stays_waiting overtaken
+touch "$work/room"
+host_has 64 40
+soon "it starts once the memory is free" running overtaken
+finish overtaken
+wait "$(asker overtaken)"
+rm "$work/room"
+
+echo "# memory and a Nix build on another machine"
+ask_nix far-off --memory 20
+soon "a Nix job starts" running far-off
+nix_logs far-off "$(realises 1)" "$(builds 2 far ssh-ng://builder)"
+soon "it holds no slot" is_elsewhere far-off
+check "but keeps its memory, because the build may come home" \
+  "12 GiB of memory for a new job now, and never more than 56 GiB" "$(memory_line)"
+finish far-off
+wait "$(asker far-off)"
+
+echo "# a job that must run alone, on a host without the memory for it"
+host_has 64 20
+ask large-lone --alone --memory 20
+soon "it waits for memory" waits_for_memory large-lone
+ask small-later --memory 1
+holds "a later job does not start, though it fits" stays_waiting small-later
+host_has 64 40
+soon "it starts once the memory is free" running large-lone
+finish large-lone
+soon "and then the later job" running small-later
+finish small-later
+wait "$(asker large-lone)" "$(asker small-later)"
+host_has 64 20
+ask_impatiently starved-lone --alone --memory 20
+soon "another waits for memory" waits_for_memory starved-lone
+ask patient-later --memory 1
+soon "a later job starts once that one has held the slots for long enough" running patient-later
+finish patient-later
+host_has 64 40
+soon "and the lone job once it has the memory" running starved-lone
+finish starved-lone
+wait "$(asker patient-later)" "$(asker starved-lone)"
+soon "nothing holds a slot" nobody_holds
 
 echo "# a booked quiet time"
 in_seconds() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + shift))' -- "$1"; }

@@ -7,6 +7,7 @@ pkgs.testers.runNixOSTest {
   name = "heavy-slot-accounts";
 
   nodes.machine = {
+    virtualisation.memorySize = 2048;
     users.users = {
       alex.isNormalUser = true;
       robin.isNormalUser = true;
@@ -36,12 +37,12 @@ pkgs.testers.runNixOSTest {
         return f"su - {account} -c '{command}'"
 
 
-    def ask(account, name, options=""):
+    def ask(account, name, options="", memory=0.01):
         # The narrowest umask, so that a record is not readable by luck.
         machine.succeed(
             f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} "
             "--property=UMask=0077 --setenv=PATH=/run/current-system/sw/bin "
-            f"/run/current-system/sw/bin/heavy-slot {options} job {name}"
+            f"/run/current-system/sw/bin/heavy-slot --memory {memory} {options} job {name}"
         )
 
 
@@ -49,11 +50,11 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds(f"test -s /home/{account}/{name}.pid", timeout=30)
 
 
-    def waits(account, name):
+    def waits(account, name, state="waiting"):
         for reader in ["alex", "robin"]:
             machine.wait_until_succeeds(
                 as_account(reader, "heavy-slot --list")
-                + f" | grep '^waiting .*: job {name}, in /home/{account}$'",
+                + f" | grep '^{state} .*: job {name}, in /home/{account}$'",
                 timeout=30,
             )
         machine.sleep(3)
@@ -118,6 +119,30 @@ pkgs.testers.runNixOSTest {
             machine.succeed(as_account(account, "mkdir -p .config/boatyard && echo 9 > .config/boatyard/heavy-slots"))
             machine.succeed(as_account(account, "heavy-slot --list") + " | grep '^3 slots$'")
 
+    with subtest("a job waits for memory that the other account's job was promised and has not used"):
+        machine.succeed("systemctl kill --signal=KILL alex-second robin-second")
+        listed = as_account("alex", "heavy-slot --list")
+        machine.wait_until_fails(f"{listed} | grep running", timeout=30)
+        free = float(machine.succeed(f"{listed} | sed -n 2p").split()[0])
+        most_of_it = f"{free * 0.7:.2f}"
+        ask("alex", "alex-large", memory=most_of_it)
+        starts("alex", "alex-large")
+        ask("robin", "robin-large", memory=most_of_it)
+        waits("robin", "robin-large", "waiting for memory")
+        print(machine.succeed(listed))
+        machine.succeed("kill -9 $(cat /home/alex/alex-large.pid)")
+        starts("robin", "robin-large")
+        machine.succeed("kill -9 $(cat /home/robin/robin-large.pid)")
+
+    with subtest("a job too big for the machine is refused, and one that names no need runs"):
+        status, said = machine.execute(as_account("alex", "heavy-slot --memory 2 touch ran 2>&1"))
+        assert status == 2 and "this job needs 2 GiB" in said, said
+        machine.fail("test -e /home/alex/ran")
+        machine.succeed(as_account("alex", "timeout 30 heavy-slot true"))
+
+    with subtest("one account's jobs are promised this machine's own memory"):
+        print(machine.succeed("runuser -u visitor -- ${pkgs.bash}/bin/bash ${../../tests/heavy-slot-memory}"))
+
     with subtest("a record that one account damages does not stop the other"):
         damaged = f"{shared}/0-damaged.json"
         machine.succeed(as_account("robin", f"echo {{}} > {damaged} && chmod 644 {damaged}"))
@@ -142,8 +167,8 @@ pkgs.testers.runNixOSTest {
             assert "done" in said and f"{huge} is damaged" in said, said
             machine.succeed(as_account("robin", "heavy-slot true"))
             machine.fail(f"test -e {huge}")
+
     with subtest("a quiet time that one account books holds back the other"):
-        machine.succeed("kill -9 $(cat /home/robin/robin-second.pid)")
         booked = machine.succeed(as_account("alex", "heavy-slot --book now 1h timing-runs")).strip()
         for reader in ["alex", "robin", "root"]:
             bookings = machine.succeed(as_account(reader, "heavy-slot --bookings")).splitlines()
