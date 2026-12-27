@@ -269,6 +269,20 @@ pkgs.testers.runNixOSTest {
         workshop.wait_until_fails("su - jobs -c 'heavy-slot --list' | grep 'sleep 2222'", timeout=30)
         workshop.succeed("pkill -xf 'sleep 8888'")
 
+    with subtest("a job that takes more memory than it asked for is stopped there, and the one beside it is not"):
+        ask("beside", "heavy-job --on workshop --memory 0.1 sh -c 'until [ -e finish ]; do sleep 1; done'")
+        workshop.wait_until_succeeds("su - jobs -c 'heavy-slot --list' | grep '^running .*finish'", timeout=60)
+        status, printed = laptop.execute(seat(
+            "heavy-job --on workshop --memory 0.3 --results out sh -c "
+            "'timeout 100 sh -c \"yes | head -c 2G | tail -n 1000000000\" | wc -c; echo ran on' 2>&1"
+        ))
+        assert status == 137, f"{status} {printed}"
+        assert "workshop: heavy-slot: stopped this job, because it took more memory than the 0.3 GiB" in printed, printed
+        assert "ran on" not in printed and "lost" not in printed and "does not hold" not in printed, printed
+        assert int(workshop.succeed(f"ls -d {folders}/job-* | wc -l")) == 1
+        workshop.succeed(f"touch $(ls -d {folders}/job-*)/files/finish")
+        assert status_of("beside") == 0, said("beside")
+
     with subtest("a machine that is too small for a job refuses it"):
         status, printed = laptop.execute(seat("heavy-job --on workshop --memory 100 true 2>&1"))
         assert status == 125 and "never gives a heavy job more than" in printed, printed

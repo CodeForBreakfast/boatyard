@@ -20,8 +20,6 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
-    import shlex
-
     home = "/home/seats"
 
 
