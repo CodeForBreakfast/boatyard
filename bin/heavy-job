@@ -1127,7 +1127,7 @@ sub serve {
     $never->($last || 'its heavy-slot ended before the job had a slot') unless $has_job;
     # The job may have been stopped halfway through a message, so the seat could
     # not read another one after it.
-    if ($status >> 8 == $stopped_for_memory) {
+    if ($status >> 8 == $stopped_for_memory && $last =~ /stopped this job, because/) {
         print STDERR "$last\n";
         exit $stopped_for_memory;
     }

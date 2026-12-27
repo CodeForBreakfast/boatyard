@@ -91,7 +91,7 @@ stopped() { # <what> <name> <reason>
   check "$1 is stopped" 137 "$status"
   holds "and its seat reads why" grep -q "stopped this job, because .* $3" <<<"$said"
   holds "and how to ask for more" grep -q -e '--memory <GiB>' <<<"$said"
-  holds "and nothing of it is left" is_gone "$2"
+  soon "and nothing of it is left" is_gone "$2"
 }
 
 echo "# what holds a job to its memory"
@@ -124,11 +124,44 @@ echo 64 60 > "$work/host-memory"
 echo "# processes that are each within the job's need, and together over it"
 run several "$takes/first 192 0.05 60 & $takes/second 192 0.05 60 & wait; echo ran on" --memory 0.25
 stopped "the job" first "0.25 GiB it asked for"
-holds "with every one of them" is_gone second
+soon "with every one of them" is_gone second
 
 echo "# a process that has left its group and lost its parent"
 run orphan "$work/apart sh -c 'sleep 4; $takes/orphan 1536 0.1 0 & sleep 3' ; sleep 60; echo ran on" --memory 0.25
 stopped "the job" orphan "0.25 GiB it asked for"
+
+echo "# a process that keeps starting others, in a group of its own"
+mkdir "$work/started"
+cat > "$work/starts" <<'PERL'
+setpgrp 0, 0;
+$SIG{CHLD} = 'IGNORE';
+my ($folder, $held) = @ARGV;
+for (1 .. 200) {
+    fork or do { open my $out, '>', "$folder/$$"; close $out; exec 'sleep', 60 };
+    $held = pack('N', 7) x (80 * 2 ** 20) if $_ == 50;
+    select undef, undef, undef, 0.02;
+}
+sleep 60;
+PERL
+none_started_is_left() {
+  local pid
+  for pid in "$work"/started/*; do ! kill -0 "${pid##*/}" 2>/dev/null || return 1; done
+}
+run starts "perl $work/starts $work/started; echo ran on" --memory 0.25
+check "the job is stopped" 137 "$status"
+soon "with every process it started" none_started_is_left
+
+echo "# a job that is ended while it starts"
+statuses=
+for wait in 0.05 0.1 0.15 0.2 0.3; do
+  heavy-slot --memory 0.25 sleep 60 2>>"$work/early.said" &
+  sleep "$wait"
+  kill -TERM $!
+  wait $!
+  statuses="$statuses$? "
+done
+check "it passes on the signal" "143 143 143 143 143 " "$statuses"
+check "and nothing else is said" "" "$(grep -v 'the kernel does not hold' "$work/early.said")"
 
 echo "# a job that keeps to its need"
 # Each child shows its parent's memory as its own, which must count once.

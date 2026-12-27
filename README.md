@@ -111,7 +111,7 @@ Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`,
 A heavy job that takes more memory than it asked for is stopped. On Linux the kernel does that, through systemd, and no account needs sudo for it. The host needs these:
 
 - **systemd 253 or later,** with cgroup v2, which current distributions use.
-- **A systemd user manager for each account that runs heavy jobs.** Logging in starts one, over ssh too, and it ends at the last logout. An account that nobody logs in to, such as one whose seats run in a system service, needs one that stays. As root:
+- **A systemd user manager for each account that runs heavy jobs.** Logging in starts one, over ssh too. It ends at the last logout, and takes the account's heavy jobs with it. So an account whose seats run while nobody is logged in to it needs one that stays. As root:
 
   ```sh
   loginctl enable-linger seats

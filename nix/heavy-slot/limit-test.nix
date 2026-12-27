@@ -77,17 +77,18 @@ pkgs.testers.runNixOSTest {
         swapped = int(machine.succeed("awk '$1 == \"pswpout\" {print $2}' /proc/vmstat")) - before
         assert swapped < 2560, f"{swapped} pages went to swap"
 
-    with subtest("the kernel ends a job for another reason, and the seat is not told that it passed its need"):
+    with subtest("the kernel ends a job because the host has no memory, and the seat is not told that it passed its need"):
+        # Files fill the job up to its limit, and the kernel then picks the job first.
         machine.succeed(as_service(
-            "seats", "lowered", "heavy-slot --memory 1 sh -c 'echo $$ > lowered.pid; sleep 5; exec tail /dev/zero'",
-            f"--property=StandardError=file:{home}/lowered.said", "--remain-after-exit",
+            "seats", "picked", "heavy-slot --memory 0.1 sh -c "
+            "'head -c 300M /dev/zero > picked.file; echo 1000 > /proc/self/oom_score_adj; echo $$ > picked.pid; sleep 1000'",
+            f"--property=StandardError=file:{home}/picked.said", "--remain-after-exit",
         ))
-        machine.wait_until_succeeds(f"test -s {home}/lowered.pid")
-        group = machine.succeed(f"cut -d: -f3 /proc/$(cat {home}/lowered.pid)/cgroup").strip()
-        machine.succeed(f"echo 50M > /sys/fs/cgroup{group}/memory.max")
-        machine.wait_until_succeeds("systemctl show -P SubState lowered | grep -E 'exited|failed'", timeout=60)
-        assert machine.succeed("systemctl show -P ExecMainStatus lowered").strip() == "137"
-        assert machine.succeed(f"cat {home}/lowered.said") == ""
+        machine.wait_until_succeeds(f"test -s {home}/picked.pid")
+        machine.succeed("echo f > /proc/sysrq-trigger")
+        machine.wait_until_succeeds("systemctl show -P SubState picked | grep -E 'exited|failed'", timeout=60)
+        assert machine.succeed("systemctl show -P ExecMainStatus picked").strip() == "137"
+        assert machine.succeed(f"cat {home}/picked.said") == ""
 
     with subtest("a job ends with the service that its seat runs in"):
         machine.succeed(
@@ -98,6 +99,15 @@ pkgs.testers.runNixOSTest {
         assert len(scopes("seats")) == 1, scopes("seats")
         machine.succeed("systemctl --user --machine=seats@ stop seat")
         machine.wait_until_fails("pgrep -xf 'sleep 1234'", timeout=30)
+
+    with subtest("a job runs on where its service leaves what it started, and does not start the service again"):
+        machine.succeed(
+            "systemd-run --user --machine=seats@ --unit=launcher --property=KillMode=process "
+            "--setenv=PATH=/run/current-system/sw/bin --expand-environment=no "
+            "sh -c 'echo ran >> launched; (sleep 2; heavy-slot --memory 0.1 sh -c \"sleep 3; echo finished > left\") & sleep 1'"
+        )
+        machine.wait_until_succeeds(f"test -s {home}/left", timeout=60)
+        assert machine.succeed(f"cat {home}/launched") == "ran\n"
 
     with subtest("an account with nothing set up is told so, and its jobs are watched instead"):
         said = suite("visitor", "unprepared", "watch")
