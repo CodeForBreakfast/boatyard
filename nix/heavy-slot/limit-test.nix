@@ -8,7 +8,9 @@ pkgs.testers.runNixOSTest {
 
   nodes.machine = {
     virtualisation.memorySize = 2048;
-    swapDevices = [{ device = "/swap"; size = 2048; }];
+    virtualisation.diskSize = 4096;
+    # A test machine has no swap otherwise.
+    swapDevices = pkgs.lib.mkOverride 0 [{ device = "/swap"; size = 2048; }];
     users.users = {
       alex.isNormalUser = true;
       # No person logs in to this one, as with an account made for seats.
