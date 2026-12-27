@@ -47,6 +47,9 @@ Where the command is nix or one of its older forms, such as nix-build, the job
 holds no slot while Nix builds only on other machines. It counts again as soon
 as Nix builds something here. This needs Nix 2.30 or later.
 
+A Nix build that another machine sends here holds a slot and memory too, for as
+long as it builds. It counts as a job that names no need, and never waits.
+
 --memory says how much memory the job takes at its peak, in GiB, such as 6 or
 0.5. The job starts only where the host has that much available after what it
 has promised to the heavy jobs that already run, and the host keeps it for the
@@ -583,14 +586,15 @@ sub serves_a_machine {
         && !!grep { $_ eq '--stdio' || $_ eq '--serve' } @arguments;
 }
 
-# A connection may only copy files. Nix runs each build as a build user, and its
-# own processes that build as root.
+# A connection may only copy files. Nix's own process runs as root, and starts
+# each build as a build user. Any account can give a process of its own one of
+# Nix's names, so nothing counts beneath a process that root does not own.
 sub is_building {
     my ($server, @processes) = @_;
-    my %builds = map { $_->{pid} => 1 } grep {
+    my %builds = map { $_->{pid} => 1 } grep { $_->{owner}->() == 0 } grep {
         $_->{pid} == $server->{pid} || ($_->{client} // 0) == $server->{pid} || $_->{may_work_for_any}
     } @processes;
-    return !!grep { $builds{ $_->{parent} } && $_->{owner}->() != 0 } @processes;
+    return !!grep { $builds{ $_->{parent} } && $_->{owner}->() > 0 } @processes;
 }
 
 # macOS hides which client a process of Nix's daemon works for. So there, each
@@ -601,7 +605,7 @@ sub mac_processes_with_owners {
         {
             pid => $pid, parent => $parent, owner => sub { $owner },
             serves_a_machine => serves_a_machine($program, @arguments),
-            may_work_for_any => scalar($owner == 0 && ($program // '') =~ m{(?:^|/)nix-daemon\z}),
+            may_work_for_any => ($program // '') =~ m{(?:^|/)nix-daemon\z} ? 1 : 0,
         };
     } `/bin/ps -ax -o pid= -o ppid= -o uid= -o args=`;
 }
@@ -708,7 +712,7 @@ sub linux_processes {
             pid => $pid, parent => $parent, group => $group, start => $start,
             client => $name eq 'nix-daemon' ? client_in($command) : undef,
             serves_a_machine => serves_a_machine(split /\0/, $command),
-            owner => sub { (slurp("$folder/status") // '') =~ /^Uid:\s+\d+\s+(\d+)/m ? $1 : 0 },
+            owner => sub { (slurp("$folder/status") // '') =~ /^Uid:\s+\d+\s+(\d+)/m ? $1 : -1 },
             memory => sub {
                 return 0 if $flags & $only_forked;
                 # Pages that hold a file still count as available.

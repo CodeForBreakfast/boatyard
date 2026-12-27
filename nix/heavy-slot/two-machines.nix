@@ -1,7 +1,8 @@
 { pkgs, heavySlot }:
 
 # Two virtual machines and real Nix. `home` can send a build to `builder`, and
-# each build runs until the test lets it finish.
+# each build runs until the test lets it finish. Heavy jobs on `builder` run as
+# an account that its Nix daemon refuses.
 let
   inherit (pkgs) lib;
 
@@ -31,6 +32,12 @@ let
       near-beside = build "near-beside" "home-only";
       far-shared = build "far-shared" "builder-only";
       near-shared = build "near-shared" "home-only";
+      sent = build "sent" "builder-only";
+      sent-for-memory = build "sent-for-memory" "builder-only";
+      sent-to-root = build "sent-to-root" "root-only";
+      client-killed = build "client-killed" "builder-only";
+      build-killed = build "build-killed" "builder-only";
+      connection-killed = build "connection-killed" "builder-only";
     }
   '';
 
@@ -49,24 +56,33 @@ pkgs.testers.runNixOSTest {
 
   nodes.builder = {
     imports = [ common ];
-    nix.settings.system-features = [ "builder-only" ];
+    virtualisation.memorySize = 2048;
+    nix.settings.system-features = [ "builder-only" "root-only" ];
+    nix.settings.allowed-users = [ "root" "nix-login" ];
+    nix.settings.trusted-users = [ "root" "nix-login" ];
     services.openssh.enable = true;
     users.users.root.openssh.authorizedKeys.keys = [ keys.snakeOilPublicKey ];
+    users.users.nix-login = {
+      isNormalUser = true;
+      openssh.authorizedKeys.keys = [ keys.snakeOilPublicKey ];
+    };
+    users.users.seat.isNormalUser = true;
+    environment.systemPackages = [ heavySlot ];
   };
 
   nodes.home = {
     imports = [ common ];
     nix.settings.system-features = [ "home-only" ];
     nix.distributedBuilds = true;
-    nix.buildMachines = [{
+    nix.buildMachines = map (login: login // {
       hostName = "builder";
-      protocol = "ssh-ng";
-      sshUser = "root";
       sshKey = "/root/key";
       system = pkgs.stdenv.hostPlatform.system;
       maxJobs = 2;
-      supportedFeatures = [ "builder-only" ];
-    }];
+    }) [
+      { protocol = "ssh-ng"; sshUser = "nix-login"; supportedFeatures = [ "builder-only" ]; }
+      { protocol = "ssh"; sshUser = "root"; supportedFeatures = [ "root-only" ]; }
+    ];
     programs.ssh.extraConfig = "StrictHostKeyChecking no";
     environment.systemPackages = [ heavySlot ];
     # Nix's daemon does not trust this user, as it trusts no ordinary one.
@@ -82,8 +98,8 @@ pkgs.testers.runNixOSTest {
     def seat(command):
         return as_account("seat", command)
 
-    def ask(name, command):
-        home.succeed(seat(f"heavy-slot --memory 0.1 {command}") + f" > /tmp/{name}.said 2>&1 &")
+    def ask(name, command, machine=home, memory=0.1):
+        machine.succeed(seat(f"heavy-slot --memory {memory} {command}") + f" > /tmp/{name}.said 2>&1 &")
 
     def nix_build(*names):
         return "nix build --no-link -f ${builds} " + " ".join(names)
@@ -94,13 +110,38 @@ pkgs.testers.runNixOSTest {
     def lists(state):
         return seat("heavy-slot --list") + f" | grep '^{state} .*: nix build'"
 
+    def send(name):
+        home.succeed(seat(nix_build(name)) + f" > /tmp/{name}.log 2>&1 &")
+        builder.wait_for_file(f"/signals/{name}.started", timeout=120)
+        builder.succeed(seat("heavy-slot --list") + " | grep '^building for another machine '")
+
+
+    def waits_at_builder(name, reason, memory=0.1):
+        ask(name, f"touch /tmp/{name}.ran", machine=builder, memory=memory)
+        builder.wait_until_succeeds(
+            seat("heavy-slot --list") + f" | grep '^{reason} [0-9]*s with .*: touch /tmp/{name}.ran'", timeout=30
+        )
+        builder.sleep(3)
+        builder.fail(f"test -e /tmp/{name}.ran")
+
+
+    def starts_at_builder(name):
+        builder.wait_for_file(f"/tmp/{name}.ran", timeout=60)
+        builder.fail(seat("heavy-slot --list") + " | grep '^building for another machine '")
+
+
+    def set_slots_at_builder(count):
+        builder.succeed(seat(f"mkdir -p .config/boatyard && echo {count} > .config/boatyard/heavy-slots"))
+
+
     takes_the_slot = seat("timeout 10 heavy-slot --memory 0.1 true")
 
     start_all()
     home.wait_for_unit("multi-user.target")
     builder.wait_for_unit("sshd.service")
     home.succeed("install -m 600 ${keys.snakeOilPrivateKey} /root/key")
-    home.wait_until_succeeds("ssh -i /root/key root@builder true", timeout=60)
+    for login in ["root", "nix-login"]:
+        home.wait_until_succeeds(f"ssh -i /root/key {login}@builder true", timeout=60)
     home.succeed(seat("mkdir -p .config/boatyard && echo 1 > .config/boatyard/heavy-slots"))
 
     with subtest("a build on the other machine leaves the slot at home free"):
@@ -149,7 +190,42 @@ pkgs.testers.runNixOSTest {
         finish(builder, "far-shared")
         home.wait_until_fails(seat("heavy-slot --list") + " | grep nix", timeout=60)
 
+    set_slots_at_builder(1)
+    asks_the_daemon = "nix store info --store daemon"
+    builder.succeed(as_account("nix-login", asks_the_daemon))
+    builder.fail(seat(asks_the_daemon))
+
+    for build in ["sent", "sent-to-root"]:
+        with subtest(f"a heavy job waits for the slot of a build that came in: {build}"):
+            send(build)
+            waits_at_builder(f"after-{build}", "waiting")
+            finish(builder, build)
+            starts_at_builder(f"after-{build}")
+
+    with subtest("a heavy job waits for the memory of a build that came in, with a slot free"):
+        set_slots_at_builder(2)
+        send("sent-for-memory")
+        waits_at_builder("needs-half", "waiting for memory", memory=1)
+        builder.succeed(takes_the_slot)
+        finish(builder, "sent-for-memory")
+        starts_at_builder("needs-half")
+        set_slots_at_builder(1)
+
+    kills = {
+        "client-killed": lambda: home.succeed("pkill -KILL -u seat -f client-killed"),
+        "build-killed": lambda: builder.succeed("pkill -KILL -G nixbld"),
+        "connection-killed": lambda: builder.succeed("pkill -KILL -u nix-login -f -- --stdio"),
+    }
+    for build, kill in kills.items():
+        with subtest(f"a heavy job starts once the build is gone: {build}"):
+            send(build)
+            waits_at_builder(f"after-{build}", "waiting")
+            kill()
+            starts_at_builder(f"after-{build}")
+            builder.fail("pgrep -G nixbld")
+
     print(home.succeed("tail -n +1 /tmp/*.said"))
+    print(builder.succeed("tail -n +1 /tmp/*.said"))
     home.fail("grep -i error /tmp/*.said")
   '';
 }

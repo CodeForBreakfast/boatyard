@@ -19,7 +19,8 @@ in
 
     heavy-slot-shellcheck = pkgs.runCommand "heavy-slot-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-      shellcheck ${../../tests/heavy-slot} ${../../tests/heavy-slot-memory} ${../../tests/heavy-slot-limit}
+      shellcheck ${../../tests/heavy-slot} ${../../tests/heavy-slot-memory} ${../../tests/heavy-slot-limit} \
+        ${../../tests/heavy-slot-sent-build}
       touch $out
     '';
   } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
