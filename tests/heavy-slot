@@ -646,8 +646,9 @@ check "nix gets its other arguments unchanged" "run --option a b" \
 rm "$config"
 
 echo "# a process that passes for a Nix build from another machine"
-ln -s "$(command -v bash)" "$work/nix-daemon"
-"$work/nix-daemon" -c 'sleep 5; :' --stdio &
+mkdir "$work/forged"
+ln -s "$(command -v bash)" "$work/forged/nix-daemon"
+"$work/forged/nix-daemon" -c 'sleep 5; :' --stdio &
 echo $! > "$work/forged.asker"
 sleep 1
 check "it does not count, because nothing builds beneath it" 0 "$(heavy-slot --list | grep -c '^building for another machine')"
