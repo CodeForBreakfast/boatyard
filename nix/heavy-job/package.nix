@@ -1,6 +1,6 @@
 # heavy-job with the heavy-slot it asks, and what the two of them run. An
 # account that takes jobs from another machine needs only this.
-{ lib, stdenvNoCC, makeWrapper, bubblewrap, gawk, git, openssh, perl, procps }:
+{ lib, stdenvNoCC, makeWrapper, bubblewrap, coreutils, gawk, git, openssh, perl, procps }:
 
 stdenvNoCC.mkDerivation {
   name = "heavy-job";
@@ -19,7 +19,7 @@ stdenvNoCC.mkDerivation {
     install -Dm755 -t $out/libexec heavy-job heavy-slot mac-has-room
     for command in heavy-job heavy-slot; do
       makeWrapper $out/libexec/$command $out/bin/$command --suffix PATH : ${lib.makeBinPath
-        ([ git ] ++ lib.optionals stdenvNoCC.hostPlatform.isLinux [ bubblewrap gawk openssh procps ])}
+        ([ git ] ++ lib.optionals stdenvNoCC.hostPlatform.isLinux [ bubblewrap coreutils gawk openssh procps ])}
     done
   '';
 
