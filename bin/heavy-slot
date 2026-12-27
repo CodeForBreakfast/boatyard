@@ -2,7 +2,8 @@
 # heavy-slot: runs a heavy job in one of the few slots that every seat on the
 # host shares. See docs/design.md, "Heavy-job slots".
 #
-# Needs: perl, and on macOS its own ps.
+# Needs: perl, and on macOS mac-has-room beside it and macOS's own ps, sysctl
+# and top.
 use strict;
 use warnings;
 
@@ -10,12 +11,15 @@ use Cwd qw(getcwd);
 use Fcntl qw(LOCK_EX O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
+use FindBin ();
 use JSON::PP;
+use List::Util qw(max min sum0);
 use POSIX ();
 use Time::HiRes qw(sleep time);
 
 my $usage = <<'USAGE';
-usage: heavy-slot [--alone] [--when <test>] [--] <command> [<argument>...]
+usage: heavy-slot [--memory <GiB>] [--alone] [--when <test>] [--]
+                  <command> [<argument>...]
        heavy-slot --list
        heavy-slot --history
 
@@ -31,6 +35,14 @@ Where the command is nix or one of its older forms, such as nix-build, the job
 holds no slot while Nix builds only on other machines. It counts again as soon
 as Nix builds something here. This needs Nix 2.30 or later.
 
+--memory says how much memory the job takes at its peak, in GiB, such as 6 or
+0.5. The job starts only where the host has that much available after what it
+has promised to the heavy jobs that already run, and the host keeps it for the
+job until the job ends. An eighth of the host's memory is never promised. A job
+that needs more than the rest is refused. One that names no need counts as 8
+GiB, or as half the host's memory where that is less. While a job waits for
+memory, later jobs that fit may go ahead of it.
+
 --when runs a shell test once the job has a slot, and starts the job where it
 passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
 and tries again a little later. Any higher status stops the job, because
@@ -41,13 +53,14 @@ it. One with another test lets the earlier jobs test the host again when its
 own test passes, and goes ahead where theirs fail and its own passes again.
 --alone waits until no other heavy job runs, here or as a Nix build on another
 machine, and lets none start beside it.
-Later jobs wait behind it. Where its --when test exits 1, it keeps the slots
-empty and tries again at once, for up to 5 minutes. Then it lets later jobs go
-ahead for 15 seconds, waits for the slots to empty again, and has another 5
-minutes.
+Later jobs wait behind it. Where the host lacks the memory for it, or its
+--when test exits 1, it keeps the slots empty and tries again at once, for up
+to 5 minutes. Then it lets later jobs go ahead for 15 seconds, waits for the
+slots to empty again, and has another 5 minutes.
 
---list prints the jobs that run and wait now. --history prints a line of JSON
-for each job that has ended, with how long it waited and held its slot.
+--list prints the jobs that run and wait now, and the memory that a new job
+could have. --history prints a line of JSON for each job that has ended, with
+how long it waited and held its slot.
 
 A host has two slots. To change that, write the number to
 ~/.config/boatyard/heavy-slots. It takes effect at once. Where the host's
@@ -56,6 +69,8 @@ USAGE
 
 my $default_slots = 2;
 my $longest_hold = 5 * 60;
+my $never_promised = 1 / 8;
+my $most_assumed_gib = 8;
 my $home = $ENV{HOME} || (getpwuid $<)[7];
 my $state = ($ENV{XDG_STATE_HOME} || "$home/.local/state") . '/boatyard/heavy-slot';
 
@@ -187,6 +202,7 @@ sub record_end {
     my %line = (
         (map { $_ => $job->{$_} } qw(command cwd berth session)),
         alone => $job->{alone} ? JSON::PP::true : JSON::PP::false,
+        memory_gib => $job->{memory_gib},
         (map { $_ => $job->{$_} && stamp($job->{$_}) } qw(asked taken started)),
         ended => stamp($ended),
         waited_seconds => seconds(($job->{taken} // $ended) - $job->{asked}),
@@ -303,6 +319,116 @@ sub comes_home {
     $job->{away_seconds} += $when - $since;
 }
 
+# --- Memory ------------------------------------------------------------------
+
+# Every amount is in GiB.
+
+# Only a test names this file, which holds a host's total and available memory.
+my $stand_in = $ENV{HEAVY_SLOT_HOST_MEMORY};
+
+sub total_memory {
+    our $total //= measured('total memory', $stand_in ? (split ' ', slurp($stand_in))[0]
+        : $^O eq 'linux' ? from_meminfo('MemTotal')
+        : `/usr/sbin/sysctl -n hw.memsize` =~ /^(\d+)$/ ? $1 / 1024 ** 3 : undef);
+    return $total;
+}
+
+sub available_memory {
+    return measured('available memory', $stand_in ? (split ' ', slurp($stand_in))[1]
+        : $^O eq 'linux' ? from_meminfo('MemAvailable')
+        : scalar `\Q$FindBin::RealBin\E/mac-has-room --memory`);
+}
+
+sub from_meminfo {
+    my ($name) = @_;
+    return (slurp('/proc/meminfo') // '') =~ /^$name:\s+(\d+) kB$/m ? $1 / 1024 ** 2 : undef;
+}
+
+sub measured {
+    my ($what, $amount) = @_;
+    return $amount if ($amount // '') =~ /^[0-9.]+(?:e-?[0-9]+)?$/;
+    refuse("cannot read this host's $what");
+}
+
+sub most_promised { return total_memory() * (1 - $never_promised) }
+
+sub assumed_need { return min($most_assumed_gib, total_memory() / 2) }
+
+sub is_amount { return ($_[0] // '') =~ /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\z/ && $_[0] > 0 }
+
+sub need_of {
+    my ($job) = @_;
+    return is_amount($job->{memory_gib}) ? $job->{memory_gib} : assumed_need();
+}
+
+sub as_gib { return int(max($_[0], 0) * 10) / 10 . ' GiB' }
+
+# What a job has taken no longer shows as available, so only the rest of its
+# need still has to be set aside. Memory that cannot be traced to the job
+# counts both as taken and as still to come, which errs on the safe side.
+sub memory_for_a_new_job {
+    my @holders = grep { holds_memory($_) } @_;
+    my @processes = (grep { $_->{started} } @holders) ? processes_now() : ();
+    my $still_to_come = sum0 map { max(0, need_of($_) - taken_by($_, @processes)) } @holders;
+    return available_memory() - total_memory() * $never_promised - $still_to_come;
+}
+
+sub taken_by {
+    my ($job, @processes) = @_;
+    return 0 unless $job->{started};
+    return sum0 map { $_->{memory}->() } processes_of($job, @processes);
+}
+
+# A child may have left the job's group, as under timeout. Nix's daemon does the
+# job's builds in a process that names the job's own as its client.
+sub processes_of {
+    my ($job, @processes) = @_;
+    my ($leader, %is_in) = $job->{process}{pid};
+    my $found;
+    do {
+        $found = keys %is_in;
+        for (@processes) {
+            $is_in{ $_->{pid} } = 1 if $_->{group} == $leader
+                || $is_in{ $_->{parent} } || $is_in{ $_->{client} // 0 };
+        }
+    } until keys %is_in == $found;
+    return grep { $is_in{ $_->{pid} } } @processes;
+}
+
+sub client_in { return $_[0] =~ m{(?:^|[/\0 ])nix-daemon[\0 ]+([0-9]+)[\0 ]*\z} ? $1 : undef }
+
+sub processes_now { return $^O eq 'linux' ? linux_processes() : mac_processes() }
+
+sub linux_processes {
+    return map {
+        my $folder = $_;
+        my ($pid, $name, $parent, $group) =
+            (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) \S (\d+) (\d+) /s;
+        !defined $pid ? () : {
+            pid => $pid, parent => $parent, group => $group,
+            client => $name eq 'nix-daemon' ? client_in(slurp("$folder/cmdline") // '') : undef,
+            # Pages that hold a file still count as available.
+            memory => sub { (slurp("$folder/status") // '') =~ /^RssAnon:\s+(\d+) kB$/m ? $1 / 1024 ** 2 : 0 },
+        };
+    } glob '/proc/[0-9]*';
+}
+
+# The memory that top gives leaves out pages that hold a file, which macOS can
+# drop. Nix's top does not work on macOS, and may come first on the path. macOS
+# hides which client a Nix daemon's process works for.
+sub mac_processes {
+    my %gib_in = (B => 1 / 1024 ** 3, K => 1 / 1024 ** 2, M => 1 / 1024, G => 1);
+    return map {
+        my ($pid, $parent, $group, $size, $unit) = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+)([BKMG])/;
+        !defined $pid ? () : {
+            pid => $pid, parent => $parent, group => $group,
+            memory => sub { $size * $gib_in{$unit} },
+        };
+    } `/usr/bin/top -l 1 -stats pid,ppid,pgrp,mem`;
+}
+
+# --- The slots ---------------------------------------------------------------
+
 sub slots {
     my $text = slurp($slots_file) // return $default_slots;
     return $1 if $text =~ /^\s*([1-9][0-9]*)\s*$/;
@@ -314,22 +440,24 @@ sub slots {
 sub on_one_line { return $_[0] =~ s/[\s[:cntrl:]]+/ /gr }
 
 sub describe {
-    my ($job, @current) = @_;
+    my ($job, $memory, @current) = @_;
+    @current = those_that_fit($memory, @current);
     my ($doing, $since) = $job->{away_since} ? ('building on another machine', $job->{away_since})
         : $job->{started} ? ('running', $job->{taken})
+        : !$job->{taken} && need_of($job) > $memory ? ('waiting for memory', $job->{asked})
         : (grep { $_->{tries_again} || $_->{found_room} } $job, jobs_it_waits_behind($job, @current))
             ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
         : ('waiting', $job->{asked});
-    return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
-        $job->{alone} ? ' alone' : '', on_one_line(join ' ', @{ $job->{command} }),
+    return sprintf '%s %ds%s with %s: %s, in %s', $doing, time - $since,
+        $job->{alone} ? ' alone' : '', need_of($job) . ' GiB', on_one_line(join ' ', @{ $job->{command} }),
         on_one_line($job->{cwd} // '');
 }
 
 # --- Running a job -----------------------------------------------------------
 
 sub join_queue {
-    my ($alone, $test, @command) = @_;
+    my ($alone, $test, $memory, @command) = @_;
     return locked(sub {
         my $asked = time;
         my $job = {
@@ -337,6 +465,7 @@ sub join_queue {
             asked => $asked,
             alone => $alone,
             test => $test,
+            memory_gib => $memory,
             command => \@command,
             cwd => getcwd() // '',
             berth => $ENV{BERTH_ID},
@@ -397,9 +526,20 @@ sub calls_earlier_jobs {
     } not_started(@current);
 }
 
-sub holds_slot {
+sub holds_memory {
     my ($job) = @_;
-    return $job->{taken} && !$job->{away_since} && (!$job->{checking} || is_there($job));
+    return $job->{taken} && (!$job->{checking} || is_there($job));
+}
+
+# A Nix job keeps its memory while it builds elsewhere, because it can come
+# home at any moment and take it.
+sub holds_slot { return holds_memory($_[0]) && !$_[0]{away_since} }
+
+# A job that must run alone keeps its turn while it waits for memory. Any other
+# job that does not fit holds nobody up.
+sub those_that_fit {
+    my ($memory, @current) = @_;
+    return grep { $_->{taken} || $_->{alone} || need_of($_) <= $memory } @current;
 }
 
 sub has_free_slot {
@@ -416,9 +556,20 @@ sub take_slot {
         if (-e file_of($job)) { seen($job) }
         else { save($job) }
         my @current = current_jobs();
-        my ($next) = grep { is_waiting($_, @current) } @current;
-        if (!$next || $next->{id} ne $job->{id} || !has_free_slot($job, @current)) {
+        if (!has_free_slot($job, @current)) {
             delete $job->{first_check};
+            return;
+        }
+        my $memory = memory_for_a_new_job(@current);
+        my @fitting = those_that_fit($memory, @current);
+        my ($next) = grep { is_waiting($_, @fitting) } @fitting;
+        if (!$next || $next->{id} ne $job->{id}) {
+            delete $job->{first_check};
+            return;
+        }
+        if (need_of($job) > $memory) {
+            finds_no_room($job);
+            save($job);
             return;
         }
         $job->{taken} = time;
@@ -430,7 +581,8 @@ sub take_slot {
 sub wait_for_slot {
     my ($job) = @_;
     until (take_slot($job)) {
-        say_once('waiting for a slot. heavy-slot --list shows what each job waits for.')
+        say_once('waiting for a slot and ' . need_of($job)
+            . ' GiB of memory. heavy-slot --list shows what each job waits for.')
             unless $job->{tries_again};
         sleep 1;
     }
@@ -454,6 +606,18 @@ sub gives_way {
     return !$job->{alone} || time - $job->{first_check} >= $longest_hold;
 }
 
+sub finds_no_room {
+    my ($job) = @_;
+    $job->{failed} = time;
+    $job->{first_check} //= time;
+    delete $job->{found_room};
+    my $gives_way = gives_way($job);
+    delete $job->{first_check} if $gives_way;
+    $job->{tries_again} = time + ($gives_way ? 15 : 0);
+    say_once('the host has no room for this job yet, so '
+        . ($gives_way ? 'later jobs may go ahead of it' : 'it keeps the slots empty and tries again'));
+}
+
 # The test runs with the slot taken, because a reading from before a long wait
 # says nothing about the host now.
 sub host_has_room {
@@ -468,19 +632,13 @@ sub host_has_room {
         delete $job->{checking};
         my @current = current_jobs();
         $job->{found_room} //= time if $passed;
-        # Another job may have started if this one was stopped during its test.
-        my $starts = $passed && has_free_slot($job, @current)
-            && !calls_earlier_jobs($job, @current);
+        # Another job may have started if this one was stopped during its test,
+        # and the rest of the host may have taken memory.
+        my $memory = memory_for_a_new_job(grep { $_->{id} ne $job->{id} } @current);
+        my $starts = $passed && has_free_slot($job, @current) && need_of($job) <= $memory
+            && !calls_earlier_jobs($job, those_that_fit($memory, @current));
         delete $job->{taken} unless $starts;
-        if (!$passed) {
-            $job->{failed} = time;
-            delete $job->{found_room};
-            my $gives_way = gives_way($job);
-            delete $job->{first_check} if $gives_way;
-            $job->{tries_again} = time + ($gives_way ? 15 : 0);
-            say_once('the host has no room for this job yet, so '
-                . ($gives_way ? 'later jobs may go ahead of it' : 'it keeps the slots empty and tries again'));
-        }
+        finds_no_room($job) if !$passed;
         save($job);
         return $starts;
     });
@@ -603,15 +761,19 @@ sub inside_a_job {
 
 # --- The command line --------------------------------------------------------
 
-my ($alone, $test);
+my ($alone, $test, $memory);
 while (@ARGV && $ARGV[0] =~ /^-/) {
     my $option = shift @ARGV;
     last if $option eq '--';
     if ($option eq '--alone') { $alone = 1 }
     elsif ($option eq '--when' && @ARGV) { $test = shift @ARGV }
+    elsif ($option eq '--memory' && @ARGV && is_amount($ARGV[0])) { $memory = 0 + shift @ARGV }
     elsif ($option eq '--list' && !@ARGV) {
         my @current = locked(\&current_jobs);
-        print slots(), " slots\n", map { describe($_, @current) . "\n" } @current;
+        my $free = memory_for_a_new_job(@current);
+        print slots(), " slots\n",
+            as_gib($free), ' of memory for a new job now, and never more than ', as_gib(most_promised()), "\n",
+            map { describe($_, $free, @current) . "\n" } @current;
         exit 0;
     }
     elsif ($option eq '--history' && !@ARGV) {
@@ -628,6 +790,10 @@ if (inside_a_job()) {
     become(@ARGV);
 }
 
-my $job = join_queue($alone, $test, @ARGV);
+$memory //= assumed_need();
+refuse("this job needs $memory GiB of memory, and this host never gives a heavy job more than "
+    . as_gib(most_promised())) if $memory > most_promised();
+
+my $job = join_queue($alone, $test, $memory, @ARGV);
 do { wait_for_slot($job) } until !defined $test || host_has_room($job, $test);
 exit finish($job, start($job, @ARGV));

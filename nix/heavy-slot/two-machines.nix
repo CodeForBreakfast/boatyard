@@ -83,7 +83,7 @@ pkgs.testers.runNixOSTest {
         return as_account("seat", command)
 
     def ask(name, command):
-        home.succeed(seat(f"heavy-slot {command}") + f" > /tmp/{name}.said 2>&1 &")
+        home.succeed(seat(f"heavy-slot --memory 0.1 {command}") + f" > /tmp/{name}.said 2>&1 &")
 
     def nix_build(*names):
         return "nix build --no-link -f ${builds} " + " ".join(names)
@@ -94,7 +94,7 @@ pkgs.testers.runNixOSTest {
     def lists(state):
         return seat("heavy-slot --list") + f" | grep '^{state} .*: nix build'"
 
-    takes_the_slot = seat("timeout 10 heavy-slot true")
+    takes_the_slot = seat("timeout 10 heavy-slot --memory 0.1 true")
 
     start_all()
     home.wait_for_unit("multi-user.target")
@@ -137,7 +137,7 @@ pkgs.testers.runNixOSTest {
     with subtest("another account that shares the slots takes the one that is free"):
         home.succeed("install -d -m 1770 -g heavy-jobs /var/lib/boatyard/heavy-slot")
         home.succeed("mkdir -p /etc/boatyard && echo 1 > /etc/boatyard/heavy-slots")
-        neighbour_takes_the_slot = as_account("neighbour", "timeout 10 heavy-slot true")
+        neighbour_takes_the_slot = as_account("neighbour", "timeout 10 heavy-slot --memory 0.1 true")
         ask("shared", nix_build("far-shared", "near-shared"))
         builder.wait_for_file("/signals/far-shared.started", timeout=120)
         home.wait_for_file("/signals/near-shared.started", timeout=120)

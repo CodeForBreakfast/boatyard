@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# heavy-slot, promising the memory that this host really has. tests/heavy-slot
+# gives it a stand-in host instead. See docs/design.md, "Heavy-job slots".
+#
+# Run it with heavy-slot on the path, on a host whose use of memory is steady.
+# It keeps its slots in a throwaway home, and its jobs take next to no memory.
+#
+# Needs: bash, coreutils or macOS's own tools, awk, heavy-slot.
+set -uo pipefail
+
+work=$(mktemp -d)
+failures=0
+unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB HEAVY_SLOT_HOST_MEMORY
+export HOME="$work/home"
+export HEAVY_SLOT_SHARED="$work/not-shared"
+mkdir -p "$HOME"
+
+end_every_job() {
+  local pid
+  for pid in "$work"/*.pid; do
+    [ -e "$pid" ] && kill -9 -- "-$(cat "$pid")" 2>/dev/null
+  done
+}
+trap 'end_every_job; rm -rf "$work"' EXIT
+
+holds() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then echo "ok: $what"; else echo "FAIL: $what"; failures=$((failures + 1)); fi
+}
+
+soon() { # <what> <command>...
+  local what=$1 tries=0
+  shift
+  until "$@" || [ "$tries" -gt 60 ]; do
+    tries=$((tries + 1))
+    sleep 0.5
+  done
+  holds "$what" "$@" || heavy-slot --list
+}
+
+cat > "$work/job" <<'JOB'
+#!/bin/sh
+echo $$ > "$1.part" && mv "$1.part" "$1.pid"
+exec sleep 1000
+JOB
+chmod +x "$work/job"
+
+ask() { # <name> [<heavy-slot's options>...]
+  local name=$1
+  shift
+  heavy-slot "$@" "$work/job" "$work/$name" 2>/dev/null &
+}
+running() { [ -e "$work/$1.pid" ]; }
+waits_for_memory() { heavy-slot --list | grep "^waiting for memory .*/$1, in " >/dev/null; }
+stays_waiting() { sleep 3; ! running "$1" && waits_for_memory "$1"; }
+kill_job() { kill -9 "$(cat "$work/$1.pid")"; }
+
+heavy-slot --list
+read -r free most < <(heavy-slot --list | awk 'NR == 2 {print $1, $(NF - 1)}')
+most_of_it=$(awk -v free="$free" 'BEGIN {print free * 0.7}')
+
+ask first --memory "$most_of_it"
+soon "a job starts that needs $most_of_it GiB of the $free GiB free" running first
+ask second --memory "$most_of_it"
+soon "a second such job waits for memory, with a slot free" waits_for_memory second
+holds "and goes on waiting" stays_waiting second
+heavy-slot --list
+kill_job first
+soon "it starts once the first is killed" running second
+kill_job second
+
+too_much=$(awk -v most="$most" 'BEGIN {print most + 1}')
+said=$(heavy-slot --memory "$too_much" touch "$work/ran" 2>&1)
+holds "a job that needs $too_much GiB is refused" test "$?" = 2
+echo "$said"
+holds "and does not run" test ! -e "$work/ran"
+
+ask unstated
+soon "a job that names no need runs" running unstated
+heavy-slot --list
+
+[ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
+echo "all passed"
