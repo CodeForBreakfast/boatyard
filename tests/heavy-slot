@@ -736,6 +736,7 @@ perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state
 check "a huge booking is reported, and a job starts in less memory than it would take" "started" \
   "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
 check "as damaged" "heavy-slot: removed $state/jobs/0-huge.booking, which was damaged" "$(cat "$work/huge.said")"
+rm -f "$state/jobs/0-huge.booking"
 # JSON writes each of these bytes as six, which makes the record too long.
 wordy=$(heavy-slot --book now 1h "$(printf '%0100000d' 0 | tr 0 '\001')")
 check "a quiet time with a very long reason is booked, with the reason cut short" 4099 "$(booking "$wordy" '.reason | length')"
