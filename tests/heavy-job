@@ -231,6 +231,16 @@ soon "a job that is stopped leaves the queue" one_waits
 free_slots
 soon "the job starts here once there is room" grep -q late "$work/late"
 
+heavy-job --on workshop touch "$work/ran" 2>"$work/named-said" &
+named=$!
+soon "a job that names a machine which is off says so" \
+  grep -q "workshop does not take the job now: ssh: connect to host workshop port 22: No route to host" "$work/named-said"
+sleep 10
+holds "it goes on waiting for that machine" kill -0 "$named"
+fails "and does not run here, though there is room" test -e "$work/ran"
+kill "$named"
+wait "$named"
+
 fill
 export HEAVY_JOB_SANDBOX=1
 run --results out/deep sh -c 'echo made > out/deep/result'
