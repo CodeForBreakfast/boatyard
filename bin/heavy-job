@@ -1171,13 +1171,19 @@ sub sandbox {
         @more, '--remount-ro', '/', '--');
 }
 
+# --clearenv leaves bwrap's own environment for the job to read in /proc.
+sub become_sandboxed {
+    %ENV = map { defined $ENV{$_} ? ($_ => $ENV{$_}) : () } qw(PATH LOCALE_ARCHIVE);
+    become(@_);
+}
+
 sub sandbox_fault {
     return 'it runs macOS' if $^O ne 'linux';
     my $pid = open(my $out, '-|') // return "$!";
     if (!$pid) {
         open STDIN, '<', '/dev/null';
         open STDERR, '>&', \*STDOUT;
-        become(sandbox(), '/bin/sh', '-c', ':');
+        become_sandboxed(sandbox(), '/bin/sh', '-c', ':');
     }
     my $said = do { local $/; <$out> } // '';
     return if close $out;
@@ -1210,7 +1216,7 @@ sub run_in_sandbox {
         open STDERR, '>&', $to_errors;
         keep_open($to_facts);
         splice @command, 1, 0, '--json-status-fd', fileno $to_facts;
-        become(@command);
+        become_sandboxed(@command);
     }
     close $_ for $to_out, $to_errors, $to_facts;
     my $known = '';

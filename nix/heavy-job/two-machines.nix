@@ -13,7 +13,7 @@ let
   # Tries every way out of its sandbox that it knows, and says what it found.
   probe = pkgs.writeText "probe" ''
     mkdir -p out
-    env > out/environment
+    cat /proc/[0-9]*/environ | tr '\0' '\n' > out/environment
     ls -A ~ > out/home
     ls /proc | grep '^[0-9]' > out/processes
     find / -name notes.txt -not -path '/proc/*' > out/notes 2>/dev/null
