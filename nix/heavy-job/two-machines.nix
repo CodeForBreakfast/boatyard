@@ -29,6 +29,19 @@ let
     echo done > out/finished
   '';
 
+  # Builds what is missing or older than its source, as make does, and says what
+  # it built.
+  build = pkgs.writeText "build" ''
+    mkdir -p made
+    for source in src/*; do
+      made=made/''${source#src/}
+      if [ ! -e "$made" ] || [ "$source" -nt "$made" ]; then
+        cp "$source" "$made"
+        echo "built $(cat "$source")"
+      fi
+    done
+  '';
+
   # Speaks heavy-job's own messages to the workshop, as no real seat would:
   # it sends a link and then a file through it.
   through_a_link = pkgs.writeScript "through-a-link" ''
@@ -44,7 +57,7 @@ let
         print "$letter $body\n";
         return $letter;
     }
-    say_it('Q', '{"version":1,"command":["touch","/tmp/ran"],"memory":0.1,"needs":[],"results":[],"root":"/home/alex/app","dir":"","home":"/home/alex"}');
+    say_it('Q', '{"version":2,"command":["touch","/tmp/ran"],"memory":0.1,"needs":[],"results":[],"root":"/home/alex/app","dir":"","home":"/home/alex"}');
     until (hear() eq 'R') { }
     say_it('G', "");
     say_it('F', '{"base":"files","path":"way","link":"/home/jobs"}');
@@ -130,9 +143,21 @@ pkgs.testers.runNixOSTest {
         workshop.wait_until_fails(f"ls -d {folders}/job-*", timeout=30)
 
 
+    def kept(command="", options="", project="app"):
+        status, output = laptop.execute(seat(
+            f"heavy-job --on workshop --memory 0.1 --keep {options} {command} 2>/tmp/said", project=project
+        ))
+        assert status == 0, f"{status} {output} {laptop.succeed('cat /tmp/said')}"
+        return output
+
+
+    def kept_folders():
+        return workshop.succeed(f"ls {folders} | grep ^kept- || true").split()
+
+
     def make_project(path):
         laptop.succeed(seat(
-            f"mkdir -p {path}/src && cd {path} && git init -q . && cp ${probe} probe && echo one > src/one "
+            f"mkdir -p {path}/src && cd {path} && git init -q . && cp ${probe} probe && cp ${build} build && echo one > src/one "
             f"&& echo tracked > notes.txt && git add . && echo password > .env && echo password > src/.env",
             project="",
         ))
@@ -166,7 +191,7 @@ pkgs.testers.runNixOSTest {
         printed = laptop.succeed("cat /tmp/said")
         assert "trouble" in printed and "runs on workshop" in printed, printed
         assert result("host") == "workshop\n"
-        assert result("files") == "./out/files\n./probe\n./src/one\n", result("files")
+        assert result("files") == "./build\n./out/files\n./probe\n./src/one\n", result("files")
         no_folder_is_left()
 
     with subtest("a job sees nothing of another project's job, the machine or the seat's keys"):
@@ -255,6 +280,102 @@ pkgs.testers.runNixOSTest {
         assert "it would go through a link" in printed, printed
         workshop.fail("test -e /home/jobs/planted")
         no_folder_is_left()
+
+    with subtest("a job that keeps its folder builds only what changed since the last one"):
+        laptop.succeed(seat("echo two > src/two && echo three > src/three && git add src/two src/three"))
+        assert kept("sh build") == "built one\nbuilt three\nbuilt two\n"
+        assert "starts afresh" in laptop.succeed("cat /tmp/said")
+        assert len(kept_folders()) == 1, kept_folders()
+        assert kept("sh build") == ""
+        # Older than what was built from it, as after a checkout or by a slow clock.
+        laptop.succeed(seat("echo changed > src/two && touch -d '1 day ago' src/two && rm src/three"))
+        assert kept("sh -c 'sh build; ls src'") == "built changed\none\ntwo\n"
+
+    with subtest("a job that does not ask for the kept folder gets a fresh one"):
+        output = laptop.succeed(seat("heavy-job --on workshop --memory 0.1 ls 2>/dev/null"))
+        assert output == "build\nprobe\nsrc\n", output
+
+    with subtest("a job's home starts with nothing but packages, whatever the last one left there"):
+        laptop.succeed(seat("mkdir -p ~/.cache/example && echo lib > ~/.cache/example/lib"))
+        packages = "--packages ~/.cache/example"
+        kept("sh -c 'echo bad > ~/.cache/example/lib; echo bad > ~/.cache/example/more; echo bad > ~/.profile'", packages)
+        output = kept("sh -c 'cd; find . -type f -not -path \"./app/*\"; cat .cache/example/lib'", packages)
+        assert output == "./.cache/example/lib\nlib\n", output
+        assert kept("sh -c 'ls -A ~'") == "app\n"
+
+    with subtest("a link that a job left in the kept folder is not followed when the next one's files are sent"):
+        workshop.succeed("su - jobs -c 'mkdir -p target && echo mine > target/one'")
+        kept("sh -c 'rm -r src probe; ln -s /home/jobs/target src; ln -s /home/jobs/target/one probe; ln -s /home/jobs/target out'")
+        kept_folder = f"{folders}/{kept_folders()[0]}"
+        workshop.succeed(f"test -L {kept_folder}/files/src && test -L {kept_folder}/files/probe")
+        laptop.succeed(seat("rm src/two && rm -rf out"))
+        workshop.succeed("su - jobs -c 'echo mine > target/two'")
+        output = kept("sh -c 'ls src; test -L src || test -L probe || echo real; echo made > out/result'", "--results out")
+        assert output == "one\nreal\n", output
+        assert result("result") == "made\n"
+        assert workshop.succeed("cd /home/jobs/target && cat *") == "mine\nmine\n"
+
+    with subtest("two jobs of one project at once do not see each other's files"):
+        ask("first", "heavy-job --on workshop --memory 0.1 --keep sh -c 'echo first > made/who; sleep 1234; cat made/who'")
+        workshop.wait_until_succeeds(is_running(1234), timeout=60)
+        assert kept("sh -c 'ls; mkdir made; echo second > made/who'") == "build\nprobe\nsrc\n"
+        workshop.succeed("pkill -xf 'sleep 1234'")
+        assert status_of("first") == 0
+        assert laptop.succeed("cat /tmp/first.out") == "first\n"
+        assert len(kept_folders()) == 1, kept_folders()
+        assert kept("cat made/who") == "first\n"
+
+    with subtest("no other project's job, and no other worktree's, gets the kept folder"):
+        kept("sh -c 'echo secret > notes.txt'")
+        assert kept("sh -c 'find / -name notes.txt -not -path \"/proc/*\" 2>/dev/null; ls -d made; true'", project="other") \
+            == "/home/alex/other/notes.txt\n"
+        workshop.succeed(f"grep -rqx secret {folders}")
+        kept("sh -c 'echo changed > notes.txt'", project="other")
+        assert kept("cat notes.txt") == "secret\n"
+        # Another project that later has the same path.
+        laptop.succeed(seat("mv app moved", project=""))
+        make_project("app")
+        assert kept("ls") == "build\nnotes.txt\nprobe\nsrc\n"
+        laptop.succeed(seat("rm -rf app && mv moved app", project=""))
+        laptop.succeed(seat(
+            "git -c user.name=alex -c user.email=alex@example.invalid commit -q -m base && git worktree add -q ~/worktree"
+        ))
+        kept("sh -c 'test ! -e made'", project="worktree")
+        assert len(kept_folders()) == 4, kept_folders()
+
+    with subtest("one command deletes all that a project's jobs left, and a running job leaves nothing either"):
+        ask("running", "heavy-job --on workshop --memory 0.1 --keep sleep 2345", project="worktree")
+        workshop.wait_until_succeeds(is_running(2345), timeout=60)
+        printed = laptop.succeed(seat("heavy-job --delete-kept 2>&1"))
+        assert "kept folders deleted: 1, and jobs still running that will leave none: 1" in printed, printed
+        assert len(kept_folders()) == 2, kept_folders()
+        workshop.succeed("pkill -xf 'sleep 2345'")
+        status_of("running")
+        assert len(kept_folders()) == 2, kept_folders()
+        kept("sh -c 'test ! -e made'")
+
+    with subtest("a job that is stopped leaves nothing for the next"):
+        ask("stopped", "heavy-job --on workshop --memory 0.1 --keep sleep 3456")
+        workshop.wait_until_succeeds(is_running(3456), timeout=60)
+        laptop.succeed("systemctl stop stopped")
+        no_folder_is_left()
+        assert len(kept_folders()) == 2, kept_folders()
+
+    with subtest("a kept folder goes once it has been unused for a week, or sooner where the disk is nearly full"):
+        old, unused = kept_folders()
+        workshop.succeed(f"touch -d '8 days ago' {folders}/{old} && touch -d '6 days ago' {folders}/{unused}")
+        kept("true")
+        assert old not in kept_folders() and unused in kept_folders(), kept_folders()
+        free = int(workshop.succeed(f"df -Pk {folders} | tail -1 | awk '{{print $4}}'"))
+        size = int(workshop.succeed(f"df -Pk {folders} | tail -1 | awk '{{print $2}}'"))
+        spare = 20 * 1024
+        workshop.succeed(f"su - jobs -c 'fallocate -l {free - size // 10 - spare}K filler'")
+        workshop.succeed(f"fallocate -l {2 * spare}K {folders}/{unused}/files/large")
+        newest = next(name for name in kept_folders() if name != unused)
+        laptop.succeed(seat("heavy-job --on workshop --memory 0.1 true"))
+        workshop.wait_until_fails(f"test -e {folders}/{unused}", timeout=30)
+        workshop.succeed(f"test -e {folders}/{newest}")
+        workshop.succeed("rm /home/jobs/filler")
 
     with subtest("a job that needs more memory than the machine has free does not start there"):
         workshop.succeed("su - jobs -c 'heavy-slot --memory 2 sleep 8888' > /dev/null 2>&1 &")

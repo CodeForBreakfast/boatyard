@@ -4,14 +4,16 @@
 #
 # Needs: perl, git, ssh and heavy-slot. For the test of the host, vmstat, free
 # and awk on Linux, and mac-has-room on macOS. To take jobs from another
-# machine, bubblewrap.
+# machine, bubblewrap and df.
 use strict;
 use warnings;
 no warnings 'recursion';
 
 use Cwd qw(getcwd realpath);
+use Digest::SHA qw(sha256_hex);
 use Errno ();
 use Fcntl qw(:flock :mode F_SETFD O_CREAT O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_WRONLY);
+use File::Compare ();
 use File::Copy ();
 use File::Find ();
 use File::Path qw(make_path remove_tree);
@@ -25,6 +27,7 @@ use Time::HiRes qw(sleep time);
 
 my $usage = <<'USAGE';
 usage: heavy-job [<option>...] [--] <command> [<argument>...]
+       heavy-job --delete-kept [--on <machine>]
 
 Runs a heavy job, such as a build or a full test suite, on whichever of your
 machines has room for it, and waits where none has. The wait can be long, so
@@ -44,6 +47,8 @@ sandbox with no network, no credentials and nothing typed to it.
   --send <file>         send this file too, though git does not track it
   --packages <folder>   send all of this folder of fetched packages
   --copy-limit <MiB>    copy no faster than this each second
+  --keep                on another machine, start with what this checkout's
+                        last such job left in it, and leave it for the next
 
 Give --needs, --results, --send and --packages once for each thing. Each
 folder and file is inside the checkout, except that a packages folder may be
@@ -53,17 +58,23 @@ heavy-job says which machine runs the job, prints the job's output and exits
 with the job's own status. It exits 125 where the machine was lost or the job
 could not be run there, and then brings back no results.
 
+--delete-kept deletes all that this project's jobs left with --keep, on every
+machine that the settings name or on one of them. It exits 125 where it could
+not reach them all.
+
 ~/.config/boatyard/heavy-jobs.json and /etc/boatyard/heavy-jobs.json name the
 machines, what each offers and the projects whose jobs never leave this one.
 USAGE
 
-my $version = 1;
+my $version = 2;
 my $head_start = 8;
 my $asks_again_after = 30;
 my $beat = 5;
 my $longest_silence = 60;
 my $chunk = 65536;
 my $own_failure = 125;
+my $days_kept_unused = 7;
+my $least_disk_free = 0.1;
 
 my $home = $ENV{HOME} || (getpwuid $<)[7];
 my $self = "$FindBin::RealBin/$FindBin::RealScript";
@@ -221,6 +232,34 @@ sub shared_folder {
     my ($folder) = @_;
     my $shared = git_line($folder, 'rev-parse', '--git-common-dir') // return;
     return realpath($shared =~ m{^/} ? $shared : "$folder/$shared");
+}
+
+# Made up for each clone, because another project may later have the same path.
+sub project_id {
+    my ($project) = @_;
+    my $file = id_file($project);
+    my $id = eval {
+        locked($project->{shared}, sub {
+            return slurp($file) if -s $file;
+            open my $random, '<:raw', '/dev/urandom' or die "cannot read /dev/urandom: $!\n";
+            read($random, my $bytes, 16) == 16 or die "cannot read /dev/urandom\n";
+            put_file($file, unpack 'H*', $bytes);
+            return unpack 'H*', $bytes;
+        });
+    } // refuse('--keep cannot give this project an id: ' . $@ =~ s/\s+\z//r);
+    refuse("$file does not hold the id that heavy-job gave this project") unless is_id($id);
+    return $id;
+}
+
+sub id_file { return "$_[0]{shared}/heavy-job.id" }
+
+sub is_id { return defined $_[0] && $_[0] =~ /^[0-9a-f]{32}\z/ }
+
+sub put_file {
+    my ($file, $text) = @_;
+    open my $out, '>', "$file.part" or die "cannot write $file: $!\n";
+    print $out $text;
+    close $out && rename "$file.part", $file or die "cannot write $file: $!\n";
 }
 
 sub is_within { return $_[0] eq $_[1] || index($_[0], $_[1] eq '/' ? '/' : "$_[1]/") == 0 }
@@ -827,7 +866,7 @@ sub result_refusal {
 sub is_same_file {
     my ($one, $other) = @_;
     lstat $other && -f _ && lstat $one && -f _ && -s $one == -s $other or return;
-    return slurp($one) eq (slurp($other) // return);
+    return File::Compare::compare($one, $other) == 0;
 }
 
 # Another repository's files are not this one's to change, and git would run
@@ -969,6 +1008,32 @@ sub run_there {
     return $status;
 }
 
+# Each machine deletes its own, and needs no slot to do it.
+sub delete_kept {
+    my ($project, @machines) = @_;
+    my $id = -e id_file($project) ? project_id($project) : undef;
+    if (!defined $id) {
+        say_so('no job of this project has been started with --keep, so nothing is kept');
+        return 0;
+    }
+    my $status = 0;
+    for my $machine (@machines) {
+        my $ask = ask_there($machine, { version => $version, delete_kept => $id });
+        my $is_done;
+        while (!$is_done && (my $message = eval { wait_for_message($ask->{reader}) })) {
+            my ($letter, $body) = @$message;
+            $is_done = 1 if $letter eq 'C';
+            say_so("$ask->{name}: " . printable($body)) if $letter =~ /[NS]/;
+        }
+        if (!$is_done) {
+            $status = $own_failure;
+            say_so("$ask->{name} may still have kept folders, so run this again: " . reason($ask));
+        }
+        stop_asking($ask);
+    }
+    return $status;
+}
+
 # --- A job's own folder ------------------------------------------------------
 
 sub locked {
@@ -1022,6 +1087,131 @@ sub locked_folder {
     });
 }
 
+# --- What a project keeps between its jobs -----------------------------------
+
+# A job works in its own folder's `kept`, which goes back once the job has
+# ended. A job that is stopped leaves it to be deleted with the rest, because
+# its last files may be half written.
+sub kept_name { return "kept-$_[0]{project}-$_[0]{checkout}" }
+
+# Deleting this mark stops a job from leaving its files for the next.
+sub mark { return "$_[0]/project" }
+
+sub take_kept {
+    my ($folder, $keep) = @_;
+    my $kept = "$folder/kept";
+    my $is_there = locked($folders, sub { rename "$folders/" . kept_name($keep), $kept });
+    if ($is_there) { let_in($kept) }
+    else {
+        mkdir $_, 0700 or die "cannot make a folder for the job: $!\n" for $kept, "$kept/files", "$kept/home";
+    }
+    my @sent_before = $is_there ? @{ decode(slurp("$kept/sent") // die "cannot read $kept/sent: $!\n") } : ();
+    my @sent = paths_in("$folder/files");
+    # The home holds only what the seat sent, whatever an earlier job left there.
+    bring_up_to_date("$folder/home", "$kept/home", paths_in("$kept/home"));
+    bring_up_to_date("$folder/files", "$kept/files", @sent_before);
+    put_file("$kept/sent", $json->encode(\@sent));
+    mkdir "$kept/tmp", 0700 or die "cannot make a folder for the job: $!\n";
+    return ($kept, $is_there);
+}
+
+sub leave_kept {
+    my ($folder, $keep) = @_;
+    delete_folder("$folder/kept/tmp");
+    return locked($folders, sub {
+        return unless -e mark($folder);
+        my $place = "$folders/" . kept_name($keep);
+        delete_folder($place) if lstat $place;
+        utime undef, undef, "$folder/kept";
+        rename "$folder/kept", $place or die "cannot keep the job's files: $!\n";
+        return 1;
+    });
+}
+
+# Each folder comes before what is in it.
+sub paths_in {
+    my ($base) = @_;
+    my @paths;
+    File::Find::find({ no_chdir => 1, wanted => sub {
+        push @paths, substr $File::Find::name, length($base) + 1 if $File::Find::name ne $base;
+    } }, $base);
+    return sort @paths;
+}
+
+# Moves what is new or changed from one tree into another, and deletes those of
+# the paths in @before that the first tree lacks. A changed file is dated now,
+# by the clock that dated what earlier jobs made, so build tools see that it is
+# newer.
+sub bring_up_to_date {
+    my ($from, $to, @before) = @_;
+    my @paths = paths_in($from);
+    my %is_sent = map { $_ => 1 } @paths;
+    for my $path (reverse sort grep { !$is_sent{$_} } @before) {
+        next if link_in($to, parent($path)) || !lstat "$to/$path";
+        if (-d _) { rmdir "$to/$path" }
+        else { unlink "$to/$path" or die "cannot delete $path: $!\n" }
+    }
+    for my $path (@paths) {
+        my ($new, $old) = ("$from/$path", "$to/$path");
+        lstat $new or die "cannot read $path: $!\n";
+        my $is_folder = -d _;
+        my $mode = (stat _)[2] & 0777;
+        if ($is_folder) {
+            real_folder_again($to, $path) or die "cannot make $path: $!\n";
+        }
+        elsif (is_same_file($new, $old)) { chmod $mode, $old }
+        else {
+            delete_folder($old) if lstat $old && -d _;
+            utime undef, undef, $new unless -l $new;
+            rename $new, $old or die "cannot write $path: $!\n";
+        }
+    }
+}
+
+# Makes a folder where an earlier job may have left something else.
+sub real_folder_again {
+    my ($base, $path) = @_;
+    my $in_the_way = link_in($base, $path);
+    unlink $in_the_way if $in_the_way;
+    return real_folder($base, $path);
+}
+
+sub kept_folders {
+    my ($project) = @_;
+    opendir my $listing, $folders or return;
+    my $named = $project // '[0-9a-f]{32}';
+    return map { "$folders/$_" } grep { /^kept-$named-[0-9a-f]{32}\z/ } readdir $listing;
+}
+
+sub delete_unused_kept {
+    my %used = map { $_ => (stat)[9] // 0 } kept_folders();
+    for my $kept (sort { $used{$a} <=> $used{$b} } keys %used) {
+        delete_folder($kept) if time - $used{$kept} > $days_kept_unused * 86400 || disk_free() < $least_disk_free;
+    }
+}
+
+# As a share of the disk that the folders are on. A disk that cannot be read
+# counts as full, so that kept folders never fill one unseen.
+sub disk_free {
+    open my $df, '-|', 'df', '-Pk', $folders or return 0;
+    my ($size, undef, $free) = ((<$df>)[-1] // '') =~ /\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%/ or return 0;
+    return $size ? $free / $size : 0;
+}
+
+sub delete_kept_here {
+    my ($project) = @_;
+    return locked($folders, sub {
+        my @kept = kept_folders($project);
+        delete_folder($_) for @kept;
+        opendir my $listing, $folders or die "cannot read $folders: $!\n";
+        my @running = grep { (slurp($_) // '') eq $project } map { mark("$folders/$_") } grep { /^job-/ } readdir $listing;
+        unlink @running;
+        my $left = grep { lstat } @kept;
+        die "$left of its kept folders could not be deleted\n" if $left;
+        return 'kept folders deleted: ' . @kept . (@running && ', and jobs still running that will leave none: ' . @running);
+    });
+}
+
 # --- The other machine's side ------------------------------------------------
 
 # The part of heavy-job that ssh starts. It asks this machine for a slot, and
@@ -1035,13 +1225,20 @@ sub serve {
     my $first = wait_for_message($seat) // exit 1;
     my $request = decode($first->[1]);
     $never->('its heavy-job is of another version') unless $request->{version} == $version;
+    make_path($folders, { mode => 0700 });
+    if (defined(my $project = $request->{delete_kept})) {
+        my $done = eval { is_id($project) or die "that is not a project's id\n"; delete_kept_here($project) }
+            // $never->($@ =~ s/\s+\z//r);
+        send_message(\*STDOUT, 'S', $done);
+        send_message(\*STDOUT, 'C', 0);
+        exit 0;
+    }
     for my $thing (@{ $request->{needs} }) {
         $never->("it does not offer $thing") unless offers($settings, $thing);
     }
     my $fault = sandbox_fault();
     $never->("it cannot start a sandbox, so it takes no jobs from another machine: $fault") if $fault;
 
-    make_path($folders, { mode => 0700 });
     chdir $folders or $never->("it cannot open $folders: $!");
     pipe my $in, my $to or $never->("$!");
     pipe my $errors, my $error or $never->("$!");
@@ -1097,7 +1294,10 @@ sub serve {
         my $until = time + 15;
         sleep 0.1 until waitpid($pid, POSIX::WNOHANG()) == $pid || time > $until && kill 'KILL', $pid;
     }
-    locked($folders, sub { delete_left_folders($folders, 'job-') });
+    locked($folders, sub {
+        delete_left_folders($folders, 'job-');
+        delete_unused_kept();
+    });
     exit 1 unless defined $status;
     1 while IO::Select->new($errors)->can_read(0) && $pass_on_errors->();
     my ($last) = $said =~ /([^\n]*)\n*\z/;
@@ -1126,24 +1326,33 @@ sub run_for_another_machine {
     exit 1 unless $word && $word->[0] eq 'G';
 
     eval {
+        my $keep = $request->{keep};
+        !$keep || is_id($keep->{project}) && is_id($keep->{checkout}) or die "that is not a project's id\n";
+        locked($folders, \&delete_unused_kept);
         my $own = locked_folder($folders, 'job-');
         my $folder = $own->{path};
+        put_file(mark($folder), $keep->{project}) if $keep;
         mkdir "$folder/$_", 0700 or die "cannot make a folder for the job: $!\n" for qw(files home tmp);
         my $end = receive_files(sub { wait_for_message($seat) // exit 1 },
             { files => "$folder/files", home => "$folder/home" },
             sub { return }, sub { die "cannot take $_[0]\n" });
         die "the files did not all come\n" unless $end->[0] eq 'E';
+        my ($place, $is_kept) = $keep ? take_kept($folder, $keep) : ($folder);
+        $tell->('S', 'nothing is kept here from an earlier job, so this one starts afresh') if $keep && !$is_kept;
         for my $needed ($request->{dir}, @{ $request->{results} }) {
             next if $needed eq '';
-            is_safe_path($needed) && real_folder("$folder/files", $needed) or die "cannot make $needed\n";
+            is_safe_path($needed) && real_folder_again("$place/files", $needed) or die "cannot make $needed\n";
         }
 
-        $tell->('C', run_in_sandbox($settings, $request, $folder, $seat, $tell));
+        $tell->('C', run_in_sandbox($settings, $request, $place, $seat, $tell));
         my $copy = { tell => $tell, left_out => sub { $tell->('S', "not brought back, $_[0]") } };
         for my $results (@{ $request->{results} }) {
-            my $link = link_in("$folder/files", $results);
+            my $link = link_in("$place/files", $results);
             if ($link) { $copy->{left_out}->("$results: the job left something other than a real folder there") }
-            else { send_tree($copy, 'files', "$folder/files", $results) }
+            else { send_tree($copy, 'files', "$place/files", $results) }
+        }
+        if ($keep && !leave_kept($folder, $keep)) {
+            $tell->('S', 'the project\'s kept folders were deleted meanwhile, so this job leaves nothing for the next');
         }
         delete_folder($folder);
         $tell->('E');
@@ -1271,7 +1480,7 @@ my %given = (needs => [], results => [], send => [], packages => []);
 while (@ARGV && $ARGV[0] =~ /^-/) {
     my $option = shift @ARGV;
     last if $option eq '--';
-    if ($option eq '--alone') { $given{alone} = 1 }
+    if ($option =~ /^--(alone|keep|delete-kept)\z/) { $given{$1} = 1 }
     elsif (!@ARGV) { misuse() }
     elsif ($option =~ /^--(needs|results|send|packages)\z/) { push @{ $given{$1} }, shift @ARGV }
     elsif ($option eq '--on') { $given{on} = shift @ARGV }
@@ -1279,7 +1488,7 @@ while (@ARGV && $ARGV[0] =~ /^-/) {
     elsif ($option eq '--copy-limit' && $ARGV[0] =~ /^[1-9][0-9]*\z/) { $given{copy_limit} = shift @ARGV }
     else { misuse() }
 }
-misuse() unless @ARGV;
+misuse() if $given{'delete-kept'} ? @ARGV || grep { !/^(?:delete-kept|on)\z/ && (!ref $given{$_} || @{ $given{$_} }) } keys %given : !@ARGV;
 
 my $own_name = (POSIX::uname())[1] =~ s/\..*//sr;
 my @elsewhere = grep { $_->{name} ne $own_name } @{ $settings->{machines} };
@@ -1289,6 +1498,13 @@ if (defined $given{on}) {
     $here = $on eq 'here' || $on eq $own_name;
     @elsewhere = $here ? () : grep { $_->{name} eq $on } @elsewhere;
     refuse("the settings name no machine called $on") unless $here || @elsewhere;
+}
+
+if ($given{'delete-kept'}) {
+    my $project = project() // refuse('--delete-kept needs a git checkout');
+    refuse('there is no other machine to delete them on') unless @elsewhere;
+    $SIG{PIPE} = 'IGNORE';
+    exit delete_kept($project, @elsewhere);
 }
 
 # A job may itself run heavy-job, and it has its slot already.
@@ -1343,6 +1559,9 @@ my $request = {
     results => $seat{results},
     ($project ? (root => $project->{root}, dir => $project->{dir}) : ()),
     home => realpath($home) // $home,
+    ($given{keep} && @elsewhere
+        ? (keep => { project => project_id($project), checkout => substr(sha256_hex($project->{root}), 0, 32) })
+        : ()),
 };
 if (@elsewhere && length $json->encode($request) > $longest_message) {
     refuse('the command is too long to send to another machine') unless $here;

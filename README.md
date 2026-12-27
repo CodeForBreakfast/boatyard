@@ -166,6 +166,8 @@ A machine that takes jobs from another needs these:
 - **A login to that account** that needs nobody to type anything, from an ssh key of its own.
 - **`heavy-job` on the path** of a command that ssh runs, at the same revision as at home. The package brings everything it runs.
 
+A project's jobs can leave their files on that machine for the next one, with `heavy-job --keep`. They are in the account's `~/.local/state/boatyard/heavy-job`, or under `XDG_STATE_HOME` where that is set, in folders whose names start with `kept-`. Each is deleted once no job has used it for 7 days, and the ones unused longest go sooner while less than a tenth of the disk is free. The machine checks whenever another machine sends it a job. `heavy-job --delete-kept`, run in a checkout of the project, deletes all of that project's.
+
 A settings file that `heavy-job` can't read, or that has a name it doesn't know, stops every job. A misspelt `stay_home` could otherwise send a client's work away.
 
 ### Keeping claims alive

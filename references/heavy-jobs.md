@@ -10,7 +10,7 @@ heavy-job --memory 6 --results out -- make test
 
 `heavy-job` asks your own machine first. Where that has no room, it also asks each other machine that may take the job, and the first with room runs it. Where none has, the job waits. It says which machine runs the job, prints the job's output and exits with the job's own status. Where another machine was lost partway or could not run the job, it says so on a line that starts `heavy-job:` and exits 125. Nothing has come back then, so start the job again.
 
-- **Say what comes back.** On another machine, the job's files are deleted when it ends. Name each folder the job writes its results to with `--results`, whichever machine you expect to run it. The folder has to be inside your checkout. It need not be there yet, and git may ignore it. A job on your own machine writes to it directly. A result never replaces a file that git tracks.
+- **Say what comes back.** On another machine, the job's files are deleted when it ends, unless you [keep them for the next job](#keep-a-jobs-files-for-the-next-one). Name each folder the job writes its results to with `--results`, whichever machine you expect to run it. The folder has to be inside your checkout. It need not be there yet, and git may ignore it. A job on your own machine writes to it directly. A result never replaces a file that git tracks.
 - **Say how much memory the job takes** at its peak with `--memory`, in GiB, such as `6` or `0.5`, for all the processes it runs together. The machine keeps that much for the job until it ends, and an eighth of its memory stays free besides, so add no margin. A machine takes a job once it has the memory and at least 25% of its CPU is idle.
 - **Leave `--memory` out where you don't know the peak.** The job then counts as 8 GiB, or as half the machine's memory where that is less. State more where you expect it to take more, because too low a figure can run the machine out of memory. A machine that is too small for the job refuses it at once.
 - **Say what else it needs.** `--needs gpu` runs the job only where there is a graphics card. The settings on each machine name what it offers.
@@ -20,11 +20,11 @@ heavy-job --memory 6 --results out -- make test
 
 A path you give is read from the folder you are in, and the job starts in that same folder.
 
-You have nothing to free or clean up afterwards. To stop a job, stop `heavy-job`, and the job stops wherever it runs.
+You have nothing to free or clean up afterwards, except that you delete kept files [after a bad package](#delete-kept-files-after-a-bad-package). To stop a job, stop `heavy-job`, and the job stops wherever it runs.
 
 ## What a job has on another machine
 
-It has a copy of your checkout and nothing else of yours. It runs in a sandbox with no network, no credentials and an empty home, and sees no other project's files.
+It has a copy of your checkout and nothing else of yours, apart from what you asked to keep. It runs in a sandbox with no network, no credentials and an empty home, and sees no other project's files.
 
 - **Only files that git tracks are sent,** as they stand in your checkout now, changes included. A submodule's files are not sent, and neither is `.git`. Name each untracked file that the job needs with `--send <file>`. Naming a folder doesn't bring its untracked files, because one of them could hold a password.
 - **Fetch packages before you start the job,** because it can't download any. Name each folder they were fetched into with `--packages <folder>`, and all of it is sent. The folder has to be in your checkout or your home, and the job finds it at the same path. `heavy-job` refuses a folder that holds a file git tracks or another checkout.
@@ -38,6 +38,34 @@ It has a copy of your checkout and nothing else of yours. It runs in a sandbox w
 **A result may be run only for the same project.** Never release or deploy something that another machine built, put it in a shared cache or hand it to another project.
 
 Some projects' jobs never leave your machine. The settings say which, and `heavy-job` keeps to them.
+
+## Keep a job's files for the next one
+
+**Give each of a project's repeated jobs `--keep`** where it builds on the last one's output, as cargo and make do:
+
+```bash
+heavy-job --keep --memory 6 --results out -- make test
+```
+
+On another machine, the job then starts with everything that your checkout's last `--keep` job there left in it, such as cargo's `target`. On your own machine `--keep` changes nothing, because the job runs in your checkout.
+
+- **Your files are sent each time, as they stand now.** One that you changed is dated by that machine's clock, so a build tool builds it again. One that you deleted, or no longer send, is deleted there too.
+- **Only what is inside the checkout is kept.** The home starts empty each time, apart from the packages you send. Where a tool keeps its cache in the home, as Go does, set that cache to a folder in the checkout.
+- **Each worktree keeps its own files,** because many tools write full paths into what they build. So the first job from a new worktree starts afresh.
+- **Two jobs at once don't share the files.** The second starts afresh, and the one that ends last leaves its files for the next.
+- **A job that is stopped, or loses touch with your machine, leaves nothing,** because its last files may be half written. One that fails by itself still leaves its files.
+- **Kept files go once no job has used them for 7 days.** While less than a tenth of that machine's disk is free, the ones unused longest go sooner. That machine checks at each job that another machine sends it.
+- **Leave `--keep` out for a clean build.** The job gets a fresh folder, and the kept files stay as they are.
+
+### Delete kept files after a bad package
+
+**If a package that the project used turns out to be bad, delete everything the project's jobs kept:**
+
+```bash
+heavy-job --delete-kept
+```
+
+Remove the package at home first, or the next job sends it again. The command covers every worktree of your clone and every machine that the settings name. A job that is still running leaves nothing either. If a machine could not be reached, the command says so and exits 125, so run it again once that machine is on. Run it in each clone that you started `--keep` jobs from.
 
 ## Read the host
 
