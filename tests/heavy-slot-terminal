@@ -21,7 +21,7 @@ shell, terminal = pty.fork()
 if shell == 0:
     for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "HEAVY_SLOT_JOB"):
         os.environ.pop(name, None)
-    os.environ.update(HOME=home.name, PS1="ready> ", TERM="dumb")
+    os.environ.update(HOME=home.name, HEAVY_SLOT_SHARED=f"{home.name}/not-shared", PS1="ready> ", TERM="dumb")
     os.execvp("bash", ["bash", "--norc", "--noprofile", "-i"])
 
 screen = ""

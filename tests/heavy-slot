@@ -13,6 +13,7 @@ work=$(mktemp -d)
 failures=0
 unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB
 export HOME="$work/home"
+export HEAVY_SLOT_SHARED="$work/not-shared"
 config="$HOME/.config/boatyard/heavy-slots"
 mkdir -p "$HOME/.config/boatyard"
 

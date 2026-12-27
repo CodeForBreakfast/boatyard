@@ -1,13 +1,17 @@
 { pkgs }:
 
+let
+  heavySlot = pkgs.runCommand "heavy-slot" { nativeBuildInputs = [ pkgs.perl ]; } ''
+    install -D ${../../bin/heavy-slot} "$out/bin/heavy-slot"
+    patchShebangs "$out/bin"
+  '';
+in
 {
   checks = {
     heavy-slot = pkgs.runCommand "heavy-slot-test"
-      { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq pkgs.perl pkgs.python3 ]; } ''
-      install -D ${../../bin/heavy-slot} "$TMPDIR/bin/heavy-slot"
-      patchShebangs "$TMPDIR/bin"
-      PATH="$TMPDIR/bin:$PATH" bash ${../../tests/heavy-slot}
-      PATH="$TMPDIR/bin:$PATH" python3 ${../../tests/heavy-slot-terminal}
+      { nativeBuildInputs = [ heavySlot pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq pkgs.perl pkgs.python3 ]; } ''
+      bash ${../../tests/heavy-slot}
+      python3 ${../../tests/heavy-slot-terminal}
       touch $out
     '';
 
@@ -16,5 +20,7 @@
       shellcheck ${../../tests/heavy-slot}
       touch $out
     '';
+  } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    heavy-slot-accounts = import ./accounts-test.nix { inherit pkgs heavySlot; };
   };
 }

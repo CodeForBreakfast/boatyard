@@ -94,6 +94,33 @@ A host runs two heavy jobs at once. To change that, write the number to `~/.conf
 
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 
+### Sharing the slots between accounts
+
+Each account on a host has slots of its own until you set the host up to share them. You need this only where more than one account runs heavy jobs, and it works on Linux. As root, make a group for those accounts and one folder:
+
+```sh
+groupadd heavy-jobs
+usermod -aG heavy-jobs alex
+usermod -aG heavy-jobs robin
+install -d -m 0755 /var/lib/boatyard
+install -d -m 1770 -g heavy-jobs /var/lib/boatyard/heavy-slot
+```
+
+On NixOS:
+
+```nix
+users.groups.heavy-jobs.members = [ "alex" "robin" ];
+systemd.tmpfiles.rules = [
+  "d /var/lib/boatyard 0755 root root -"
+  "d /var/lib/boatyard/heavy-slot 1770 root heavy-jobs -"
+];
+```
+
+- **Do this while no heavy job runs or waits,** because jobs that started before it keep to their own account's slots.
+- **Restart the seats of each account you add.** A program that is already running does not join the group until its account logs in again. Until then `heavy-slot` refuses to run there, and names the folder.
+- **The count moves to `/etc/boatyard/heavy-slots`,** and each account's own file is ignored. Without that file, the host has two slots.
+- **Add only accounts you trust to share the host fairly.** Each one sees the command and folder of every heavy job, and can hold up the others' jobs by taking slots. It cannot read their files or stop their jobs, and needs no sudo.
+
 ### Keeping claims alive
 
 bd leases every claim for 5 minutes. A claim whose lease lapses looks like a dead seat, and `bd reclaim` hands its bead back. boatyard ships no renewer, so the host runs one for every seat that is running, including a seat that is asleep.
