@@ -25,13 +25,23 @@ pkgs.testers.runNixOSTest {
     home = "/home/seats"
 
 
-    def as_service(account, name, command, *properties):
+    def as_service(account, name, command, *options):
         """Runs a command as a system service does, which logs nobody in."""
-        options = " ".join(f"--property={p}" for p in properties)
         return (
-            f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} {options} "
-            f"--setenv=HOME=/home/{account} --setenv=PATH=/run/current-system/sw/bin {command}"
+            f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} "
+            f"--setenv=HOME=/home/{account} --setenv=PATH=/run/current-system/sw/bin "
+            f"--expand-environment=no {' '.join(options)} {command} 2>&1"
         )
+
+
+    def suite(account, name, held_by):
+        said = machine.succeed(as_service(
+            account, name, "${pkgs.bash}/bin/bash /etc/heavy-slot-limit",
+            f"--setenv=HELD_BY={held_by}", "--pipe", "--wait",
+        ))
+        print(said)
+        assert "all passed" in said, said
+        return said
 
 
     def scopes(account):
@@ -50,17 +60,17 @@ pkgs.testers.runNixOSTest {
         assert int(machine.succeed("awk '$1 == \"SwapFree:\" {print $2}' /proc/meminfo")) > 1500000
 
     with subtest("the kernel holds a seat's jobs to their memory, and only a job over its need is stopped"):
-        print(machine.succeed(as_service(
-            "seats", "suite", "${pkgs.bash}/bin/bash /etc/heavy-slot-limit", "Environment=HELD_BY=kernel"
-        ) + " --pipe --wait"))
+        suite("seats", "suite", "kernel")
         assert scopes("seats") == [], scopes("seats")
 
     with subtest("a job that takes its memory at once does not reach the swap"):
         machine.succeed("dmesg --clear")
         before = int(machine.succeed("awk '$1 == \"pswpout\" {print $2}' /proc/vmstat"))
         status, said = machine.execute(as_service(
-            "seats", "sudden", "heavy-slot --memory 0.25 perl -e '$held = pack(q(N), 7) x 400000000; sleep 60' 2>&1"
-        ) + " --pipe --wait 2>&1")
+            "seats", "sudden", "heavy-slot --memory 0.25 perl -e '$held = pack(q(N), 7) x 400000000; sleep 60'",
+            "--pipe", "--wait",
+        ))
+        assert status == 137, status
         assert "because it took more memory than the 0.25 GiB it asked for" in said, said
         swapped = int(machine.succeed("awk '$1 == \"pswpout\" {print $2}' /proc/vmstat")) - before
         assert swapped < 2560, f"{swapped} pages went to swap"
@@ -68,7 +78,7 @@ pkgs.testers.runNixOSTest {
     with subtest("the kernel ends a job for another reason, and the seat is not told that it passed its need"):
         machine.succeed(as_service(
             "seats", "lowered", "heavy-slot --memory 1 sh -c 'echo $$ > lowered.pid; sleep 5; exec tail /dev/zero'",
-            f"StandardError=file:{home}/lowered.said", "RemainAfterExit=yes",
+            f"--property=StandardError=file:{home}/lowered.said", "--remain-after-exit",
         ))
         machine.wait_until_succeeds(f"test -s {home}/lowered.pid")
         group = machine.succeed(f"cut -d: -f3 /proc/$(cat {home}/lowered.pid)/cgroup").strip()
@@ -88,10 +98,7 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_fails("pgrep -xf 'sleep 1234'", timeout=30)
 
     with subtest("an account with nothing set up is told so, and its jobs are watched instead"):
-        said = machine.succeed(as_service(
-            "visitor", "unprepared", "${pkgs.bash}/bin/bash /etc/heavy-slot-limit", "Environment=HELD_BY=watch"
-        ) + " --pipe --wait 2>&1")
-        print(said)
+        said = suite("visitor", "unprepared", "watch")
         assert "the kernel does not hold this job to its memory" in said, said
   '';
 }
