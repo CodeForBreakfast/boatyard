@@ -85,29 +85,18 @@ pkgs.testers.runNixOSTest {
             "'cat read > /dev/null; echo 1000 > /proc/self/oom_score_adj; echo $$ > picked.pid; sleep 1000'",
             f"--property=StandardError=file:{home}/picked.said", "--remain-after-exit",
         ))
-        machine.wait_until_succeeds(f"test -s {home}/picked.pid")
+        machine.wait_until_succeeds(f"test -s {home}/picked.pid", timeout=60)
         machine.succeed("echo f > /proc/sysrq-trigger")
         machine.wait_until_succeeds("systemctl show -P SubState picked | grep -E 'exited|failed'", timeout=60)
         assert machine.succeed("systemctl show -P ExecMainStatus picked").strip() == "137"
         assert machine.succeed(f"cat {home}/picked.said") == ""
 
-    with subtest("MEASURE: files that a job writes faster than the disk takes them"):
-        for need in ["0.1", "0.25", "0.5"]:
-            for go in range(3):
-                status, said = machine.execute(as_service(
-                    "seats", f"writes-{need}-{go}",
-                    f"heavy-slot --memory {need} head -c 1200M /dev/zero", f"--property=StandardOutput=truncate:{home}/written",
-                    "--wait",
-                ))
-                print(f"MEASURED {need} GiB, go {go}: status {status}")
-                machine.succeed(f"rm {home}/written; sync")
-
     with subtest("a job ends with the service that its seat runs in"):
         machine.succeed(
             "systemd-run --user --machine=seats@ --unit=seat --setenv=PATH=/run/current-system/sw/bin "
-            "heavy-slot --memory 0.1 sh -c 'timeout 1000 sleep 1234; sleep 1000'"
+            "/run/current-system/sw/bin/heavy-slot --memory 0.1 sh -c 'timeout 1000 sleep 1234; sleep 1000'"
         )
-        machine.wait_until_succeeds("pgrep -xf 'sleep 1234'")
+        machine.wait_until_succeeds("pgrep -xf 'sleep 1234'", timeout=60)
         assert len(scopes("seats")) == 1, scopes("seats")
         machine.succeed("systemctl --user --machine=seats@ stop seat")
         machine.wait_until_fails("pgrep -xf 'sleep 1234'", timeout=30)
@@ -116,7 +105,7 @@ pkgs.testers.runNixOSTest {
         machine.succeed(
             "systemd-run --user --machine=seats@ --unit=launcher --property=KillMode=process "
             "--setenv=PATH=/run/current-system/sw/bin --expand-environment=no "
-            "sh -c 'echo ran >> launched; (sleep 2; heavy-slot --memory 0.1 sh -c \"sleep 3; echo finished > left\") & sleep 1'"
+            "/run/current-system/sw/bin/sh -c 'echo ran >> launched; (sleep 2; heavy-slot --memory 0.1 sh -c \"sleep 3; echo finished > left\") & sleep 1'"
         )
         machine.wait_until_succeeds(f"test -s {home}/left", timeout=60)
         assert machine.succeed(f"cat {home}/launched") == "ran\n"
