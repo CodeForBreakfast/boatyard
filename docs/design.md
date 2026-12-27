@@ -388,6 +388,29 @@ A heavy job is a build, a full test suite or a flake check. Each seat reads the 
 - **A job inside a job shares its slot,** because waiting for a second slot while holding the first could wait for ever.
 - **It is written in Perl,** which macOS and most Linux systems carry. macOS has no `flock` command.
 
+### Heavy jobs across machines
+
+**`heavy-slot` grows to run heavy jobs on whichever of a person's machines has room, and boatyard adopts no job scheduler.** This is decided and not yet built. Each machine keeps its own slots, booked times and memory set aside, and answers live whether it would start a job now. The machine that asks reaches the others over ssh. There is no central queue, so a machine that is off is only one that does not answer.
+
+A person's machines may be laptops and a desktop that is often off. Some may be Macs, and jobs may run under an account with no sudo. Each scheduler we compared falls short there:
+
+- **fleetq** is the closest. It is one queue for coding agents over ssh, and runs on Linux and macOS. But its daemon serves one account, and a daemon on each of two laptops would know only the jobs it placed itself. It sends committed files only, and brings back logs and a result but not the files a job makes. It samples a job's memory, so the kernel does not enforce the limit. It has no booking, and drains its whole queue rather than one machine.
+- **HTCondor** returns files, drains one machine and runs on macOS. But it needs daemons that run as root on each machine before it can limit memory or serve several accounts. It matches no new jobs to machines while its central manager is off. Its documentation gives no memory limit on macOS, and no booking beyond a weekly timetable in its settings.
+- **Slurm** has bookings, draining and kernel memory limits. It does not run on macOS, its daemon on each machine runs as root, and it expects the same user ids on every machine.
+- **HyperQueue** officially supports Linux only. It counts memory when it places a job but does not limit it. It serves one user, its documentation gives no way to copy files, and its jobs stop when its server does.
+- **Kubernetes** limits memory in the kernel and can withdraw one machine. But a Mac cannot be a node, and a node that goes off is a failure that loses its jobs. A job runs in a container image, and its files need storage of their own to come back. It has no booking.
+
+Nix chooses a machine for its own builds, so a build it sends elsewhere bypasses any of these. Counting that build is the same work with or without a scheduler.
+
+We read the documentation of all five and the source of fleetq and parts of HTCondor's. We ran none of them.
+
+Two things change from the list above, and the rest still holds on Linux and on macOS:
+
+- **The slots will belong to the machine, not to one user on it,** because jobs from another machine may arrive under an account of their own.
+- **Jobs will start in the order they asked on each machine, with no one order across machines.** That is the price of having no central queue.
+
+**Linux can hold a job to its memory without sudo,** where systemd manages the account's processes. In a trial the limit also held a process that `timeout` had moved out of the job's group. On macOS we know of no kernel limit for a whole job, so something has to watch its memory and stop it.
+
 ## Packaging
 
 - **One repository, one Claude Code plugin, `boatyard`.** It holds the skills and puts the executables in its `bin/`, which reaches the Bash tool's path.
