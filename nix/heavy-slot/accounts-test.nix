@@ -61,6 +61,15 @@ pkgs.testers.runNixOSTest {
         machine.fail(f"test -e /home/{account}/{name}.pid")
 
 
+    withheld = "waiting for the host to be put back"
+
+
+    def reads_as_withdrawn_by(*accounts):
+        for reader in ["alex", "robin", "root"]:
+            withdrawals = machine.succeed(as_account(reader, "heavy-slot --withdrawals")).splitlines()
+            assert sorted(json.loads(w)["account"] for w in withdrawals) == sorted(accounts), withdrawals
+
+
     def record_of(name):
         return machine.succeed(f"grep -l '\"{name}\"' {shared}/*.json").strip()
 
@@ -198,6 +207,52 @@ pkgs.testers.runNixOSTest {
         waits("robin", "robin-later")
         machine.wait_until_succeeds("test -s /home/robin/robin-later.pid", timeout=90)
         assert machine.succeed(as_account("robin", "heavy-slot --bookings")) == ""
+
+    with subtest("on a withdrawn machine, both accounts' jobs wait while an earlier one finishes"):
+        machine.succeed("kill -9 $(cat /home/robin/robin-later.pid)")
+        ask("alex", "alex-runs-on")
+        starts("alex", "alex-runs-on")
+        shown = machine.succeed(as_account("alex", "heavy-slot --withdraw upgrade")).splitlines()
+        assert len(shown) == 1 and "job alex-runs-on, in /home/alex" in shown[0], shown
+        for account in ["alex", "robin"]:
+            ask(account, f"{account}-withheld")
+            waits(account, f"{account}-withheld", withheld)
+        machine.succeed("kill -0 $(cat /home/alex/alex-runs-on.pid)")
+        machine.succeed("kill -9 $(cat /home/alex/alex-runs-on.pid)")
+        machine.wait_until_fails(as_account("alex", "heavy-slot --list") + " | grep running", timeout=30)
+        for account in ["alex", "robin"]:
+            waits(account, f"{account}-withheld", withheld)
+
+    with subtest("every account reads that the machine is withdrawn, and only the one that did it can put it back"):
+        reads_as_withdrawn_by("alex")
+        refusal = machine.fail(as_account("robin", "heavy-slot --put-back 2>&1"))
+        assert "alex" in refusal, refusal
+        reads_as_withdrawn_by("alex")
+        machine.succeed(as_account("alex", "heavy-slot --put-back"))
+        for account in ["alex", "robin"]:
+            starts(account, f"{account}-withheld")
+            machine.succeed(f"kill -9 $(cat /home/{account}/{account}-withheld.pid)")
+            assert machine.succeed(as_account(account, "heavy-slot --withdrawals")) == ""
+
+    with subtest("a machine that two accounts withdrew stays withdrawn until both put it back"):
+        for account in ["alex", "robin"]:
+            machine.succeed(as_account(account, "heavy-slot --withdraw"))
+        reads_as_withdrawn_by("alex", "robin")
+        refusal = machine.fail(as_account("alex", "heavy-slot --put-back 2>&1"))
+        assert "robin" in refusal and "alex" not in refusal, refusal
+        reads_as_withdrawn_by("robin")
+
+    with subtest("a machine that restarts is still withdrawn, until root puts it back"):
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("multi-user.target")
+        reads_as_withdrawn_by("robin")
+        for account in ["alex", "robin"]:
+            ask(account, f"{account}-restarted")
+            waits(account, f"{account}-restarted", withheld)
+        machine.succeed("heavy-slot --put-back")
+        for account in ["alex", "robin"]:
+            starts(account, f"{account}-restarted")
 
     with subtest("an account that is not let in is told so, and takes no slot of its own"):
         status, said = machine.execute(as_account("visitor", "heavy-slot touch ran 2>&1"))
