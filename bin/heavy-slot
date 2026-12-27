@@ -723,6 +723,8 @@ sub unit_of_seat {
 # or else nothing and the reason why not.
 sub limit_in_kernel {
     my ($job, $pid) = @_;
+    return undef, 'it is set to crash the host instead, by vm.panic_on_oom=2'
+        if (slurp('/proc/sys/vm/panic_on_oom') // '') eq "2\n";
     my ($scope, $limit, $seat) = (scope_of($job), byte_limit($job), unit_of_seat());
     my @properties = (
         [qw(PIDs au 1), $pid], [qw(MemoryMax t), $limit], [qw(MemorySwapMax t 0)], [qw(OOMPolicy s kill)],

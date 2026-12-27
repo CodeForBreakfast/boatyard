@@ -8,6 +8,8 @@ let
   common = {
     environment.systemPackages = [ heavyJob ];
     virtualisation.memorySize = 4096;
+    # A test machine would crash where the kernel stops a job.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
   };
 
   # Tries every way out of its sandbox that it knows, and says what it found.

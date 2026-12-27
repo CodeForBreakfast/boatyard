@@ -118,6 +118,7 @@ A heavy job that takes more memory than it asked for is stopped. On Linux the ke
   ```
 
   On NixOS, set `users.users.seats.linger = true;`.
+- **`vm.panic_on_oom` at 0 or 1.** It is 0 unless you changed it. At 2, the kernel crashes the host where a job reaches its limit, so `heavy-slot` sets no limit.
 
 To check, run this as the account, in the way that its seats run. It says so where the kernel does not hold the job, and why:
 

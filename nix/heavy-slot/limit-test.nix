@@ -11,6 +11,8 @@ pkgs.testers.runNixOSTest {
     virtualisation.diskSize = 4096;
     # A test machine has no swap otherwise.
     swapDevices = pkgs.lib.mkOverride 0 [{ device = "/swap"; size = 2048; }];
+    # A test machine would crash where the kernel stops a job.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
     users.users = {
       alex.isNormalUser = true;
       # No person logs in to this one, as with an account made for seats.
@@ -100,5 +102,10 @@ pkgs.testers.runNixOSTest {
     with subtest("an account with nothing set up is told so, and its jobs are watched instead"):
         said = suite("visitor", "unprepared", "watch")
         assert "the kernel does not hold this job to its memory" in said, said
+
+    with subtest("a kernel that would crash the host at a job's limit is given none"):
+        machine.succeed("sysctl vm.panic_on_oom=2")
+        said = machine.succeed(as_service("seats", "crashing", "heavy-slot true", "--pipe", "--wait"))
+        assert "vm.panic_on_oom=2" in said, said
   '';
 }
