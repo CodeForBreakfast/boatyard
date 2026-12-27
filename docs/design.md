@@ -442,10 +442,10 @@ A heavy job is a build, a full test suite or a flake check. Each seat reads the 
   - Only the account that runs a job reads its log, which stays in that account's own state folder. It notes on the job's record where Nix builds, so every account that shares the slots counts the job alike.
   - A job that builds so many things at once that its record would pass the limit is no longer followed, and keeps its slot until it ends.
   - The log needs Nix 2.30 or later. An older Nix warns that it does not know the setting, and its job keeps its slot.
-- **A Nix build that another machine sends here holds a slot and memory, as a job started here does.** Nix chooses between machines itself, so such a build comes in through Nix's own login and never runs `heavy-slot`. The host would otherwise look free while it works for another machine.
+- **A Nix build that another machine sends here holds a slot and memory, as a job started here does.** Nix chooses between machines itself, so such a build comes in through Nix's own login and never runs `heavy-slot`.
   - `heavy-slot` finds the build in the host's list of processes. The other machine starts `nix-daemon --stdio` or `nix-store --serve` here over ssh, and the build runs beneath that process or beneath the one that Nix's daemon started for it, as one of Nix's build users. Every account can see this, even one that Nix's daemon refuses, and the host needs no setup for it.
-  - Nothing records the build, so nothing is left behind when it is killed.
-  - An account can give a process of its own the name of one of Nix's. So a build counts only beneath a process that root owns, as it runs wherever Nix has build users. An account that the shared slots leave out cannot hold up the others' jobs by a name alone.
+  - Nothing records the build, so a killed one leaves nothing behind.
+  - An account can give a process of its own the name of one of Nix's. So a build counts only beneath a process that root owns, or an account that the shared slots leave out could hold up the others' jobs. A build by a Nix that has no build users is therefore not counted.
   - Only the building counts. A connection that copies files holds nothing.
   - The builds that come in over one connection count as one job. Nix opens a connection for each build that it hands to another machine.
   - Nobody says how much memory the build needs, so it counts as a job that names no need.
