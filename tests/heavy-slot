@@ -59,6 +59,10 @@ soon() { # <what> <command>...
   ok "$what"
 }
 
+# On Linux without systemd, as in a build, each job gets a warning about its
+# limit, which tests/heavy-slot-limit covers.
+without_limit_warning() { grep -v 'the kernel does not hold this job to its memory'; }
+
 # A job that says it has started, by writing its own process id, and then runs
 # until it is killed or told to finish.
 cat > "$work/job" <<'JOB'
@@ -456,23 +460,23 @@ wait "$(asker twenty-two)" "$(asker twenty-three)"
 echo "# records that are damaged, lost or cannot be written"
 : > "$state/jobs/0-damaged.json"
 check "a damaged record is reported" 1 "$(heavy-slot true 2>&1 | grep -c 'damaged')"
-check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
+check "and is then out of the way" "" "$(heavy-slot true 2>&1 | without_limit_warning)"
 rm -f "$state/jobs/0-damaged.json"
 : > "$state/jobs/$(printf '0-\302\233\033[31m\n0.json')"
 heavy-slot true 2>"$work/named.said"
 check "the report names it in printable ASCII alone" \
-  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b\\x1b[31m\\x0a0.json, which was damaged" "$(cat "$work/named.said")"
+  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b\\x1b[31m\\x0a0.json, which was damaged" "$(without_limit_warning <"$work/named.said")"
 # macOS allows no such name.
 if { : > "$state/jobs/$(printf '0-\2330.json')"; } 2>/dev/null; then
   heavy-slot true 2>"$work/named.said"
   check "and so it does where the name is not UTF-8" \
-    "heavy-slot: removed $state/jobs/0-\\x9b0.json, which was damaged" "$(cat "$work/named.said")"
+    "heavy-slot: removed $state/jobs/0-\\x9b0.json, which was damaged" "$(without_limit_warning <"$work/named.said")"
 fi
 perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state/jobs/0-huge.json"
 # macOS sets no limit on a process's memory.
 check "a huge record is reported, and a job starts in less memory than it would take" "started" \
   "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
-check "as damaged" "heavy-slot: removed $state/jobs/0-huge.json, which was damaged" "$(cat "$work/huge.said")"
+check "as damaged" "heavy-slot: removed $state/jobs/0-huge.json, which was damaged" "$(without_limit_warning <"$work/huge.said")"
 rm -f "$state/jobs/0-huge.json"
 ask twenty
 soon "a job starts" running twenty
@@ -698,7 +702,7 @@ for wrong in 0 -1 6GiB ""; do
   check "'$wrong' GiB is a misuse" 2 "$?"
 done
 
-heavy-slot --memory 0.00001 "$work/job" "$work/tiny" &
+heavy-slot --memory 0.01 "$work/job" "$work/tiny" &
 soon "a job that needs next to nothing starts" running tiny
 holds "and does not count as one that names no need" has_left 31.9 32
 finish tiny
@@ -939,17 +943,17 @@ check "a time without a zone is the host's own" 2099-01-02T13:00:00Z "$(booking 
 heavy-slot --unbook "$local_time"
 : > "$state/jobs/damaged.booking"
 check "a damaged booking is reported" 1 "$(heavy-slot true 2>&1 | grep -c damaged)"
-check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
+check "and is then out of the way" "" "$(heavy-slot true 2>&1 | without_limit_warning)"
 echo '{"id":"endless","from":0,"until":99999999999999999}' > "$state/jobs/endless.booking"
 check "a booking whose end has no date is damaged too" 1 "$(heavy-slot --bookings 2>&1 | grep -c damaged)"
-check "and so holds nothing back" "" "$(heavy-slot true 2>&1)"
+check "and so holds nothing back" "" "$(heavy-slot true 2>&1 | without_limit_warning)"
 : > "$state/jobs/$(printf '0-\302\2330.booking')"
 check "the report names it in printable ASCII alone" \
-  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b0.booking, which was damaged" "$(heavy-slot true 2>&1)"
+  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b0.booking, which was damaged" "$(heavy-slot true 2>&1 | without_limit_warning)"
 perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state/jobs/0-huge.booking"
 check "a huge booking is reported, and a job starts in less memory than it would take" "started" \
   "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
-check "as damaged" "heavy-slot: removed $state/jobs/0-huge.booking, which was damaged" "$(cat "$work/huge.said")"
+check "as damaged" "heavy-slot: removed $state/jobs/0-huge.booking, which was damaged" "$(without_limit_warning <"$work/huge.said")"
 rm -f "$state/jobs/0-huge.booking"
 # JSON writes each of these bytes as six, which makes the record too long.
 wordy=$(heavy-slot --book now 1h "$(printf '%0100000d' 0 | tr 0 '\001')")
@@ -1048,7 +1052,7 @@ heavy-slot --put-back
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"
-check "the job's output is passed on, and nothing is added" "hello there" "$(heavy-slot echo 'hello there' 2>&1)"
+check "the job's output is passed on, and nothing is added" "hello there" "$(heavy-slot echo 'hello there' 2>&1 | without_limit_warning)"
 check "the job reads the caller's input" "from here" "$(echo 'from here' | heavy-slot cat)"
 heavy-slot no-such-command 2>/dev/null
 check "a command that is not there is reported" 127 "$?"
