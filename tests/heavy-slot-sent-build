@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# heavy-slot beside a Nix build that comes in as another machine's do. See
+# docs/design.md, "Heavy-job slots".
+#
+# Run it with heavy-slot on the path, on a host with a Nix daemon that no other
+# machine sends builds to meanwhile. It keeps its slots in a throwaway home. A
+# stand-in for ssh runs Nix's side of the other machine here, so this needs no
+# second one. The builds only sleep.
+#
+# Needs: bash, coreutils or macOS's own tools, nix, heavy-slot.
+set -uo pipefail
+
+work=$(mktemp -d)
+failures=0
+unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB
+export HOME="$work/home"
+export HEAVY_SLOT_SHARED="$work/not-shared"
+export HEAVY_SLOT_HOST_MEMORY="$work/host-memory"
+mkdir -p "$HOME/.config/boatyard" "$work/bin"
+echo 16 16 > "$work/host-memory"
+
+end_everything() {
+  local pid
+  for pid in $(jobs -p); do kill "$pid" 2>/dev/null; done
+  wait
+}
+trap 'end_everything; rm -rf "$work"' EXIT
+
+holds() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then echo "ok: $what"; else echo "FAIL: $what"; failures=$((failures + 1)); heavy-slot --list; fi
+}
+soon() { # <what> <command>...
+  local what=$1 tries=0
+  shift
+  until "$@" || [ "$tries" -gt 150 ]; do
+    tries=$((tries + 1))
+    sleep 0.2
+  done
+  holds "$what" "$@"
+}
+
+# Nix has the real one print a word once it is connected, and waits for that.
+cat > "$work/bin/ssh" <<'SH'
+#!/bin/sh
+until [ $# -eq 0 ]; do
+  case "$1" in
+    nix-daemon* | nix-store*)
+      echo started
+      exec /bin/sh -c "$*"
+      ;;
+  esac
+  shift
+done
+exit 1
+SH
+chmod +x "$work/bin/ssh"
+
+cat > "$work/build.nix" <<'NIX'
+{ name, seconds, tools }:
+let
+  isInStore = builtins.substring 0 11 tools == "/nix/store/";
+in
+derivation {
+  inherit name;
+  system = builtins.currentSystem;
+  builder = "/bin/sh";
+  args = [ "-c" "${if isInStore then builtins.storePath tools else tools}/sleep ${seconds}; echo done > $out" ];
+}
+NIX
+
+send() { # <seconds>
+  PATH="$work/bin:$PATH" nix-build --no-out-link --store ssh-ng://here "$work/build.nix" \
+    --argstr name "sent-$$-$1" --argstr seconds "$1" \
+    --argstr tools "$(dirname "$(realpath "$(command -v sleep)")")" > "$work/sent-$1.said" 2>&1 &
+  sent=$!
+}
+ask() { # <name> <GiB>
+  heavy-slot --memory "$2" touch "$work/$1.ran" 2>/dev/null &
+}
+ran() { [ -e "$work/$1.ran" ]; }
+is_listed() { heavy-slot --list | grep '^building for another machine ' >/dev/null; }
+is_not_listed() { ! is_listed; }
+listed_once() { [ "$(heavy-slot --list | grep -c '^building for another machine ')" = 1 ]; }
+stays_waiting() { sleep 3; is_listed && ! ran "$1"; }
+
+echo 1 > "$HOME/.config/boatyard/heavy-slots"
+send 15
+soon "a build that another machine sends is listed" is_listed
+sleep 60 | nix-daemon --stdio > /dev/null 2>&1 &
+sleep 1
+holds "a connection that builds nothing is not listed beside it" listed_once
+ask for-the-slot 0.1
+holds "a job waits for the build's slot" stays_waiting for-the-slot
+soon "it starts once the build ends" ran for-the-slot
+soon "the build is no longer listed" is_not_listed
+wait "$sent"
+holds "the build succeeded" test "$?" = 0
+
+echo 2 > "$HOME/.config/boatyard/heavy-slots"
+send 600
+soon "a second build is listed" is_listed
+ask that-fits 5
+soon "a job that fits beside the build starts" ran that-fits
+ask for-the-memory 7
+holds "one that does not fit waits for the build's memory, with a slot free" stays_waiting for-the-memory
+kill "$sent"
+soon "it starts once the build is killed" ran for-the-memory
+soon "the killed build is no longer listed" is_not_listed
+
+[ "$failures" -eq 0 ] || { echo "$failures failed"; cat "$work"/*.said; exit 1; }
+echo "all passed"
