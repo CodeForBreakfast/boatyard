@@ -78,10 +78,11 @@ pkgs.testers.runNixOSTest {
         assert swapped < 2560, f"{swapped} pages went to swap"
 
     with subtest("the kernel ends a job because the host has no memory, and the seat is not told that it passed its need"):
-        # Files fill the job up to its limit, and the kernel then picks the job first.
+        # What the job reads fills it up to its limit, and the kernel then picks the job first.
+        machine.succeed(f"head -c 300M /dev/zero > {home}/read; sync; echo 3 > /proc/sys/vm/drop_caches")
         machine.succeed(as_service(
             "seats", "picked", "heavy-slot --memory 0.1 sh -c "
-            "'head -c 300M /dev/zero > picked.file; echo 1000 > /proc/self/oom_score_adj; echo $$ > picked.pid; sleep 1000'",
+            "'cat read > /dev/null; echo 1000 > /proc/self/oom_score_adj; echo $$ > picked.pid; sleep 1000'",
             f"--property=StandardError=file:{home}/picked.said", "--remain-after-exit",
         ))
         machine.wait_until_succeeds(f"test -s {home}/picked.pid")
@@ -89,6 +90,17 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds("systemctl show -P SubState picked | grep -E 'exited|failed'", timeout=60)
         assert machine.succeed("systemctl show -P ExecMainStatus picked").strip() == "137"
         assert machine.succeed(f"cat {home}/picked.said") == ""
+
+    with subtest("MEASURE: files that a job writes faster than the disk takes them"):
+        for need in ["0.1", "0.25", "0.5"]:
+            for go in range(3):
+                status, said = machine.execute(as_service(
+                    "seats", f"writes-{need}-{go}",
+                    f"heavy-slot --memory {need} head -c 1200M /dev/zero", f"--property=StandardOutput=truncate:{home}/written",
+                    "--wait",
+                ))
+                print(f"MEASURED {need} GiB, go {go}: status {status}")
+                machine.succeed(f"rm {home}/written; sync")
 
     with subtest("a job ends with the service that its seat runs in"):
         machine.succeed(
