@@ -2,8 +2,9 @@
 # heavy-slot: runs a heavy job in one of the few slots that every seat on the
 # host shares. See docs/design.md, "Heavy-job slots".
 #
-# Needs: perl, and on macOS mac-has-room beside it and macOS's own ps, sysctl
-# and top.
+# Needs: perl. On Linux, systemd's busctl and systemctl, for the kernel to hold
+# a job to its memory. On macOS, mac-has-room beside it and macOS's own ps,
+# sysctl and top.
 use strict;
 use warnings;
 
@@ -51,6 +52,8 @@ job until the job ends. An eighth of the host's memory is never promised. A job
 that needs more than the rest is refused. One that names no need counts as 8
 GiB, or as half the host's memory where that is less. While a job waits for
 memory, later jobs that fit may go ahead of it.
+A job that takes more than its need is stopped, with everything it started.
+heavy-slot then says so and exits 137.
 
 --when runs a shell test once the job has a slot, and starts the job where it
 passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
@@ -625,7 +628,8 @@ sub taken_by {
 # job's builds in a process that names the job's own as its client.
 sub processes_of {
     my ($job, @processes) = @_;
-    my ($leader, %is_in) = $job->{process}{pid};
+    my $leader = $job->{process}{pid};
+    my %is_in = map { $_->{pid} => 1 } grep { $_->{is_known} } @processes;
     my $found;
     do {
         $found = keys %is_in;
@@ -648,15 +652,21 @@ sub linux_processes {
     my $only_forked = 0x40;
     return map {
         my $folder = $_;
-        my ($pid, $name, $parent, $group, $flags) =
-            (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) \S (\d+) (\d+) \d+ \d+ -?\d+ (\d+) /s;
-        !defined $pid ? () : {
-            pid => $pid, parent => $parent, group => $group,
+        my ($pid, $name, $rest) = (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) (.*)/s;
+        my ($parent, $group, $flags, $start) = (split ' ', $rest // '')[1, 2, 6, 19];
+        !defined $start ? () : {
+            pid => $pid, parent => $parent, group => $group, start => $start,
             client => $name eq 'nix-daemon' ? client_in(slurp("$folder/cmdline") // '') : undef,
             memory => sub {
                 return 0 if $flags & $only_forked;
                 # Pages that hold a file still count as available.
                 return (slurp("$folder/status") // '') =~ /^RssAnon:\s+(\d+) kB$/m ? $1 / 1024 ** 2 : 0;
+            },
+            # Memory that several processes share is split between them here, but
+            # only the process's own account can read it.
+            own_share => sub {
+                my $sizes = slurp("$folder/smaps_rollup") // '';
+                return sum0(map { $_ / 1024 ** 2 } $sizes =~ /^(?:Pss_Anon|Pss_Shmem|SwapPss):\s+(\d+) kB$/mg);
             },
         };
     } glob '/proc/[0-9]*';
@@ -676,6 +686,110 @@ sub mac_processes {
             memory => sub { ($flags{$pid} // 0) & $ran_a_program ? $size * $gib_in{$unit} : 0 },
         };
     } `/usr/bin/top -l 1 -stats pid,ppid,pgrp,mem`;
+}
+
+# --- Holding a job to its memory ---------------------------------------------
+
+# Linux holds a job in a systemd scope, which every process that the job starts
+# is born in and cannot leave without asking another service to move it.
+sub scope_of { return "heavy-slot-$_[0]{id}.scope" }
+
+sub byte_limit {
+    my $largest_page = 64 * 1024;
+    return max(1, int(need_of($_[0]) * 1024 ** 3 / $largest_page)) * $largest_page;
+}
+
+# A seat's own bus may be a private one, and a service has no address for any.
+sub ask_systemd {
+    my ($program, @arguments) = @_;
+    local $ENV{XDG_RUNTIME_DIR} = "/run/user/$<";
+    local $ENV{PATH} = ($ENV{PATH} // '') . ':/run/current-system/sw/bin:/usr/bin:/bin';
+    delete local $ENV{DBUS_SESSION_BUS_ADDRESS};
+    my $command = join ' ', map { quotemeta } $program, '--user', @arguments;
+    my $said = `$command 2>&1`;
+    return ($? == 0, $said);
+}
+
+# Without this, a job would run on after the service that its seat runs in was
+# stopped.
+sub unit_of_seat {
+    my ($unit) = (slurp('/proc/self/cgroup') // '')
+        =~ m{^0::.*/user\@$<\.service/(?:[^/\n]+\.slice/)*([^/\n]+\.(?:service|scope))(?:/|$)}m;
+    return $unit;
+}
+
+# Returns why the kernel does not hold the job to its memory, or nothing.
+sub fault_in_kernel_limit {
+    my ($job, $pid) = @_;
+    my ($scope, $limit, $seat) = (scope_of($job), byte_limit($job), unit_of_seat());
+    my @properties = (
+        [qw(PIDs au 1), $pid], [qw(MemoryMax t), $limit], [qw(MemorySwapMax t 0)], [qw(OOMPolicy s kill)],
+        ($seat ? [qw(BindsTo as 1), $seat] : ()),
+    );
+    my ($asked, $said) = ask_systemd('busctl', 'call', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
+        'org.freedesktop.systemd1.Manager', 'StartTransientUnit', 'ssa(sv)a(sa(sv))',
+        $scope, 'fail', scalar @properties, (map { @$_ } @properties), 0);
+    return (split /\n/, $said)[-1] // 'busctl failed' unless $asked;
+    # systemd answers before it has moved the job.
+    my $until = time + 5;
+    until (is_held_in($scope, $pid, $limit)) {
+        return 'systemd did not set the limit' if time > $until;
+        sleep 0.01;
+    }
+    return;
+}
+
+sub is_held_by_kernel {
+    my ($job, $pid) = @_;
+    my $fault = fault_in_kernel_limit($job, $pid) // return 1;
+    say_once("the kernel does not hold this job to its memory: $fault. heavy-slot checks the job every second "
+        . 'instead, which can be too late. Its README says what the host needs.');
+    return;
+}
+
+sub is_held_in {
+    my ($scope, $pid, $limit) = @_;
+    my ($group) = (slurp("/proc/$pid/cgroup") // '') =~ m{^0::(.*/\Q$scope\E)$}m or return;
+    my ($memory, $swap) = map { slurp("/sys/fs/cgroup$group/$_") // '' } qw(memory.max memory.swap.max);
+    return $memory eq "$limit\n" && $swap eq "0\n";
+}
+
+# The kernel also kills a job where the whole host runs out of memory, and such
+# a job may have kept to its need.
+sub was_stopped_by_kernel {
+    my ($job) = @_;
+    my %is;
+    my $until = time + 5;
+    do {
+        sleep 0.05 if %is;
+        my (undef, $said) = ask_systemd('systemctl', 'show', '--property=ActiveState,Result,MemoryPeak', scope_of($job));
+        %is = $said =~ /^(\w+)=(.*)$/mg;
+    } while (($is{ActiveState} // '') =~ /^(?:active|deactivating)\z/ && time < $until);
+    return unless ($is{Result} // '') eq 'oom-kill';
+    ask_systemd('systemctl', 'reset-failed', scope_of($job));
+    return ($is{MemoryPeak} // '') !~ /^\d+\z/ || $is{MemoryPeak} >= 0.9 * byte_limit($job);
+}
+
+# A process can leave the job's group and outlive its parent, so each one that
+# was seen in the job stays in it. Nix's daemon does its builds as another
+# account, and nothing here could stop them.
+sub processes_it_started {
+    my ($job, $seen) = @_;
+    my @processes = map { { %$_, client => undef, is_known => $seen->{"$_->{pid} $_->{start}"} } } processes_now();
+    my @own = processes_of($job, @processes);
+    $seen->{"$_->{pid} $_->{start}"} = 1 for @own;
+    return @own;
+}
+
+sub is_stopped_over_limit {
+    my ($job, $seen) = @_;
+    return if need_of($job) >= sum0 map { $_->{own_share}->() } processes_it_started($job, $seen);
+    my %is_stopped;
+    # One that was about to start another may have done so meanwhile.
+    while (my @left = grep { !$is_stopped{ $_->{pid} }++ } processes_it_started($job, $seen)) {
+        kill 'KILL', map { $_->{pid} } @left;
+    }
+    return 1;
 }
 
 # --- The slots ---------------------------------------------------------------
@@ -754,7 +868,8 @@ sub join_queue {
             asked => $asked,
             alone => $alone,
             test => test_on_record($test),
-            memory_gib => $memory,
+            memory_gib => $memory // assumed_need(),
+            names_no_need => defined $memory ? JSON::PP::false : JSON::PP::true,
             during => shortened($during),
             command => shortened_command(@command),
             cwd => shortened(getcwd() // ''),
@@ -981,32 +1096,40 @@ sub start {
         next if ($SIG{$signal} // '') eq 'IGNORE';
         $SIG{$signal} = sub { kill $signal, -$pid };
     }
-    keep_time($job);
+    my $verdict = keep_time($job, $^O eq 'linux' && is_held_by_kernel($job, $pid));
     syswrite $say, '.';
-    return $pid;
+    return ($pid, $verdict);
 }
 
 # Stands apart from the seat, so that a job which outlives this command, or is
-# killed along with it, still has its end on record.
+# killed along with it, still has its end on record and is held to its memory.
+# It writes to the file that it returns where the job was stopped for memory.
 sub keep_time {
-    my ($job) = @_;
-    my $child = fork // return;
+    my ($job, $is_held_by_kernel) = @_;
+    pipe my $verdict, my $say or refuse("cannot start the job: $!");
+    my $child = fork // refuse("cannot start the job: $!");
     if ($child) {
         waitpid $child, 0;
-        return;
+        return $verdict;
     }
     POSIX::setsid();
     POSIX::_exit(0) if fork // 1;
     chdir '/';
-    POSIX::close($_) for 0 .. 255;
+    $SIG{PIPE} = 'IGNORE';
+    POSIX::close($_) for grep { $_ != fileno $say } 0 .. 255;
     POSIX::open('/dev/null', POSIX::O_RDWR()) for 0 .. 2;
+    my ($is_stopped, %seen);
     while (is_running($job)) {
         seen($job);
+        $is_stopped ||= is_stopped_over_limit($job, \%seen) unless $is_held_by_kernel;
         # Reading the jobs also follows Nix, so the history has the time away
         # even where no other job is looking.
         locked(\&current_jobs) if is_followed($job);
         sleep 1;
     }
+    $is_stopped = was_stopped_by_kernel($job) if $is_held_by_kernel;
+    syswrite $say, '.' if $is_stopped;
+    close $say;
     locked(\&current_jobs);
     POSIX::_exit(0);
 }
@@ -1030,10 +1153,20 @@ sub wait_for_end {
     }
 }
 
+sub say_stopped_for_memory {
+    my ($job) = @_;
+    my $need = need_of($job) . ' GiB';
+    say_once('stopped this job, because it took more memory than the '
+        . ($job->{names_no_need} ? "$need that a job may take where it does not say" : "$need it asked for")
+        . '. If it needs more, start it again and ask for more with --memory <GiB>.');
+}
+
 sub finish {
-    my ($job, $pid) = @_;
+    my ($job, $pid, $verdict) = @_;
     my ($status, $had_terminal) = wait_for_end($pid);
     seen($job);
+    # Every job that is stopped for memory is killed.
+    say_stopped_for_memory($job) if ($status & 127) == POSIX::SIGKILL() && sysread $verdict, my $heard, 1;
     locked(\&current_jobs);
     if ($had_terminal && ($status & 127) == POSIX::SIGINT()) {
         # Ctrl-C reached the job alone, and a script around it should end too.
@@ -1133,9 +1266,8 @@ if (inside_a_job()) {
     become(@ARGV);
 }
 
-$memory //= assumed_need();
 refuse("this job needs $memory GiB of memory, and this host never gives a heavy job more than "
-    . as_gib(most_promised())) if $memory > most_promised();
+    . as_gib(most_promised())) if defined $memory && $memory > most_promised();
 
 my $job = join_queue($alone, $test, $memory, $during, @ARGV);
 do { wait_for_slot($job) } until !defined $test || host_has_room($job, $test);

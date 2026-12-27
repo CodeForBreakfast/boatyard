@@ -1,0 +1,97 @@
+# The kernel holds a job to its memory, for accounts with no sudo on a machine
+# with swap. A build has no systemd to ask, so this takes a virtual machine.
+# See docs/design.md, "Heavy-job slots".
+{ pkgs, heavySlot }:
+
+pkgs.testers.runNixOSTest {
+  name = "heavy-slot-limit";
+
+  nodes.machine = {
+    virtualisation.memorySize = 2048;
+    swapDevices = [{ device = "/swap"; size = 2048; }];
+    users.users = {
+      alex.isNormalUser = true;
+      # No person logs in to this one, as with an account made for seats.
+      seats = { isNormalUser = true; linger = true; };
+      visitor.isNormalUser = true;
+    };
+    environment.systemPackages = [ heavySlot pkgs.perl ];
+    environment.etc."heavy-slot-limit".source = ../../tests/heavy-slot-limit;
+  };
+
+  testScript = ''
+    import shlex
+
+    home = "/home/seats"
+
+
+    def as_service(account, name, command, *properties):
+        """Runs a command as a system service does, which logs nobody in."""
+        options = " ".join(f"--property={p}" for p in properties)
+        return (
+            f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} {options} "
+            f"--setenv=HOME=/home/{account} --setenv=PATH=/run/current-system/sw/bin {command}"
+        )
+
+
+    def scopes(account):
+        return machine.succeed(
+            f"systemctl --user --machine={account}@ list-units --all --plain --no-legend 'heavy-slot-*'"
+        ).split("\n")[:-1]
+
+
+    machine.wait_for_unit("multi-user.target")
+    machine.wait_for_unit("swap.swap")
+    machine.wait_until_succeeds("systemctl is-active user@$(id -u seats)")
+
+    with subtest("the accounts have no sudo, and the machine has swap"):
+        for account in ["alex", "seats"]:
+            machine.fail(f"su - {account} -c 'sudo -n true'")
+        assert int(machine.succeed("awk '$1 == \"SwapFree:\" {print $2}' /proc/meminfo")) > 1500000
+
+    with subtest("the kernel holds a seat's jobs to their memory, and only a job over its need is stopped"):
+        print(machine.succeed(as_service(
+            "seats", "suite", "${pkgs.bash}/bin/bash /etc/heavy-slot-limit", "Environment=HELD_BY=kernel"
+        ) + " --pipe --wait"))
+        assert scopes("seats") == [], scopes("seats")
+
+    with subtest("a job that takes its memory at once does not reach the swap"):
+        machine.succeed("dmesg --clear")
+        before = int(machine.succeed("awk '$1 == \"pswpout\" {print $2}' /proc/vmstat"))
+        status, said = machine.execute(as_service(
+            "seats", "sudden", "heavy-slot --memory 0.25 perl -e '$held = pack(q(N), 7) x 400000000; sleep 60' 2>&1"
+        ) + " --pipe --wait 2>&1")
+        assert "because it took more memory than the 0.25 GiB it asked for" in said, said
+        swapped = int(machine.succeed("awk '$1 == \"pswpout\" {print $2}' /proc/vmstat")) - before
+        assert swapped < 2560, f"{swapped} pages went to swap"
+
+    with subtest("the kernel ends a job for another reason, and the seat is not told that it passed its need"):
+        machine.succeed(as_service(
+            "seats", "lowered", "heavy-slot --memory 1 sh -c 'echo $$ > lowered.pid; sleep 5; exec tail /dev/zero'",
+            f"StandardError=file:{home}/lowered.said", "RemainAfterExit=yes",
+        ))
+        machine.wait_until_succeeds(f"test -s {home}/lowered.pid")
+        group = machine.succeed(f"cut -d: -f3 /proc/$(cat {home}/lowered.pid)/cgroup").strip()
+        machine.succeed(f"echo 50M > /sys/fs/cgroup{group}/memory.max")
+        machine.wait_until_succeeds("systemctl show -P SubState lowered | grep -E 'exited|failed'", timeout=60)
+        assert machine.succeed("systemctl show -P ExecMainStatus lowered").strip() == "137"
+        assert machine.succeed(f"cat {home}/lowered.said") == ""
+
+    with subtest("a job ends with the service that its seat runs in"):
+        machine.succeed(
+            "systemd-run --user --machine=seats@ --unit=seat --setenv=PATH=/run/current-system/sw/bin "
+            "heavy-slot --memory 0.1 sh -c 'timeout 1000 sleep 1234; sleep 1000'"
+        )
+        machine.wait_until_succeeds("pgrep -xf 'sleep 1234'")
+        assert len(scopes("seats")) == 1, scopes("seats")
+        machine.succeed("systemctl --user --machine=seats@ stop seat")
+        machine.wait_until_fails("pgrep -xf 'sleep 1234'", timeout=30)
+
+    with subtest("an account with nothing set up is told so, and its jobs are watched instead"):
+        said = machine.succeed(as_service(
+            "visitor", "unprepared", "${pkgs.bash}/bin/bash /etc/heavy-slot-limit", "Environment=HELD_BY=watch"
+        ) + " --pipe --wait 2>&1")
+        print(said)
+        assert "the kernel does not hold this job to its memory" in said, said
+  '';
+}
