@@ -224,6 +224,14 @@ pkgs.testers.runNixOSTest {
             starts_at_builder(f"after-{build}")
             builder.fail("pgrep -G nixbld")
 
+    with subtest("a program of root's that anyone can start passes for no build that came in"):
+        builder.succeed("install -D -m 4755 ${pkgs.perl}/bin/perl /var/forged/nix-daemon")
+        builder.succeed(
+            seat('sleep 60 & exec /var/forged/nix-daemon -e "sleep 60" -- --stdio') + " > /tmp/forged.log 2>&1 &"
+        )
+        builder.wait_until_succeeds("pgrep -u root -f '^/var/forged/nix-daemon'", timeout=30)
+        builder.fail(seat("heavy-slot --list") + " | grep '^building for another machine '")
+
     print(home.succeed("tail -n +1 /tmp/*.said"))
     print(builder.succeed("tail -n +1 /tmp/*.said"))
     home.fail("grep -i error /tmp/*.said")

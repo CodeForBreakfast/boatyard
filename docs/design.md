@@ -445,13 +445,13 @@ A heavy job is a build, a full test suite or a flake check. Each seat reads the 
 - **A Nix build that another machine sends here holds a slot and memory, as a job started here does.** Nix chooses between machines itself, so such a build comes in through Nix's own login and never runs `heavy-slot`.
   - `heavy-slot` finds the build in the host's list of processes. The other machine starts `nix-daemon --stdio` or `nix-store --serve` here over ssh, and the build runs beneath that process or beneath the one that Nix's daemon started for it, as one of Nix's build users. Every account can see this, even one that Nix's daemon refuses, and the host needs no setup for it.
   - Nothing records the build, so a killed one leaves nothing behind.
-  - An account can give a process of its own the name of one of Nix's. So a build counts only beneath a process that root owns, or an account that the shared slots leave out could hold up the others' jobs. A build by a Nix that has no build users is therefore not counted.
+  - An account can give a process of its own the name of one of Nix's. So a build counts only where it runs as a member of the group `nixbld`, or an account that the shared slots leave out could hold up the others' jobs. A Nix that uses another group, or picks the user ids itself with `auto-allocate-uids`, has its builds left out.
   - Only the building counts. A connection that copies files holds nothing.
   - The builds that come in over one connection count as one job. Nix opens a connection for each build that it hands to another machine.
   - Nobody says how much memory the build needs, so it counts as a job that names no need.
   - The build never waits for a slot, for memory, for a quiet time to end or for a withdrawn host to be put back. The other machine's Nix does nothing else while it waits for a connection to open, so a build held back here would hold up every build there. The host can therefore run more than its slots allow, and no new heavy job starts until the count allows it.
   - `--list` shows the build, and `--withdraw` prints it among the jobs that still run. `--history` leaves it out, because no account here ran it.
-  - macOS hides which client a process of Nix's daemon works for. There, each open connection from another machine counts while the daemon builds anything, so one that only copies files can count too.
+  - macOS hides which client a process of Nix's daemon works for. There, as many open connections from other machines count as the daemon runs builds, so one that only copies files, or a process that only passes for one, can count while the daemon builds something for this host.
   - A build that outlives the Nix process above it no longer counts, though it may still run. That happens only where that process itself is killed.
 - **A job inside a job shares its slot,** because waiting for a second slot while holding the first could wait for ever.
 - **It is written in Perl,** which macOS and most Linux systems carry. macOS has no `flock` command.

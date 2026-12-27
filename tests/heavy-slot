@@ -650,7 +650,7 @@ ln -s "$(command -v bash)" "$work/nix-daemon"
 "$work/nix-daemon" -c 'sleep 5; :' --stdio &
 echo $! > "$work/forged.asker"
 sleep 1
-check "it does not count, because root does not own it" 0 "$(heavy-slot --list | grep -c '^building for another machine')"
+check "it does not count, because nothing builds beneath it" 0 "$(heavy-slot --list | grep -c '^building for another machine')"
 kill "$(asker forged)"
 
 echo "# memory that is promised to a job which has not taken it yet"

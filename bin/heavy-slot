@@ -569,13 +569,21 @@ sub comes_home {
 # ends, and nobody has to record either.
 sub builds_sent_here {
     my @processes = $^O eq 'linux' ? linux_processes() : mac_processes_with_owners();
+    my @connections = grep { $_->{serves_a_machine} } @processes or return;
+    my %nix = map { $_->{pid} => $_ } @connections, grep { $_->{client} || $_->{client_hidden} } @processes;
+    my @builds = grep { $nix{ $_->{parent} } && is_build_user($_->{owner}->()) } @processes;
+    my %busy = map { $_->{pid} => 1, ($_->{client} // 0) => 1 } map { $nix{ $_->{parent} } } @builds;
+    my @sent = grep { $busy{ $_->{pid} } } @connections;
+    # Where the client is hidden, a build may be any other connection's.
+    my @others = grep { !$busy{ $_->{pid} } } @connections;
+    push @sent, splice @others, 0, scalar grep { $nix{ $_->{parent} }{client_hidden} } @builds;
     return map { {
         id => "sent-$_->{pid}",
         sent_through => $_->{owner}->(),
         process => { pid => $_->{pid} },
         taken => 1,
         started => 1,
-    } } grep { $_->{serves_a_machine} && is_building($_, @processes) } @processes;
+    } } @sent;
 }
 
 # What the other machine starts here over ssh. For root it builds by itself, and
@@ -586,26 +594,23 @@ sub serves_a_machine {
         && !!grep { $_ eq '--stdio' || $_ eq '--serve' } @arguments;
 }
 
-# A connection may only copy files. Nix's own process runs as root, and starts
-# each build as a build user. Any account can give a process of its own one of
-# Nix's names, so nothing counts beneath a process that root does not own.
-sub is_building {
-    my ($server, @processes) = @_;
-    my %builds = map { $_->{pid} => 1 } grep { $_->{owner}->() == 0 } grep {
-        $_->{pid} == $server->{pid} || ($_->{client} // 0) == $server->{pid} || $_->{may_work_for_any}
-    } @processes;
-    return !!grep { $builds{ $_->{parent} } && $_->{owner}->() > 0 } @processes;
+# Any account can give a process of its own one of Nix's names, and a setuid
+# program among them runs as root. But only root can start a process as one of
+# Nix's build users.
+sub is_build_user {
+    my $name = getpwuid(shift) // return 0;
+    return !!grep { $_ eq $name } split ' ', (getgrnam 'nixbld')[3] // '';
 }
 
-# macOS hides which client a process of Nix's daemon works for. So there, each
-# open connection counts while the daemon builds anything.
+# macOS hides which client a process of Nix's daemon works for.
 sub mac_processes_with_owners {
     return map {
         my ($pid, $parent, $owner, $program, @arguments) = split;
+        my $serves_a_machine = serves_a_machine($program, @arguments);
         {
             pid => $pid, parent => $parent, owner => sub { $owner },
-            serves_a_machine => serves_a_machine($program, @arguments),
-            may_work_for_any => ($program // '') =~ m{(?:^|/)nix-daemon\z} ? 1 : 0,
+            serves_a_machine => $serves_a_machine,
+            client_hidden => !$serves_a_machine && ($program // '') =~ m{(?:^|/)nix-daemon\z} ? 1 : 0,
         };
     } `/bin/ps -ax -o pid= -o ppid= -o uid= -o args=`;
 }

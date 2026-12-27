@@ -82,11 +82,15 @@ ask() { # <name> <GiB>
 ran() { [ -e "$work/$1.ran" ]; }
 is_listed() { heavy-slot --list | grep '^building for another machine ' >/dev/null; }
 is_not_listed() { ! is_listed; }
+listed_once() { [ "$(heavy-slot --list | grep -c '^building for another machine ')" = 1 ]; }
 stays_waiting() { sleep 3; is_listed && ! ran "$1"; }
 
 echo 1 > "$HOME/.config/boatyard/heavy-slots"
 send 15
 soon "a build that another machine sends is listed" is_listed
+sleep 60 | nix-daemon --stdio > /dev/null 2>&1 &
+sleep 1
+holds "a connection that builds nothing is not listed beside it" listed_once
 ask for-the-slot 0.1
 holds "a job waits for the build's slot" stays_waiting for-the-slot
 soon "it starts once the build ends" ran for-the-slot
