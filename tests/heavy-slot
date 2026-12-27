@@ -432,6 +432,22 @@ state="$HOME/.local/state/boatyard/heavy-slot"
 check "a damaged record is reported" 1 "$(heavy-slot true 2>&1 | grep -c 'damaged')"
 check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
 rm -f "$state/jobs/0-damaged.json"
+: > "$state/jobs/$(printf '0-\302\233\033[31m\n0.json')"
+heavy-slot true 2>"$work/named.said"
+check "the report names it in printable ASCII alone" \
+  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b\\x1b[31m\\x0a0.json, which was damaged" "$(cat "$work/named.said")"
+# macOS allows no such name.
+if { : > "$state/jobs/$(printf '0-\2330.json')"; } 2>/dev/null; then
+  heavy-slot true 2>"$work/named.said"
+  check "and so it does where the name is not UTF-8" \
+    "heavy-slot: removed $state/jobs/0-\\x9b0.json, which was damaged" "$(cat "$work/named.said")"
+fi
+perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state/jobs/0-huge.json"
+# macOS sets no limit on a process's memory.
+check "a huge record is reported, and a job starts in less memory than it would take" "started" \
+  "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
+check "as damaged" "heavy-slot: removed $state/jobs/0-huge.json, which was damaged" "$(cat "$work/huge.said")"
+rm -f "$state/jobs/0-huge.json"
 ask twenty
 soon "a job starts" running twenty
 ask twenty-one
@@ -450,6 +466,36 @@ check "and the slot is free" 0 "$(holding 2>/dev/null)"
 rmdir "$state/history.jsonl"
 mv "$work/history.jsonl" "$state/history.jsonl"
 rm "$config"
+
+echo "# a job with a very long command"
+long=$(printf '%0100000d' 0)
+check "it gets every argument whole" 300000 \
+  "$(heavy-slot sh -c 'printf %s "$@" | wc -c | tr -d " "' sh "$long" "$long" "$long")"
+echo 1 > "$config"
+mkdir -p "$work/project-wordy"
+(cd "$work/project-wordy" && exec heavy-slot --when "true # $long" "$work/job" "$work/wordy" "$long" "$long" "$long") 2>"$work/wordy.said" &
+echo $! > "$work/wordy.asker"
+soon "it starts" running wordy
+ask after-wordy
+soon "and keeps its slot, so another job waits" waits after-wordy
+holds "and goes on waiting" stays_waiting after-wordy
+holds "the list shows how its command begins" grep -q "^running [0-9]*s: $work/job $work/wordy 0.*, in .*/project-wordy\$" <(heavy-slot --list)
+finish wordy
+wait "$(asker wordy)"
+soon "the other job starts once it ends" running after-wordy
+finish after-wordy
+wait "$(asker after-wordy)"
+check "no record was damaged" "" "$(cat "$work/wordy.said" "$work/after-wordy.said" | grep damaged)"
+check "it is in the history" true "$(history_of wordy | jq '.held_seconds >= 2')"
+rm "$config"
+
+echo "# a job with letters outside ASCII in its command"
+(cd "$work" && exec heavy-slot "$work/job" "$work/plain" é) &
+echo $! > "$work/plain.asker"
+soon "it starts" running plain
+check "the list shows them" 1 "$(heavy-slot --list | grep -c "/plain é, in ")"
+finish plain
+wait "$(asker plain)"
 
 echo "# a Nix build that runs on another machine"
 # Stands in for nix. It writes the log that --option json-log-path asks for, as
@@ -527,6 +573,23 @@ soon "nothing holds a slot" nobody_holds
 check "the history leaves out the time it held no slot" true \
   "$(history_of sent | jq '((.ended | fromdate) - (.taken | fromdate)) - .held_seconds >= 3')"
 check "its log is gone" "" "$(find "$HOME/.local/state/boatyard" -name '*nix*')"
+
+echo "# a Nix job that builds a great many things at once"
+ask_nix many
+soon "a Nix job starts" running many
+nix_logs many "$(realises 1)" "$(builds 2 far ssh-ng://builder)"
+soon "it holds no slot" is_elsewhere many
+# shellcheck disable=SC2016 # The dollar signs belong to Perl.
+nix_logs many "$(builds 0 far ssh-ng://builder | perl -ne 'for my $id (3 .. 12000) { print s/"id":0/"id":$id/r }')"
+soon "it counts again once its record would be too long to follow it" is_here many
+ask after-many
+holds "so another job waits" stays_waiting after-many
+finish many
+wait "$(asker many)"
+soon "until it ends" running after-many
+finish after-many
+wait "$(asker after-many)"
+check "no record was damaged" "" "$(cat "$work/many.said" "$work/after-many.said" | grep damaged)"
 
 echo "# a job that must run alone, beside a Nix build on another machine"
 ask_nix away
@@ -660,12 +723,23 @@ check "nothing is booked" "" "$(heavy-slot --bookings)"
 local_time=$(TZ=EST5 heavy-slot --book 2099-01-02T08:00 6h)
 check "a time without a zone is the host's own" 2099-01-02T13:00:00Z "$(booking "$local_time" .from)"
 heavy-slot --unbook "$local_time"
-: > "$HOME/.local/state/boatyard/heavy-slot/jobs/damaged.booking"
+: > "$state/jobs/damaged.booking"
 check "a damaged booking is reported" 1 "$(heavy-slot true 2>&1 | grep -c damaged)"
 check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
-echo '{"id":"endless","from":0,"until":99999999999999999}' > "$HOME/.local/state/boatyard/heavy-slot/jobs/endless.booking"
+echo '{"id":"endless","from":0,"until":99999999999999999}' > "$state/jobs/endless.booking"
 check "a booking whose end has no date is damaged too" 1 "$(heavy-slot --bookings 2>&1 | grep -c damaged)"
 check "and so holds nothing back" "" "$(heavy-slot true 2>&1)"
+: > "$state/jobs/$(printf '0-\302\2330.booking')"
+check "the report names it in printable ASCII alone" \
+  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b0.booking, which was damaged" "$(heavy-slot true 2>&1)"
+perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state/jobs/0-huge.booking"
+check "a huge booking is reported, and a job starts in less memory than it would take" "started" \
+  "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
+check "as damaged" "heavy-slot: removed $state/jobs/0-huge.booking, which was damaged" "$(cat "$work/huge.said")"
+# JSON writes each of these bytes as six, which makes the record too long.
+wordy=$(heavy-slot --book now 1h "$(printf '%0100000d' 0 | tr 0 '\001')")
+check "a quiet time with a very long reason is booked, with the reason cut short" 4099 "$(booking "$wordy" '.reason | length')"
+heavy-slot --unbook "$wordy"
 
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
