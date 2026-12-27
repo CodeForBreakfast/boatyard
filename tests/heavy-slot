@@ -655,6 +655,7 @@ refuses_to_book "one that is over" "$(in_seconds -60)" "$(in_seconds -30)"
 refuses_to_book "a day that is not in the calendar" 2099-02-30T08:00 1h
 refuses_to_book "a time that is no time" tomorrow 1h
 refuses_to_book "one with no end" now
+refuses_to_book "one too long to have a date" now 99999999999999999h
 check "nothing is booked" "" "$(heavy-slot --bookings)"
 local_time=$(TZ=EST5 heavy-slot --book 2099-01-02T08:00 6h)
 check "a time without a zone is the host's own" 2099-01-02T13:00:00Z "$(booking "$local_time" .from)"
@@ -662,6 +663,9 @@ heavy-slot --unbook "$local_time"
 : > "$HOME/.local/state/boatyard/heavy-slot/jobs/damaged.booking"
 check "a damaged booking is reported" 1 "$(heavy-slot true 2>&1 | grep -c damaged)"
 check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
+echo '{"id":"endless","from":0,"until":99999999999999999}' > "$HOME/.local/state/boatyard/heavy-slot/jobs/endless.booking"
+check "a booking whose end has no date is damaged too" 1 "$(heavy-slot --bookings 2>&1 | grep -c damaged)"
+check "and so holds nothing back" "" "$(heavy-slot true 2>&1)"
 
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'

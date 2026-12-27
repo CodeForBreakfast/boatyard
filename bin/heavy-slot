@@ -277,7 +277,8 @@ sub booking_in {
     my ($file, $in) = @_;
     my $booking = record_in($in) // return;
     return unless booking_file($booking) eq $file;
-    return if grep { ($booking->{$_} // '') !~ /^[0-9]+\z/ } qw(from until);
+    # A larger number has no date, and showing it would stop the reader.
+    return if grep { ($booking->{$_} // '') !~ /^[0-9]{1,12}\z/ } qw(from until);
     my $owner = (stat $in)[4];
     $booking->{account} = getpwuid($owner) // $owner;
     return $booking;
@@ -322,7 +323,7 @@ sub time_from {
 
 sub end_from {
     my ($text, $from) = @_;
-    return $from + $1 * ($2 eq 'h' ? 3600 : 60) if $text =~ /^([1-9][0-9]*)([hm])\z/;
+    return $from + $1 * ($2 eq 'h' ? 3600 : 60) if $text =~ /^([1-9][0-9]{0,5})([hm])\z/;
     return time_from($text);
 }
 
