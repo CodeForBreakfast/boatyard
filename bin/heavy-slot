@@ -306,7 +306,7 @@ sub current_jobs {
         elsif ($job) { record_end($job) if $is_own }
         else { set_damaged_aside($file, $is_own) }
     }
-    return @current;
+    return @current, builds_sent_here();
 }
 
 sub set_damaged_aside {
@@ -559,6 +559,53 @@ sub comes_home {
     $job->{away_seconds} += $when - $since;
 }
 
+# --- Builds that other machines send here ------------------------------------
+
+# Every account can see the processes of such a build, even one that Nix's
+# daemon refuses. So the build counts from its start to its end, however it
+# ends, and nobody has to record either.
+sub builds_sent_here {
+    my @processes = $^O eq 'linux' ? linux_processes() : mac_processes_with_owners();
+    return map { {
+        id => "sent-$_->{pid}",
+        sent_through => $_->{owner}->(),
+        process => { pid => $_->{pid} },
+        taken => 1,
+        started => 1,
+    } } grep { $_->{serves_a_machine} && is_building($_, @processes) } @processes;
+}
+
+# What the other machine starts here over ssh. For root it builds by itself, and
+# for anyone else it passes the build on to Nix's daemon.
+sub serves_a_machine {
+    my ($program, @arguments) = @_;
+    return ($program // '') =~ m{(?:^|/)nix(?:-daemon|-store)?\z}
+        && !!grep { $_ eq '--stdio' || $_ eq '--serve' } @arguments;
+}
+
+# A connection may only copy files. Nix runs each build as a build user, and its
+# own processes that build as root.
+sub is_building {
+    my ($server, @processes) = @_;
+    my %builds = map { $_->{pid} => 1 } grep {
+        $_->{pid} == $server->{pid} || ($_->{client} // 0) == $server->{pid} || $_->{may_work_for_any}
+    } @processes;
+    return !!grep { $builds{ $_->{parent} } && $_->{owner}->() != 0 } @processes;
+}
+
+# macOS hides which client a process of Nix's daemon works for. So there, each
+# open connection counts while the daemon builds anything.
+sub mac_processes_with_owners {
+    return map {
+        my ($pid, $parent, $owner, $program, @arguments) = split;
+        {
+            pid => $pid, parent => $parent, owner => sub { $owner },
+            serves_a_machine => serves_a_machine($program, @arguments),
+            may_work_for_any => scalar($owner == 0 && ($program // '') =~ m{(?:^|/)nix-daemon\z}),
+        };
+    } `/bin/ps -ax -o pid= -o ppid= -o uid= -o args=`;
+}
+
 # --- Memory ------------------------------------------------------------------
 
 # Every amount is in GiB.
@@ -656,9 +703,12 @@ sub linux_processes {
         my $folder = $_;
         my ($pid, $name, $rest) = (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) (.*)/s;
         my ($parent, $group, $flags, $start) = (split ' ', $rest // '')[1, 2, 6, 19];
+        my $command = ($name // '') =~ /^nix/ ? slurp("$folder/cmdline") // '' : '';
         !defined $start ? () : {
             pid => $pid, parent => $parent, group => $group, start => $start,
-            client => $name eq 'nix-daemon' ? client_in(slurp("$folder/cmdline") // '') : undef,
+            client => $name eq 'nix-daemon' ? client_in($command) : undef,
+            serves_a_machine => serves_a_machine(split /\0/, $command),
+            owner => sub { (slurp("$folder/status") // '') =~ /^Uid:\s+\d+\s+(\d+)/m ? $1 : 0 },
             memory => sub {
                 return 0 if $flags & $only_forked;
                 # Pages that hold a file still count as available.
@@ -877,6 +927,8 @@ sub characters {
 
 sub describe {
     my ($job, $memory, @current) = @_;
+    return sprintf 'building for another machine with %s, through the account %s', as_gib(need_of($job)),
+        getpwuid($job->{sent_through}) // $job->{sent_through} if defined $job->{sent_through};
     @current = those_that_fit($memory, @current);
     my ($doing, $since) = $job->{away_since} ? ('building on another machine', $job->{away_since})
         : $job->{started} ? ('running', $job->{taken})
