@@ -8,7 +8,7 @@ use strict;
 use warnings;
 
 use Cwd qw(getcwd);
-use Fcntl qw(LOCK_EX O_RDONLY O_NOFOLLOW O_NONBLOCK);
+use Fcntl qw(LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
 use FindBin ();
@@ -157,12 +157,18 @@ sub slurp {
     return scalar <$in>;
 }
 
+# Reading a Mac's memory takes a while, so with many jobs in the queue the lock
+# can be long in coming. A job that waits for it says meanwhile that it is there.
 sub locked {
-    my ($act) = @_;
+    my ($act, $waiting) = @_;
     make_path($is_shared ? $state : $jobs, { mode => 0700 });
     open my $lock, '<', $jobs or refuse("cannot open $jobs: $!"
         . ($is_shared && '. The accounts on this host share its slots there, and this one has to be let in'));
-    flock $lock, LOCK_EX or refuse("cannot lock $jobs: $!");
+    until (flock $lock, LOCK_EX | LOCK_NB) {
+        refuse("cannot lock $jobs: $!") unless $!{EWOULDBLOCK} || $!{EINTR};
+        seen($waiting) if $waiting;
+        sleep 0.05;
+    }
     return $act->();
 }
 
@@ -354,7 +360,7 @@ sub most_promised { return total_memory() * (1 - $never_promised) }
 
 sub assumed_need { return min($most_assumed_gib, total_memory() / 2) }
 
-sub is_amount { return ($_[0] // '') =~ /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\z/ && $_[0] > 0 }
+sub is_amount { return ($_[0] // '') =~ /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e-[0-9]+)?\z/ && $_[0] > 0 }
 
 sub need_of {
     my ($job) = @_;
@@ -365,12 +371,19 @@ sub as_gib { return int(max($_[0], 0) * 10) / 10 . ' GiB' }
 
 # What a job has taken no longer shows as available, so only the rest of its
 # need still has to be set aside. Memory that cannot be traced to the job
-# counts both as taken and as still to come, which errs on the safe side.
+# counts both as taken and as still to come, which errs on the safe side. A job
+# can take or free memory while its processes are read, so the available memory
+# is read on both sides of that and the lower reading counts.
 sub memory_for_a_new_job {
     my @holders = grep { holds_memory($_) } @_;
+    my $available = available_memory();
     my @processes = (grep { $_->{started} } @holders) ? processes_now() : ();
+    $available = min($available, available_memory()) if @processes;
     my $still_to_come = sum0 map { max(0, need_of($_) - taken_by($_, @processes)) } @holders;
-    return available_memory() - total_memory() * $never_promised - $still_to_come;
+    # A Mac's available memory includes what it can compress, and can come to
+    # more than the Mac has.
+    my $never_asked_for = most_promised() - sum0 map { need_of($_) } @holders;
+    return min($never_asked_for, $available - total_memory() * $never_promised - $still_to_come);
 }
 
 sub taken_by {
@@ -397,18 +410,25 @@ sub processes_of {
 
 sub client_in { return $_[0] =~ m{(?:^|[/\0 ])nix-daemon[\0 ]+([0-9]+)[\0 ]*\z} ? $1 : undef }
 
+# A process that forked, and has run no program since, shares memory with the
+# one it came from, and each of them reports all of it. Only one that has run a
+# program is sure to share none, so the memory of the rest is not traced.
 sub processes_now { return $^O eq 'linux' ? linux_processes() : mac_processes() }
 
 sub linux_processes {
+    my $only_forked = 0x40;
     return map {
         my $folder = $_;
-        my ($pid, $name, $parent, $group) =
-            (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) \S (\d+) (\d+) /s;
+        my ($pid, $name, $parent, $group, $flags) =
+            (slurp("$folder/stat") // '') =~ /^(\d+) \((.*)\) \S (\d+) (\d+) \d+ \d+ -?\d+ (\d+) /s;
         !defined $pid ? () : {
             pid => $pid, parent => $parent, group => $group,
             client => $name eq 'nix-daemon' ? client_in(slurp("$folder/cmdline") // '') : undef,
-            # Pages that hold a file still count as available.
-            memory => sub { (slurp("$folder/status") // '') =~ /^RssAnon:\s+(\d+) kB$/m ? $1 / 1024 ** 2 : 0 },
+            memory => sub {
+                return 0 if $flags & $only_forked;
+                # Pages that hold a file still count as available.
+                return (slurp("$folder/status") // '') =~ /^RssAnon:\s+(\d+) kB$/m ? $1 / 1024 ** 2 : 0;
+            },
         };
     } glob '/proc/[0-9]*';
 }
@@ -417,12 +437,14 @@ sub linux_processes {
 # drop. Nix's top does not work on macOS, and may come first on the path. macOS
 # hides which client a Nix daemon's process works for.
 sub mac_processes {
+    my $ran_a_program = 0x4000;
+    my %flags = map { /^\s*(\d+)\s+([0-9a-f]+)\s*$/i ? ($1 => hex $2) : () } `/bin/ps -ax -o pid= -o flags=`;
     my %gib_in = (B => 1 / 1024 ** 3, K => 1 / 1024 ** 2, M => 1 / 1024, G => 1);
     return map {
         my ($pid, $parent, $group, $size, $unit) = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+)([BKMG])/;
         !defined $pid ? () : {
             pid => $pid, parent => $parent, group => $group,
-            memory => sub { $size * $gib_in{$unit} },
+            memory => sub { ($flags{$pid} // 0) & $ran_a_program ? $size * $gib_in{$unit} : 0 },
         };
     } `/usr/bin/top -l 1 -stats pid,ppid,pgrp,mem`;
 }
@@ -575,7 +597,7 @@ sub take_slot {
         $job->{taken} = time;
         save($job);
         return 1;
-    });
+    }, $job);
 }
 
 sub wait_for_slot {
@@ -626,7 +648,7 @@ sub host_has_room {
         $job->{checking} = 1;
         $job->{first_check} //= time;
         save($job);
-    });
+    }, $job);
     my $passed = passes($job, $test);
     my $starts = locked(sub {
         delete $job->{checking};
@@ -641,7 +663,7 @@ sub host_has_room {
         finds_no_room($job) if !$passed;
         save($job);
         return $starts;
-    });
+    }, $job);
     sleep 1 unless $starts;
     return $starts;
 }
