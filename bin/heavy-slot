@@ -571,7 +571,10 @@ sub builds_sent_here {
     my @processes = $^O eq 'linux' ? linux_processes() : mac_processes_with_owners();
     my @connections = grep { $_->{serves_a_machine} } @processes or return;
     my %nix = map { $_->{pid} => $_ } @connections, grep { $_->{client} || $_->{client_hidden} } @processes;
-    my @builds = grep { $nix{ $_->{parent} } && is_build_user($_->{owner}->()) } @processes;
+    my @builds = grep {
+        my $above = $nix{ $_->{parent} };
+        $above && $above->{owner}->() == 0 && is_build_user($_->{owner}->());
+    } @processes;
     my %busy = map { $_->{pid} => 1, ($_->{client} // 0) => 1 } map { $nix{ $_->{parent} } } @builds;
     my @sent = grep { $busy{ $_->{pid} } } @connections;
     # Where the client is hidden, a build may be any other connection's.
@@ -594,9 +597,9 @@ sub serves_a_machine {
         && !!grep { $_ eq '--stdio' || $_ eq '--serve' } @arguments;
 }
 
-# Any account can give a process of its own one of Nix's names, and a setuid
-# program among them runs as root. But only root can start a process as one of
-# Nix's build users.
+# Any account can give a process of its own one of Nix's names. A setuid program
+# then runs beneath it as root, but never starts a build user's process. A build
+# can start both processes itself, but not as root.
 sub is_build_user {
     my $name = getpwuid(shift) // return 0;
     return !!grep { $_ eq $name } split ' ', (getgrnam 'nixbld')[3] // '';
