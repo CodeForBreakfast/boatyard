@@ -1058,6 +1058,71 @@ check "and a quiet time's" 1 "$(heavy-slot --bookings | grep -cF "$in_json")"
 heavy-slot --unbook "$quiet_time"
 heavy-slot --put-back
 
+echo "# forged records"
+# Read as a number, it is one that no account has.
+forged='999999\u001b[31m\u009b\u00c2\u009b\u007f\u0000\r\nforged'
+
+is_clean() { # <file>
+  perl -MEncode=decode -e '
+    local $/;
+    my $text = eval { decode("UTF-8", scalar <>, Encode::FB_CROAK) } // exit 1;
+    exit($text =~ /[^\P{Cc}\n]|^forged/m);
+  ' "$1"
+}
+
+reads_cleanly() { # <kind> <field> <heavy-slot's option>
+  local value honest name leaks=""
+  for value in "\"$forged\"" "[\"$forged\"]" "{\"$forged\":\"$forged\"}"; do
+    for honest in "$work"/honest/*."$1"; do
+      name=$(basename "$honest")
+      jq -c --arg field "$2" --argjson value "$value" 'setpath($field / "."; $value)' "$honest" > "$state/jobs/$name"
+      : > "$state/${name%.*}.nix-log"
+    done
+    heavy-slot "$3" >"$work/forged.out" 2>"$work/forged.err"
+    is_clean "$work/forged.out" || leaks="$leaks output"
+    is_clean "$work/forged.err" || leaks="$leaks errors"
+    rm -f "$state"/jobs/0-*."$1" "$state"/0-*.nix-log
+  done
+  check "$3 prints no control character from the $2 of a forged $1 record" "" "$leaks"
+}
+
+fields_of() { jq -r 'keys[]' "$work/honest/$1"; }
+
+mkdir "$work/honest"
+ask forger
+soon "a job runs, whose record can be forged" running forger
+honest_job() { # <id> <what sets it apart>
+  jq -c --arg id "$1" ".id = \$id | .command = [\"nix\", \"build\"] | $2" "$state"/jobs/*.json > "$work/honest/$1.json"
+}
+honest_job 0-running .
+honest_job 0-checking 'del(.started) | .checking = 1'
+honest_job 0-waiting 'del(.started, .taken)'
+heavy-slot --book now 1h reason >/dev/null
+jq -c '.id = "0-booked"' "$state"/jobs/*.booking > "$work/honest/0-booked.booking"
+heavy-slot --withdraw reason >/dev/null
+jq -c '.id = "0-withdrawn"' "$state"/jobs/*.withdrawal > "$work/honest/0-withdrawn.withdrawal"
+rm -f "$state"/jobs/*.booking "$state"/jobs/*.withdrawal
+
+for field in $(fields_of 0-running.json) process.pid process.start checking first_check failed found_room \
+  tries_again away_since away_seconds sent_through nix nix.read nix.realising nix.here nix.elsewhere outgrew_record; do
+  reads_cleanly json "$field" --list
+done
+for field in $(fields_of 0-booked.booking) account; do
+  reads_cleanly booking "$field" --list
+  reads_cleanly booking "$field" --bookings
+done
+for field in $(fields_of 0-withdrawn.withdrawal) account since file; do
+  reads_cleanly withdrawal "$field" --list
+  reads_cleanly withdrawal "$field" --withdrawals
+done
+
+jq -c --argjson value "\"$forged\"" '.sent_through = $value' "$work/honest/0-running.json" > "$state/jobs/0-running.json"
+check "the list still shows the rest of a forged text" 1 \
+  "$(heavy-slot --list 2>/dev/null | grep -c "through the account 999999 \[31m.* forged\$")"
+rm "$state/jobs/0-running.json"
+finish forger
+wait "$(asker forger)"
+
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"

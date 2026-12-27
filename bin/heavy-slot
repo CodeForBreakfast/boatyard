@@ -126,6 +126,11 @@ my $slots_file = $is_shared ? '/etc/boatyard/heavy-slots'
 my $history = "$state/history.jsonl";
 my $json = JSON::PP->new->canonical;
 
+# Perl quotes the text of a record in some of its own messages.
+sub clean_message { return on_one_line($_[0]) =~ s/ \z/\n/r }
+$SIG{__WARN__} = sub { print STDERR clean_message($_[0]) };
+$SIG{__DIE__} = sub { die clean_message($_[0]) unless $^S };
+
 sub refuse {
     print STDERR "heavy-slot: $_[0]\n";
     exit 2;
@@ -939,8 +944,8 @@ sub characters {
 
 sub describe {
     my ($job, $memory, @current) = @_;
-    return sprintf 'building for another machine with %s, through the account %s', as_gib(need_of($job)),
-        getpwuid($job->{sent_through}) // $job->{sent_through} if defined $job->{sent_through};
+    return on_one_line(sprintf 'building for another machine with %s, through the account %s', as_gib(need_of($job)),
+        getpwuid($job->{sent_through}) // $job->{sent_through}) if defined $job->{sent_through};
     @current = those_that_fit($memory, @current);
     my ($doing, $since) = $job->{away_since} ? ('building on another machine', $job->{away_since})
         : $job->{started} ? ('running', $job->{taken})
@@ -952,11 +957,10 @@ sub describe {
             ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
         : ('waiting', $job->{asked});
-    return sprintf '%s %ds%s%s with %s: %s, in %s', $doing, time - $since,
+    return on_one_line(sprintf '%s %ds%s%s with %s: %s, in %s', $doing, time - $since,
         $job->{alone} ? ' alone' : '',
-        defined $job->{during} ? ' for quiet time ' . on_one_line($job->{during}) : '',
-        need_of($job) . ' GiB', on_one_line(join ' ', @{ $job->{command} }),
-        on_one_line($job->{cwd} // '');
+        defined $job->{during} ? " for quiet time $job->{during}" : '',
+        need_of($job) . ' GiB', join(' ', @{ $job->{command} }), $job->{cwd} // '');
 }
 
 # --- Running a job -----------------------------------------------------------
