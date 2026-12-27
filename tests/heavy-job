@@ -98,9 +98,10 @@ chomp(my @answer = <$in>);
 exec 'heavy-job', '--serve' if $answer[0] eq 'itself';
 (undef, my $request) = hear();
 note('request', $request);
-message('R', '');
+my $has_files = $request !~ /"delete_kept"/;
+message('R', '') if $has_files;
 if ($answer[0] eq 'gone') { hear(); exit }
-while (1) {
+while ($has_files) {
     my ($letter, $body) = hear();
     note('sent', "$letter $body") if $letter =~ /[FD]/;
     last if $letter eq 'E';
@@ -416,6 +417,63 @@ rm -rf "${HOME:?}/.cache/example/other"
 git clone -q --bare "$project" "$HOME/.cache/example/copies/app"
 refuses "packages with a repository in them that has no checkout" "contains another checkout" --on workshop --packages "$HOME/.cache/example"
 rm -rf "${HOME:?}/.cache/example/copies"
+
+# --- What a project keeps on the other machine -------------------------------
+
+answers 'C 0' 'E'
+asked_to_keep() { jq -r '.keep // empty | "\(.project) \(.checkout)"' "$work/request"; }
+run --on workshop true
+check "a job that does not ask keeps nothing" "" "$(asked_to_keep)"
+run --delete-kept
+check "a project that keeps nothing has nothing to delete" 0 "$status"
+says "and the seat learns so" "nothing is kept"
+fails "and no other machine is reached" reached
+run --keep echo here
+check "a job on this machine may ask to keep its files" here "$out"
+run --on workshop --keep true
+kept=$(asked_to_keep)
+holds "a job says which project and checkout its files are kept for" grep -Eqx '[0-9a-f]{32} [0-9a-f]{32}' <<<"$kept"
+cd src && run --on workshop --keep true
+cd "$project" || exit 1
+check "the next job, from any folder in the checkout, names the same" "$kept" "$(asked_to_keep)"
+cd "$work/worktree" && run --on workshop --keep true
+check "a worktree is the same project" "${kept% *}" "$(asked_to_keep | cut -d' ' -f1)"
+fails "but another checkout" test "$kept" = "$(asked_to_keep)"
+git worktree add --quiet "$work/again" >/dev/null 2>&1
+cd "$work/again" && run --on workshop --keep true
+removed=$(asked_to_keep)
+cd "$project" || exit 1
+git worktree remove "$work/again"
+git worktree add --quiet "$work/again" >/dev/null 2>&1
+cd "$work/again" && run --on workshop --keep true
+cd "$project" || exit 1
+fails "a new worktree does not get what one removed from the same path kept" test "$removed" = "$(asked_to_keep)"
+git worktree remove "$work/again"
+cd "$work/clone" && run --on workshop --keep true
+cd "$project" || exit 1
+fails "a clone is a project of its own" test "${kept% *}" = "$(asked_to_keep | cut -d' ' -f1)"
+
+run --delete-kept
+check "the project's kept files are deleted" 0 "$status"
+check "with the project's id and no command" "{\"delete_kept\":\"${kept% *}\",\"version\":2}" "$(cat "$work/request")"
+answers 'N something is wrong'
+run --delete-kept
+check "a machine that could not delete them fails the command" 125 "$status"
+says "and the seat learns why" "workshop: something is wrong"
+is_off
+run --delete-kept
+check "and so does a machine that is off" 125 "$status"
+says "and the seat is told to run it again" "workshop may still have kept folders, so run this again"
+run --delete-kept true
+check "--delete-kept takes no command" 2 "$status"
+echo '../..' > .git/heavy-job.id
+answers 'C 0' 'E'
+refuses "an id that heavy-job did not make" "does not hold the id" --on workshop --keep
+rm .git/heavy-job.id
+at_home
+refuses_to_delete() { run --delete-kept; check "$1" 2 "$status"; }
+refuses_to_delete "with no other machine, there is nowhere to delete from"
+with_workshop
 
 # --- What comes back ---------------------------------------------------------
 
