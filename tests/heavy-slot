@@ -451,6 +451,107 @@ rmdir "$state/history.jsonl"
 mv "$work/history.jsonl" "$state/history.jsonl"
 rm "$config"
 
+echo "# a Nix build that runs on another machine"
+# Stands in for nix. It writes the log that --option json-log-path asks for, as
+# Nix 2.35 does: a build's second field names the machine it was sent to, and
+# is empty for a build here. nix/heavy-slot/two-machines.nix runs the real one.
+mkdir "$work/nix-bin"
+cat > "$work/nix-bin/nix" <<'NIX'
+#!/usr/bin/env bash
+[ "$1 $2" = "--option json-log-path" ] && log=$3 && shift 3
+[ "$1" = build ] || { echo "$*"; exit; }
+name=$2
+echo $$ > "$name.part" && mv "$name.part" "$name.pid"
+until [ -e "$name.finish" ]; do
+  if [ -e "$name.event" ]; then
+    [ -z "${log-}" ] || cat "$name.event" >> "$log"
+    rm "$name.event"
+  fi
+  sleep 0.1
+done
+NIX
+chmod +x "$work/nix-bin/nix"
+
+ask_nix() { # <name> [<heavy-slot's options>...]
+  local name=$1
+  shift
+  mkdir -p "$work/project-$name"
+  (cd "$work/project-$name" && exec heavy-slot "$@" "$work/nix-bin/nix" build "$work/$name") 2>"$work/$name.said" &
+  echo $! > "$work/$name.asker"
+}
+nix_logs() { # <name> <line of the log>...
+  local name=$1
+  shift
+  printf '%s\n' "$@" > "$work/$name.event.part"
+  mv "$work/$name.event.part" "$work/$name.event"
+  soon "nix logs it" test ! -e "$work/$name.event"
+}
+realises() { echo "{\"action\":\"start\",\"id\":$1,\"level\":0,\"parent\":0,\"text\":\"\",\"type\":102}"; }
+builds() { # <id> <derivation> [<machine>]
+  echo "{\"action\":\"start\",\"fields\":[\"/nix/store/$2.drv\",\"${3-}\",1,1],\"id\":$1,\"level\":3,\"parent\":0,\"text\":\"building\",\"type\":105}"
+}
+stops() { echo "{\"action\":\"stop\",\"id\":$1}"; }
+is_elsewhere() { heavy-slot --list | grep "^building on another machine .*/project-$1\$" >/dev/null; }
+is_here() { heavy-slot --list | grep "^running .*/project-$1\$" >/dev/null; }
+
+echo 1 > "$config"
+ask_nix sent
+soon "a Nix job starts" running sent
+ask at-home
+soon "another job waits while Nix has not chosen a machine" waits at-home
+nix_logs sent "$(realises 1)" "$(builds 13453345104592901 far ssh-ng://builder)"
+soon "the other job starts once the build runs on another machine" running at-home
+holds "the list says where the Nix job builds" is_elsewhere sent
+nix_logs sent "$(builds 3 far)"
+sleep 1.5
+holds "the other machine's own word of that build does not count here" is_elsewhere sent
+nix_logs sent "$(builds 4 near)"
+soon "the Nix job counts again once it builds something here" is_here sent
+ask after-home
+finish at-home
+wait "$(asker at-home)"
+holds "so the slot is still taken when the other job ends" stays_waiting after-home
+nix_logs sent "$(stops 4)"
+soon "and is free once only the other machine builds" running after-home
+nix_logs sent "$(stops 13453345104592901)" "$(stops 3)"
+sleep 1.5
+holds "it stays free between two builds on the other machine" is_elsewhere sent
+finish after-home
+wait "$(asker after-home)"
+sleep 3
+nix_logs sent "$(stops 1)"
+soon "the Nix job counts again once Nix has nothing left to build" is_here sent
+finish sent
+wait "$(asker sent)"
+soon "nothing holds a slot" nobody_holds
+check "the history leaves out the time it held no slot" true \
+  "$(history_of sent | jq '((.ended | fromdate) - (.taken | fromdate)) - .held_seconds >= 3')"
+check "its log is gone" "" "$(find "$HOME/.local/state/boatyard" -name '*nix*')"
+
+echo "# a job that must run alone, beside a Nix build on another machine"
+ask_nix away
+soon "a Nix job starts" running away
+nix_logs away "$(realises 1)" "$(builds 2 far ssh-ng://builder)"
+soon "it holds no slot" is_elsewhere away
+ask solitary --alone
+holds "a job that must run alone waits, because the build may come home" stays_waiting solitary
+finish away
+soon "and starts once the Nix job ends" running solitary
+finish solitary
+wait "$(asker away)" "$(asker solitary)"
+ask_nix alone-nix --alone
+soon "a Nix job that must run alone starts" running alone-nix
+nix_logs alone-nix "$(realises 1)" "$(builds 2 far ssh-ng://builder)"
+ask beside
+holds "nothing starts beside it, wherever it builds" stays_waiting beside
+finish alone-nix
+soon "until it ends" running beside
+finish beside
+wait "$(asker alone-nix)" "$(asker beside)"
+check "nix gets its other arguments unchanged" "run --option a b" \
+  "$(heavy-slot "$work/nix-bin/nix" run --option a b)"
+rm "$config"
+
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"

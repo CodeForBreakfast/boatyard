@@ -27,6 +27,10 @@ it in the background where your tools limit how long a command may take.
 The job keeps its slot for as long as any process of it runs, and nothing has
 to be cleaned up after it. heavy-slot exits with the job's own status.
 
+Where the command is nix or one of its older forms, such as nix-build, the job
+holds no slot while Nix builds only on other machines. It counts again as soon
+as Nix builds something here. This needs Nix 2.30 or later.
+
 --when runs a shell test once the job has a slot, and starts the job where it
 passes. Where it exits 1, the job gives the slot up, lets later jobs go ahead,
 and tries again a little later. Any higher status stops the job, because
@@ -35,7 +39,8 @@ Of the jobs that wait for room, the first that asked and fits starts first. A
 job with the same --when test as an earlier one, word for word, waits behind
 it. One with another test lets the earlier jobs test the host again when its
 own test passes, and goes ahead where theirs fail and its own passes again.
---alone waits until no other heavy job runs, and lets none start beside it.
+--alone waits until no other heavy job runs, here or as a Nix build on another
+machine, and lets none start beside it.
 Later jobs wait behind it. Where its --when test exits 1, it keeps the slots
 empty and tries again at once, for up to 5 minutes. Then it lets later jobs go
 ahead for 15 seconds, waits for the slots to empty again, and has another 5
@@ -178,18 +183,19 @@ sub stamp { return POSIX::strftime('%Y-%m-%dT%H:%M:%SZ', gmtime $_[0]) }
 sub record_end {
     my ($job) = @_;
     my $ended = last_seen($job);
+    comes_home($job, $ended);
     my %line = (
         (map { $_ => $job->{$_} } qw(command cwd berth session)),
         alone => $job->{alone} ? JSON::PP::true : JSON::PP::false,
         (map { $_ => $job->{$_} && stamp($job->{$_}) } qw(asked taken started)),
         ended => stamp($ended),
         waited_seconds => seconds(($job->{taken} // $ended) - $job->{asked}),
-        held_seconds => $job->{taken} && seconds($ended - $job->{taken}),
+        held_seconds => $job->{taken} && seconds($ended - $job->{taken} - ($job->{away_seconds} // 0)),
     );
     my $out;
     open($out, '>>', $history) && print($out $json->encode(\%line), "\n") && close $out
         or print STDERR "heavy-slot: cannot write $history, so it lacks a job that ended: $!\n";
-    unlink file_of($job);
+    unlink file_of($job), nix_log_of($job);
 }
 
 # Another account may have put anything in the folder, so only a plain file is
@@ -221,7 +227,10 @@ sub current_jobs {
         my $in = open_record($file) // next;
         my $is_own = -o $in;
         my $job = job_in($file, $in);
-        if ($job && is_running($job)) { push @current, $job }
+        if ($job && is_running($job)) {
+            follow_nix($job) if $is_own;
+            push @current, $job;
+        }
         elsif ($job) { record_end($job) if $is_own }
         elsif ($is_own) {
             print STDERR "heavy-slot: removed $file, which was damaged\n";
@@ -230,6 +239,68 @@ sub current_jobs {
         else { say_once('another account\'s ' . on_one_line($file) . ' is damaged, so its job does not count') }
     }
     return @current;
+}
+
+# --- Where Nix builds --------------------------------------------------------
+
+# Nix chooses a machine for each build as it goes, and only its log says which.
+sub nix_log_of { return "$state/$_[0]{id}.nix-log" }
+
+# A job that must run alone keeps the host to itself wherever it builds. Where
+# a script calls Nix, the script may be doing heavy work of its own.
+sub is_followed {
+    my ($job) = @_;
+    return !$job->{alone} && $job->{command}[0] =~ m{(?:^|/)nix(?:-build|-env|-shell|-store)?\z};
+}
+
+# An option and not NIX_CONFIG, which every Nix that the job starts would
+# inherit.
+sub with_nix_log {
+    my ($job, $program, @arguments) = @_;
+    return ($program, '--option', 'json-log-path', nix_log_of($job), @arguments);
+}
+
+use constant { REALISE => 102, BUILD => 105 };
+
+sub follow_nix {
+    my ($job) = @_;
+    return unless $job->{started} && is_followed($job);
+    open my $log, '<', nix_log_of($job) or return;
+    my $nix = $job->{nix} //= { read => 0, realising => {}, here => {}, elsewhere => {} };
+    my $before = $nix->{read};
+    seek $log, $before, 0;
+    while (my $line = <$log>) {
+        last unless $line =~ /\n\z/;
+        $nix->{read} += length $line;
+        # Most lines are build output, which can be long.
+        next unless $line =~ /"action":"(?:start|stop)"/;
+        my $event = eval { $json->decode($line) } // next;
+        note_event($nix, $event);
+        if (%{ $nix->{here} }) { comes_home($job, time) }
+        elsif (%{ $nix->{elsewhere} }) { $job->{away_since} //= time }
+        # Between two builds elsewhere, Nix copies files and waits.
+        elsif (!%{ $nix->{realising} }) { comes_home($job, time) }
+    }
+    save($job) if $nix->{read} != $before;
+}
+
+sub note_event {
+    my ($nix, $event) = @_;
+    my ($id, $type) = @$event{qw(id type)};
+    if ($event->{action} eq 'stop') { delete $nix->{$_}{$id} for qw(realising here elsewhere) }
+    elsif ($type == REALISE) { $nix->{realising}{$id} = 1 }
+    elsif ($type == BUILD) {
+        my ($derivation, $machine) = @{ $event->{fields} };
+        if ($machine ne '') { $nix->{elsewhere}{$id} = $derivation }
+        # The other machine reports the same build again, as one of its own.
+        elsif (!grep { $_ eq $derivation } values %{ $nix->{elsewhere} }) { $nix->{here}{$id} = 1 }
+    }
+}
+
+sub comes_home {
+    my ($job, $when) = @_;
+    my $since = delete $job->{away_since} // return;
+    $job->{away_seconds} += $when - $since;
 }
 
 sub slots {
@@ -244,7 +315,8 @@ sub on_one_line { return $_[0] =~ s/[\s[:cntrl:]]+/ /gr }
 
 sub describe {
     my ($job, @current) = @_;
-    my ($doing, $since) = $job->{started} ? ('running', $job->{taken})
+    my ($doing, $since) = $job->{away_since} ? ('building on another machine', $job->{away_since})
+        : $job->{started} ? ('running', $job->{taken})
         : (grep { $_->{tries_again} || $_->{found_room} } $job, jobs_it_waits_behind($job, @current))
             ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
@@ -327,13 +399,14 @@ sub calls_earlier_jobs {
 
 sub holds_slot {
     my ($job) = @_;
-    return $job->{taken} && (!$job->{checking} || is_there($job));
+    return $job->{taken} && !$job->{away_since} && (!$job->{checking} || is_there($job));
 }
 
 sub has_free_slot {
     my ($job, @current) = @_;
     my @others = grep { $_->{id} ne $job->{id} && holds_slot($_) } @current;
-    return !@others if $job->{alone};
+    # Nix can bring a build home at any moment.
+    return !@others && !grep { $_->{away_since} } @current if $job->{alone};
     return @others < slots() && !grep { $_->{alone} } @others;
 }
 
@@ -446,7 +519,7 @@ sub start {
         give_terminal($$) if $gives_terminal;
         sysread $word, my $heard, 1 or POSIX::_exit(1);
         $ENV{HEAVY_SLOT_JOB} = $job->{id};
-        become(@command);
+        become(is_followed($job) ? with_nix_log($job, @command) : @command);
     }
     close $word;
     setpgrp $pid, $pid;
@@ -480,6 +553,9 @@ sub keep_time {
     POSIX::open('/dev/null', POSIX::O_RDWR()) for 0 .. 2;
     while (is_running($job)) {
         seen($job);
+        # Reading the jobs also follows Nix, so the history has the time away
+        # even where no other job is looking.
+        locked(\&current_jobs) if is_followed($job);
         sleep 1;
     }
     locked(\&current_jobs);
