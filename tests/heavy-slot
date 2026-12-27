@@ -829,6 +829,133 @@ finish starved-lone
 wait "$(asker patient-later)" "$(asker starved-lone)"
 soon "nothing holds a slot" nobody_holds
 
+echo "# a booked quiet time"
+in_seconds() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + shift))' -- "$1"; }
+booking() { heavy-slot --bookings | jq -r --arg id "$1" "select(.id == \$id) | $2"; }
+no_bookings() { [ -z "$(heavy-slot --bookings)" ]; }
+waits_for_its_time() { heavy-slot --list | grep "^waiting for its quiet time .*/project-$1\$" >/dev/null; }
+waits_for_the_end() { heavy-slot --list | grep "^waiting for the quiet time to end .*/project-$1\$" >/dev/null; }
+
+check "no bookings are nothing to read" "" "$(heavy-slot --bookings)"
+ask earlier
+soon "a job starts before the quiet time" running earlier
+from=$(in_seconds 15)
+until=$(in_seconds 3600)
+quiet_time=$(heavy-slot --book "$from" "$until" 'timing runs')
+check "a program reads when it starts" "$from" "$(booking "$quiet_time" .from)"
+check "and when it ends" "$until" "$(booking "$quiet_time" .until)"
+check "and what it is for" "timing runs" "$(booking "$quiet_time" .reason)"
+check "and whose it is" "$(id -un)" "$(booking "$quiet_time" .account)"
+ask prompt --during "$quiet_time"
+soon "a job for the quiet time waits for it to start" waits_for_its_time prompt
+ask before
+soon "another job starts before it, past the one that waits" running before
+finish before
+wait "$(asker before)"
+soon "the job for the quiet time starts with it" running prompt
+check "it does not start early" true "$(history_of before | jq --arg from "$from" '.ended < $from')"
+ask outsider
+soon "another job waits for it to end" waits_for_the_end outsider
+finish prompt
+wait "$(asker prompt)"
+holds "and still waits with a slot free" stays_waiting outsider
+check "the list shows the earlier job still running" 1 "$(heavy-slot --list | grep -c '^running .*/project-earlier$')"
+check "the list shows the quiet time" 1 "$(heavy-slot --list | grep -c "^quiet time $quiet_time .*timing runs")"
+ask timing --during "$quiet_time" --alone
+holds "a job that must run alone waits for the earlier job" stays_waiting timing
+finish earlier
+soon "and starts once it ends" running timing
+finish timing
+wait "$(asker earlier)" "$(asker timing)"
+
+echo "# two quiet times that overlap"
+overlapping=$(heavy-slot --book now 5m 2>"$work/overlap.said")
+check "the second is refused" 2 "$?"
+check "and gets no id" "" "$overlapping"
+holds "and is told which one it overlaps" grep -q "$quiet_time" "$work/overlap.said"
+check "only the first is booked" "$quiet_time" "$(heavy-slot --bookings | jq -r .id)"
+next=$(heavy-slot --book "$until" 1h)
+check "one that starts as the first ends is granted" 0 "$?"
+check "and lasts as long as it asked" 3600 "$(booking "$next" '(.until | fromdate) - (.from | fromdate)')"
+heavy-slot --unbook "$next"
+
+echo "# a quiet time that ends early"
+ask left-over --during "$quiet_time" --when false
+soon "a job in the quiet time waits for room" said left-over 'no room'
+holds "the other job waits until then" stays_waiting outsider
+heavy-slot --unbook "$quiet_time"
+soon "the other job starts" running outsider
+finish outsider
+wait "$(asker left-over)"
+check "a job for a quiet time that is over does not run" 2 "$?"
+holds "and says why" said left-over "no quiet time $quiet_time"
+wait "$(asker outsider)"
+check "no booking is left" "" "$(heavy-slot --bookings)"
+heavy-slot --unbook "$quiet_time" 2>/dev/null
+check "ending it again is reported" 2 "$?"
+
+echo "# a quiet time that ends by itself"
+heavy-slot --book now "$(in_seconds 12)" >/dev/null
+ask patient-one
+holds "a job waits during it" stays_waiting patient-one
+soon "and starts once it ends" running patient-one
+finish patient-one
+wait "$(asker patient-one)"
+holds "the booking is gone" no_bookings
+check "and so is its file" "" "$(find "$HOME/.local/state/boatyard" -name '*.booking')"
+
+echo "# jobs that test the host as a quiet time starts"
+rm -f "$work/testing"
+ask tester --when "touch '$work/testing'; sleep 3"
+soon "a job is in the middle of its check" test -e "$work/testing"
+quiet_time=$(heavy-slot --book now 1h)
+soon "it waits, though its check passes" waits_for_the_end tester
+ask same-test --during "$quiet_time" --when "touch '$work/testing'; sleep 3"
+soon "a job for the quiet time with the same check does not wait behind it" running same-test
+check "and the first still waits" "" "$(which_run tester)"
+finish same-test
+heavy-slot --unbook "$quiet_time"
+soon "until the quiet time ends" running tester
+finish tester
+wait "$(asker same-test)" "$(asker tester)"
+rm "$work/testing"
+
+echo "# a quiet time that cannot be booked"
+refuses_to_book() { # <what> <argument>...
+  local what=$1
+  shift
+  heavy-slot --book "$@" >/dev/null 2>&1
+  check "$what is refused" 2 "$?"
+}
+refuses_to_book "one that ends before it starts" "$(in_seconds 60)" "$(in_seconds 30)"
+refuses_to_book "one that is over" "$(in_seconds -60)" "$(in_seconds -30)"
+refuses_to_book "a day that is not in the calendar" 2099-02-30T08:00 1h
+refuses_to_book "a time that is no time" tomorrow 1h
+refuses_to_book "one with no end" now
+refuses_to_book "one too long to have a date" now 99999999999999999h
+check "nothing is booked" "" "$(heavy-slot --bookings)"
+local_time=$(TZ=EST5 heavy-slot --book 2099-01-02T08:00 6h)
+check "a time without a zone is the host's own" 2099-01-02T13:00:00Z "$(booking "$local_time" .from)"
+heavy-slot --unbook "$local_time"
+: > "$state/jobs/damaged.booking"
+check "a damaged booking is reported" 1 "$(heavy-slot true 2>&1 | grep -c damaged)"
+check "and is then out of the way" "" "$(heavy-slot true 2>&1)"
+echo '{"id":"endless","from":0,"until":99999999999999999}' > "$state/jobs/endless.booking"
+check "a booking whose end has no date is damaged too" 1 "$(heavy-slot --bookings 2>&1 | grep -c damaged)"
+check "and so holds nothing back" "" "$(heavy-slot true 2>&1)"
+: > "$state/jobs/$(printf '0-\302\2330.booking')"
+check "the report names it in printable ASCII alone" \
+  "heavy-slot: removed $state/jobs/0-\\xc2\\x9b0.booking, which was damaged" "$(heavy-slot true 2>&1)"
+perl -e 'open my $out, ">", shift or die; truncate $out, 2 ** 30 or die' "$state/jobs/0-huge.booking"
+check "a huge booking is reported, and a job starts in less memory than it would take" "started" \
+  "$(ulimit -v 524288 2>/dev/null; heavy-slot echo started 2>"$work/huge.said")"
+check "as damaged" "heavy-slot: removed $state/jobs/0-huge.booking, which was damaged" "$(cat "$work/huge.said")"
+rm -f "$state/jobs/0-huge.booking"
+# JSON writes each of these bytes as six, which makes the record too long.
+wordy=$(heavy-slot --book now 1h "$(printf '%0100000d' 0 | tr 0 '\001')")
+check "a quiet time with a very long reason is booked, with the reason cut short" 4099 "$(booking "$wordy" '.reason | length')"
+heavy-slot --unbook "$wordy"
+
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"

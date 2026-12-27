@@ -28,6 +28,8 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import json
+
     shared = "/var/lib/boatyard/heavy-slot"
 
 
@@ -35,12 +37,12 @@ pkgs.testers.runNixOSTest {
         return f"su - {account} -c '{command}'"
 
 
-    def ask(account, name, memory="--memory 0.01"):
+    def ask(account, name, options="", memory=0.01):
         # The narrowest umask, so that a record is not readable by luck.
         machine.succeed(
             f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} "
             "--property=UMask=0077 --setenv=PATH=/run/current-system/sw/bin "
-            f"/run/current-system/sw/bin/heavy-slot {memory} job {name}"
+            f"/run/current-system/sw/bin/heavy-slot --memory {memory} {options} job {name}"
         )
 
 
@@ -122,10 +124,10 @@ pkgs.testers.runNixOSTest {
         listed = as_account("alex", "heavy-slot --list")
         machine.wait_until_fails(f"{listed} | grep running", timeout=30)
         free = float(machine.succeed(f"{listed} | sed -n 2p").split()[0])
-        most_of_it = f"--memory {free * 0.7:.2f}"
-        ask("alex", "alex-large", most_of_it)
+        most_of_it = f"{free * 0.7:.2f}"
+        ask("alex", "alex-large", memory=most_of_it)
         starts("alex", "alex-large")
-        ask("robin", "robin-large", most_of_it)
+        ask("robin", "robin-large", memory=most_of_it)
         waits("robin", "robin-large", "waiting for memory")
         print(machine.succeed(listed))
         machine.succeed("kill -9 $(cat /home/alex/alex-large.pid)")
@@ -159,12 +161,43 @@ pkgs.testers.runNixOSTest {
         machine.succeed(as_account("robin", "heavy-slot true"))
 
     with subtest("a huge record that one account leaves does not use up the other's memory"):
-        huge = f"{shared}/0-huge.json"
-        machine.succeed(as_account("robin", f"truncate -s 1G {huge} && chmod 644 {huge}"))
-        said = machine.succeed(as_account("alex", "ulimit -v 524288 && heavy-slot echo done 2>&1"))
-        assert "done" in said and f"{huge} is damaged" in said, said
-        machine.succeed(as_account("robin", "heavy-slot true"))
-        machine.fail(f"test -e {huge}")
+        for huge in [f"{shared}/0-huge.json", f"{shared}/0-huge.booking"]:
+            machine.succeed(as_account("robin", f"truncate -s 1G {huge} && chmod 644 {huge}"))
+            said = machine.succeed(as_account("alex", "ulimit -v 524288 && heavy-slot echo done 2>&1"))
+            assert "done" in said and f"{huge} is damaged" in said, said
+            machine.succeed(as_account("robin", "heavy-slot true"))
+            machine.fail(f"test -e {huge}")
+    with subtest("a quiet time that one account books holds back the other"):
+        machine.succeed("kill -9 $(cat /home/robin/robin-second.pid)")
+        booked = machine.succeed(as_account("alex", "heavy-slot --book now 1h timing-runs")).strip()
+        for reader in ["alex", "robin", "root"]:
+            bookings = machine.succeed(as_account(reader, "heavy-slot --bookings")).splitlines()
+            assert [(b["id"], b["account"], b["reason"]) for b in map(json.loads, bookings)] == [
+                (booked, "alex", "timing-runs")
+            ], bookings
+        ask("robin", "robin-held")
+        waits("robin", "robin-held")
+        ask("alex", "alex-timing", f"--during {booked}")
+        starts("alex", "alex-timing")
+        machine.succeed("kill -9 $(cat /home/alex/alex-timing.pid)")
+        refusal = machine.fail(as_account("robin", "heavy-slot --book now 5m 2>&1"))
+        assert booked in refusal and "alex" in refusal, refusal
+        waits("robin", "robin-held")
+
+    with subtest("only the account that booked a quiet time can end it"):
+        refusal = machine.fail(as_account("robin", f"heavy-slot --unbook {booked} 2>&1"))
+        assert "alex" in refusal, refusal
+        waits("robin", "robin-held")
+        machine.succeed(as_account("alex", f"heavy-slot --unbook {booked}"))
+        starts("robin", "robin-held")
+
+    with subtest("a quiet time ends by itself, with nothing of its account left running"):
+        machine.succeed("kill -9 $(cat /home/robin/robin-held.pid)")
+        machine.succeed(as_account("alex", "heavy-slot --book now 1m"))
+        ask("robin", "robin-later")
+        waits("robin", "robin-later")
+        machine.wait_until_succeeds("test -s /home/robin/robin-later.pid", timeout=90)
+        assert machine.succeed(as_account("robin", "heavy-slot --bookings")) == ""
 
     with subtest("an account that is not let in is told so, and takes no slot of its own"):
         status, said = machine.execute(as_account("visitor", "heavy-slot touch ran 2>&1"))

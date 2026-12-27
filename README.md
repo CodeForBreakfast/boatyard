@@ -92,6 +92,8 @@ Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on
 
 A host runs two heavy jobs at once, and fewer where it lacks the memory they ask for. To change the number, write it to `~/.config/boatyard/heavy-slots`. It takes effect at once. `heavy-slot --history` prints how long each job waited and how long it held its slot.
 
+A seat can book a quiet time on a host, such as for timing runs, and no other heavy job starts there until it ends. Before you upgrade or restart a host, read its quiet times. `heavy-slot --bookings` prints one line of JSON for each that has not ended, with `from` and `until` in UTC, and prints nothing where there are none. Where the host's accounts share its slots, run it as one of them or as root. Elsewhere, run it as the account whose seats book.
+
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 
 ### Sharing the slots between accounts
