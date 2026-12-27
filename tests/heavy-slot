@@ -457,7 +457,7 @@ echo "# a Nix build that runs on another machine"
 # is empty for a build here. nix/heavy-slot/two-machines.nix runs the real one.
 mkdir "$work/nix-bin"
 cat > "$work/nix-bin/nix" <<'NIX'
-#!/usr/bin/env bash
+#!/bin/sh
 [ "$1 $2" = "--option json-log-path" ] && log=$3 && shift 3
 [ "$1" = build ] || { echo "$*"; exit; }
 name=$2
