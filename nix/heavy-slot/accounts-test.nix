@@ -37,7 +37,7 @@ pkgs.testers.runNixOSTest {
     def ask(account, name):
         # The narrowest umask, so that a record is not readable by luck.
         machine.succeed(
-            f"systemd-run --unit={name} --uid={account} --working-directory=~ "
+            f"systemd-run --unit={name} --uid={account} --working-directory=/home/{account} "
             "--property=UMask=0077 --setenv=PATH=/run/current-system/sw/bin "
             f"/run/current-system/sw/bin/heavy-slot job {name}"
         )
