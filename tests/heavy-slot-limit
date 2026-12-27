@@ -143,6 +143,10 @@ check "so does one that takes most of its need" 7 "$status"
 run killed "kill -9 \$\$" --memory 0.25
 check "a job that something else kills passes on its status" 137 "$status"
 check "and memory is not given as the reason" "" "$said"
+began=$SECONDS
+run survived "$takes/survivor 16 0 20 & until [ -e $work/survivor.done ]; do sleep 0.1; done; kill -9 \$\$" --memory 0.25
+check "so does one whose first process is killed while another runs on" 137 "$status"
+holds "at once" test $((SECONDS - began)) -lt 10
 
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
 echo "all passed"

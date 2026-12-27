@@ -15,6 +15,7 @@ use Fcntl qw(FD_CLOEXEC F_SETFD LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
 use FindBin ();
+use IO::Handle ();
 use JSON::PP;
 use List::Util qw(max min sum0);
 use POSIX ();
@@ -718,8 +719,9 @@ sub unit_of_seat {
     return $unit;
 }
 
-# Returns why the kernel does not hold the job to its memory, or nothing.
-sub fault_in_kernel_limit {
+# Returns the kernel's folder for the job where it holds the job to its memory,
+# or else nothing and the reason why not.
+sub limit_in_kernel {
     my ($job, $pid) = @_;
     my ($scope, $limit, $seat) = (scope_of($job), byte_limit($job), unit_of_seat());
     my @properties = (
@@ -729,29 +731,30 @@ sub fault_in_kernel_limit {
     my ($asked, $said) = ask_systemd('busctl', 'call', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
         'org.freedesktop.systemd1.Manager', 'StartTransientUnit', 'ssa(sv)a(sa(sv))',
         $scope, 'fail', scalar @properties, (map { @$_ } @properties), 0);
-    return (split /\n/, $said)[-1] // 'busctl failed' unless $asked;
+    return undef, (split /\n/, $said)[-1] // 'busctl failed' unless $asked;
     # systemd answers before it has moved the job.
     my $until = time + 5;
-    until (is_held_in($scope, $pid, $limit)) {
-        return 'systemd did not set the limit' if time > $until;
+    while (time < $until) {
+        my ($group) = (slurp("/proc/$pid/cgroup") // '') =~ m{^0::(.*/\Q$scope\E)$}m;
+        return "/sys/fs/cgroup$group" if defined $group && has_limit("/sys/fs/cgroup$group", $limit);
         sleep 0.01;
     }
-    return;
+    return undef, 'systemd did not set the limit';
 }
 
-sub is_held_by_kernel {
+sub has_limit {
+    my ($folder, $limit) = @_;
+    my ($memory, $swap) = map { slurp("$folder/$_") // '' } qw(memory.max memory.swap.max);
+    return $memory eq "$limit\n" && $swap eq "0\n";
+}
+
+sub hold_in_kernel {
     my ($job, $pid) = @_;
-    my $fault = fault_in_kernel_limit($job, $pid) // return 1;
+    my ($folder, $fault) = limit_in_kernel($job, $pid);
+    return $folder if defined $folder;
     say_once("the kernel does not hold this job to its memory: $fault. heavy-slot checks the job every second "
         . 'instead, which can be too late. Its README says what the host needs.');
     return;
-}
-
-sub is_held_in {
-    my ($scope, $pid, $limit) = @_;
-    my ($group) = (slurp("/proc/$pid/cgroup") // '') =~ m{^0::(.*/\Q$scope\E)$}m or return;
-    my ($memory, $swap) = map { slurp("/sys/fs/cgroup$group/$_") // '' } qw(memory.max memory.swap.max);
-    return $memory eq "$limit\n" && $swap eq "0\n";
 }
 
 # The kernel also kills a job where the whole host runs out of memory, and such
@@ -775,21 +778,48 @@ sub was_stopped_by_kernel {
 # account, and nothing here could stop them.
 sub processes_it_started {
     my ($job, $seen) = @_;
-    my @processes = map { { %$_, client => undef, is_known => $seen->{"$_->{pid} $_->{start}"} } } processes_now();
+    my @processes = map { { %$_, client => undef, is_known => $seen->{"$_->{pid} $_->{start}"} } }
+        $^O eq 'linux' ? linux_processes() : mac_processes_by_start();
     my @own = processes_of($job, @processes);
     $seen->{"$_->{pid} $_->{start}"} = 1 for @own;
     return @own;
 }
 
-sub is_stopped_over_limit {
-    my ($job, $seen) = @_;
+# macOS's top takes longer and far more of the CPU than asking the kernel about
+# the job's own processes, and a job is watched for as long as it runs.
+sub mac_processes_by_start {
+    local @ENV{qw(LC_ALL TZ)} = ('C', 'UTC');
+    return map {
+        my ($pid, $parent, $group, $start) = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/;
+        !defined $pid ? () : {
+            pid => $pid, parent => $parent, group => $group, start => $start,
+            own_share => sub { mac_footprint($pid) },
+        };
+    } `/bin/ps -ax -o pid= -o ppid= -o pgid= -o lstart=`;
+}
+
+# What macOS's proc_pid_rusage asks the kernel. The footprint leaves out memory
+# that a forked process still shares with its parent.
+sub mac_footprint {
+    my ($pid) = @_;
+    # An id that Perl has once used as text would go as the address of the text.
+    $pid = 0 + $pid;
+    my ($proc_info, $pid_rusage, $first_version, $footprint_at) = (336, 9, 0, 72);
+    my $usage = "\0" x 512;
+    return 0 if syscall $proc_info, $pid_rusage, $pid, $first_version, 0, $usage, 0;
+    return unpack('Q', substr $usage, $footprint_at, 8) / 1024 ** 3;
+}
+
+sub stop_if_over_limit {
+    my ($job, $seen, $say) = @_;
     return if need_of($job) >= sum0 map { $_->{own_share}->() } processes_it_started($job, $seen);
+    # heavy-slot looks for this as soon as the job has gone.
+    syswrite $say, '.';
     my %is_stopped;
     # One that was about to start another may have done so meanwhile.
     while (my @left = grep { !$is_stopped{ $_->{pid} }++ } processes_it_started($job, $seen)) {
         kill 'KILL', map { $_->{pid} } @left;
     }
-    return 1;
 }
 
 # --- The slots ---------------------------------------------------------------
@@ -1096,9 +1126,12 @@ sub start {
         next if ($SIG{$signal} // '') eq 'IGNORE';
         $SIG{$signal} = sub { kill $signal, -$pid };
     }
-    my $verdict = keep_time($job, $^O eq 'linux' && is_held_by_kernel($job, $pid));
+    say_once('macOS does not say how much memory a process takes, so this job is not held to its need')
+        if $^O eq 'darwin' && !mac_footprint($$);
+    my $held_in = $^O eq 'linux' ? hold_in_kernel($job, $pid) : undef;
+    my $verdict = keep_time($job, defined $held_in);
     syswrite $say, '.';
-    return ($pid, $verdict);
+    return ($pid, $verdict, $held_in);
 }
 
 # Stands apart from the seat, so that a job which outlives this command, or is
@@ -1118,17 +1151,16 @@ sub keep_time {
     $SIG{PIPE} = 'IGNORE';
     POSIX::close($_) for grep { $_ != fileno $say } 0 .. 255;
     POSIX::open('/dev/null', POSIX::O_RDWR()) for 0 .. 2;
-    my ($is_stopped, %seen);
+    my %seen;
     while (is_running($job)) {
         seen($job);
-        $is_stopped ||= is_stopped_over_limit($job, \%seen) unless $is_held_by_kernel;
+        stop_if_over_limit($job, \%seen, $say) unless $is_held_by_kernel;
         # Reading the jobs also follows Nix, so the history has the time away
         # even where no other job is looking.
         locked(\&current_jobs) if is_followed($job);
         sleep 1;
     }
-    $is_stopped = was_stopped_by_kernel($job) if $is_held_by_kernel;
-    syswrite $say, '.' if $is_stopped;
+    syswrite $say, '.' if $is_held_by_kernel && was_stopped_by_kernel($job);
     close $say;
     locked(\&current_jobs);
     POSIX::_exit(0);
@@ -1161,12 +1193,24 @@ sub say_stopped_for_memory {
         . '. If it needs more, start it again and ask for more with --memory <GiB>.');
 }
 
+# Something else may have killed the job's first process alone, and the process
+# that writes the verdict then waits for the others.
+sub was_stopped_for_memory {
+    my ($verdict, $held_in) = @_;
+    if (defined $held_in) {
+        my $events = slurp("$held_in/memory.events");
+        return if defined $events && $events !~ /^oom_kill [1-9]/m;
+    }
+    else { $verdict->blocking(0) }
+    return sysread $verdict, my $heard, 1;
+}
+
 sub finish {
-    my ($job, $pid, $verdict) = @_;
+    my ($job, $pid, $verdict, $held_in) = @_;
     my ($status, $had_terminal) = wait_for_end($pid);
     seen($job);
-    # Every job that is stopped for memory is killed.
-    say_stopped_for_memory($job) if ($status & 127) == POSIX::SIGKILL() && sysread $verdict, my $heard, 1;
+    say_stopped_for_memory($job)
+        if ($status & 127) == POSIX::SIGKILL() && was_stopped_for_memory($verdict, $held_in);
     locked(\&current_jobs);
     if ($had_terminal && ($status & 127) == POSIX::SIGINT()) {
         # Ctrl-C reached the job alone, and a script around it should end too.
