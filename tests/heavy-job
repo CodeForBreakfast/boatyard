@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# heavy-job from the seat's side: where a job may run, what is sent with it and
+# what is let back in. The other machine is a stand-in that says what a test
+# tells it to, so that it can also lie. nix/heavy-job/two-machines.nix runs
+# jobs between real machines. See docs/design.md, "Heavy jobs across machines".
+#
+# Run it with heavy-job and heavy-slot on the path. It keeps its slots and
+# settings in a throwaway home.
+#
+# Needs: bash, coreutils or macOS's own tools, git, jq, perl.
+set -uo pipefail
+
+work=$(cd "$(mktemp -d)" && pwd -P)
+[ -n "$work" ] || exit 1
+failures=0
+unset XDG_STATE_HOME XDG_CONFIG_HOME HEAVY_SLOT_JOB GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export HOME="$work/home"
+export HEAVY_SLOT_SHARED="$work/not-shared"
+export HEAVY_JOB_SETTINGS="$work/host-settings.json"
+export GIT_CONFIG_GLOBAL="$work/gitconfig"
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+settings="$HOME/.config/boatyard/heavy-jobs.json"
+project="$HOME/src/example-app"
+mkdir -p "$HOME/.config/boatyard" "$work/bin"
+
+end_every_job() {
+  local pid
+  for pid in "$work"/*.pid; do
+    [ -e "$pid" ] && kill -9 -- "-$(cat "$pid")" 2>/dev/null
+  done
+}
+trap 'end_every_job; rm -rf "${work:?}"' EXIT
+
+ok() { echo "ok: $1"; }
+fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: wanted '$2', got '$3'"; fi
+}
+
+holds() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then ok "$what"; else fail "$what"; fi
+}
+
+fails() { # <what> <command>...
+  local what=$1
+  shift
+  if "$@"; then fail "$what"; else ok "$what"; fi
+}
+
+soon() { # <what> <command>...
+  local what=$1 tries=0
+  shift
+  until "$@"; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 150 ]; then
+      fail "$what, within 30 seconds"
+      return
+    fi
+    sleep 0.2
+  done
+  ok "$what"
+}
+
+# This host always has room, however busy it is.
+printf '#!/bin/sh\necho 1 2 3 4 5 6 7 8 9 10 11 12 13 14 99\n' > "$work/bin/vmstat"
+echo 99 99 > "$work/memory"
+export HEAVY_SLOT_HOST_MEMORY="$work/memory"
+printf '#!/bin/sh\nexit 0\n' > "$work/bin/mac-has-room"
+printf '#!/bin/sh\necho "bwrap: no namespaces here" >&2\nexit 1\n' > "$work/bin/bwrap"
+
+# The other machine. It notes each time it is reached and what it is sent, and
+# answers as $work/answer says: with the messages in that file, or with
+# heavy-job itself.
+printf '#!%s\n' "$(command -v perl)" > "$work/bin/ssh"
+cat >> "$work/bin/ssh" <<'SSH'
+use strict;
+use warnings;
+my $work = $ENV{HEAVY_JOB_TEST};
+if ($ARGV[0] eq '-G') {
+    print 'hostname ', ($ARGV[1] eq 'client-alias' ? 'git.example.com' : $ARGV[1]), "\n";
+    exit;
+}
+sub note { open my $out, '>>', "$work/$_[0]" or die; print $out "$_[1]\n" }
+sub message { syswrite STDOUT, pack('a1N', $_[0], length $_[1]) . $_[1] }
+sub take {
+    my $read = '';
+    while (length $read < $_[0]) { sysread(STDIN, $read, $_[0] - length $read, length $read) or exit }
+    return $read;
+}
+sub hear { my ($letter, $length) = unpack 'a1N', take(5); return ($letter, take($length)) }
+note('reached', "@ARGV");
+open my $in, '<', "$work/answer" or die "ssh: connect to host workshop port 22: No route to host\n";
+chomp(my @answer = <$in>);
+exec 'heavy-job', '--serve' if $answer[0] eq 'itself';
+(undef, my $request) = hear();
+note('request', $request);
+message('R', '');
+if ($answer[0] eq 'gone') { hear(); exit }
+while (1) {
+    my ($letter, $body) = hear();
+    note('sent', "$letter $body") if $letter =~ /[FD]/;
+    last if $letter eq 'E';
+}
+for (@answer) {
+    my ($letter, $body) = split / /, $_, 2;
+    if ($letter eq 'sleep') { sleep $body; next }
+    message($letter, $body // '');
+}
+SSH
+chmod +x "$work"/bin/*
+export HEAVY_JOB_TEST="$work"
+export PATH="$work/bin:$PATH"
+
+git config --global init.defaultBranch main
+mkdir -p "$project/src" "$project/assets"
+cd "$project" || exit 1
+git init --quiet .
+echo 'tracked' > src/main.txt
+echo 'tracked' > assets/logo.txt
+echo '.env' > .gitignore
+git add .
+git commit --quiet -m base
+echo 'password' > .env
+echo 'password' > assets/.env
+
+at_home() { echo '{}' > "$settings"; }
+with_workshop() { echo '{"machines": [{"name": "workshop"}]}' > "$settings"; }
+marked() { jq -n --arg mark "$1" '{machines: [{name: "workshop"}], stay_home: [$mark]}' > "$settings"; }
+answers() { printf '%s\n' "$@" > "$work/answer"; }
+is_off() { rm -f "${work:?}/answer"; }
+reached() { [ -e "$work/reached" ]; }
+
+run() { # <heavy-job's arguments>...: leaves $status, $out and $said
+  rm -f "${work:?}/reached" "${work:?}/sent" "${work:?}/request"
+  out=$(heavy-job "$@" 2>"$work/said" < /dev/null)
+  status=$?
+  said=$(cat "$work/said")
+}
+
+says() { # <what> <text>
+  case "$said" in
+    *"$2"*) ok "$1" ;;
+    *) fail "$1: wanted '$2' in '$said'" ;;
+  esac
+}
+
+refuses() { # <what> <text> <heavy-job's arguments>...
+  local what=$1 text=$2
+  shift 2
+  run "$@" touch "$work/ran"
+  check "$what is refused" 2 "$status"
+  says "$what is refused with the reason" "$text"
+  fails "$what runs nothing" test -e "$work/ran"
+  fails "$what reaches no other machine" reached
+  rm -f "${work:?}/ran"
+}
+
+# Fills both of this host's slots, until they are freed.
+fill() {
+  local name
+  for name in one two; do
+    heavy-slot sh -c "echo \$\$ > '$work/$name.part'; mv '$work/$name.part' '$work/$name.pid'; exec sleep 600" 2>/dev/null &
+  done
+  soon "both slots are taken" test -e "$work/one.pid" -a -e "$work/two.pid"
+}
+free_slots() {
+  local name
+  for name in one two; do
+    [ ! -e "$work/$name.pid" ] || kill -9 "$(cat "$work/$name.pid")"
+  done
+  rm -f "${work:?}/one.pid" "${work:?}/two.pid"
+}
+
+# --- On this machine ---------------------------------------------------------
+
+run -- sh -c 'echo out; echo err >&2; exit 7'
+check "a job here keeps its status" 7 "$status"
+check "a job here keeps its output" out "$out"
+says "a job here keeps its errors" err
+says "the seat learns that the job ran here" "the job runs on this machine"
+check "a job here has its input" typed "$(echo typed | heavy-job cat 2>/dev/null)"
+run --results out sh -c 'echo made > out/result'
+check "a job here finds its results folder" made "$(cat out/result)"
+rm -rf out
+# shellcheck disable=SC2016
+holds "a job starts where there is no checkout" sh -c 'cd "$1" && heavy-job true 2>/dev/null' sh "$work"
+run no-such-command
+check "a command that is not there" 127 "$status"
+run
+check "no command" 2 "$status"
+
+with_workshop
+is_off
+run sh -c 'echo here'
+check "a job runs here while there is room" here "$out"
+fails "no other machine is asked while there is room here" reached
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "$1 $2"\n' > "$work/bin/nix"
+chmod +x "$work/bin/nix"
+run nix build
+check "heavy-slot still sees that a job here is Nix" "--option json-log-path" "$out"
+run heavy-job echo inside
+check "a job inside a job" inside "$out"
+
+fill
+# shellcheck disable=SC2016
+heavy-job sh -c 'echo "long ${#1}"' sh "$(printf '%0100000d' 0)" > "$work/long" 2>/dev/null &
+soon "the other machine is asked about a job with a long command line" reached
+free_slots
+soon "that machine is off, and the job starts here" grep -q 'long 100000' "$work/long"
+rm -f "${work:?}/reached"
+
+fill
+heavy-job sh -c 'echo late' > "$work/late" 2>"$work/late-said" &
+soon "the other machine is asked while this one is full" reached
+soon "the seat is told why the other machine does not answer" \
+  grep -q "workshop does not take the job now: ssh: connect to host workshop port 22: No route to host" "$work/late-said"
+check "the job waits" "" "$(cat "$work/late")"
+heavy-job true 2>/dev/null &
+stopped=$!
+waiting() { heavy-slot --list | grep -c '^waiting.*: \(true\|sh -c echo late\), in '; }
+two_wait() { [ "$(waiting)" = 2 ]; }
+one_waits() { [ "$(waiting)" = 1 ]; }
+soon "two jobs wait" two_wait
+kill "$stopped"
+soon "a job that is stopped leaves the queue" one_waits
+free_slots
+soon "the job starts here once there is room" grep -q late "$work/late"
+
+fill
+export HEAVY_JOB_SANDBOX=1
+run --results out/deep sh -c 'echo made > out/deep/result'
+check "a job in a sandbox of heavy-job's needs no slot of its own" "0 made" "$status $(cat out/deep/result)"
+check "nor does one that it starts with heavy-slot" inside "$(heavy-slot echo inside)"
+unset HEAVY_JOB_SANDBOX
+free_slots
+rm -rf out
+
+# --- Which projects stay home ------------------------------------------------
+
+answers 'C 0' 'E'
+refuses "a Nix command" "has no Nix daemon" --on workshop nix build
+run --on workshop true
+check "a project with no mark may leave" 0 "$status"
+holds "and it reached the other machine" reached
+says "the seat learns which machine ran the job" "the job runs on workshop"
+
+stays() { refuses "$1" "its project's jobs stay here" --on workshop; }
+for url in https://git.example.com/client/app.git https://someone@Git.Example.com/Client/app \
+  git@git.example.com:client/app.git ssh://git@git.example.com:2222/client/app git@client-alias:client/app.git; do
+  git remote add origin "$url"
+  marked git.example.com/client
+  stays "a project marked by its remote, $url,"
+  git remote remove origin
+done
+git remote add origin https://git.example.com/clients-of-ours/app
+marked git.example.com/client
+run --on workshop true
+check "a mark covers no owner whose name only starts the same" 0 "$status"
+git remote add upstream https://git.example.com/client/app
+stays "a project marked by its second remote"
+git remote remove upstream
+git remote remove origin
+
+# shellcheck disable=SC2088
+for mark in "$HOME/src" '~/src/' "$project"; do
+  marked "$mark"
+  stays "a project marked by its folder, $mark,"
+done
+mkdir "$HOME/Café" && git clone --quiet . "$HOME/Café/app"
+cd "$HOME/Café/app" || exit 1
+git remote remove origin
+echo '{"machines": [{"name": "workshop"}], "stay_home": ["~/Caf\u00e9"]}' > "$settings"
+stays "a project marked by a folder that is spelt with JSON's escapes"
+marked "$HOME/Café"
+stays "a project marked by a folder with an accent"
+cd "$project" || exit 1
+rm -rf "${HOME:?}/Café"
+if [ -d "$HOME/SRC" ]; then
+  marked "$HOME/SRC"
+  stays "a project marked in capitals, where the filesystem ignores case,"
+fi
+marked "$HOME/sources"
+run --on workshop true
+says "the seat learns that a marked folder is not there" "projects in $HOME/sources at home, but there is no such folder here"
+marked "$project"
+git worktree add --quiet "$work/worktree"
+git clone --quiet "$project" "$work/clone"
+cd "$work/worktree" && stays "a worktree elsewhere of a marked project"
+cd "$work/clone" && stays "a clone elsewhere of a marked project"
+git init --quiet "$work/marked"
+git -C "$work/marked" commit --quiet --allow-empty -m base
+git -C "$work/marked" remote add origin https://git.example.com/client/app
+git clone --quiet "$work/marked" "$work/copy" && git clone --quiet "file://$work/copy" "$work/copy-of-copy"
+marked git.example.com/client
+cd "$work/copy-of-copy" && stays "a clone of a clone of a marked project"
+rm -rf "${work:?}/copy"
+stays "a clone of something that is gone"
+cd "$project" || exit 1
+marked "$project/src"
+stays "a project with a marked folder in it"
+marked "$project"
+fill
+heavy-job sh -c 'echo late' > "$work/late" 2>/dev/null &
+sleep 11
+check "a marked project's job waits" "" "$(cat "$work/late")"
+fails "and asks no other machine" reached
+free_slots
+soon "and starts here" grep -q late "$work/late"
+with_workshop
+echo '{"stay_home": ["~/src"]}' > "$HEAVY_JOB_SETTINGS"
+stays "a project marked for the whole host"
+rm "${HEAVY_JOB_SETTINGS:?}"
+cd "$work" && refuses "a job from outside any checkout" "not started in a git checkout" --on workshop
+cd "$project" || exit 1
+
+for damage in '{"stay_home": [' '{"stay-home": []}' '{"stay_home": "~/src"}' '{"stay_home": ["client"]}' \
+  '{"stay_home": ["~/src/*"]}' '{"stay_home": ["~/src"], "stay_home": []}' \
+  '{"machines": [{"ssh": "x"}]}' '{"machines": [{"name": "-oProxyCommand=x"}]}' '{"offers": {"gpu": ["dev/card"]}}'; do
+  echo "$damage" > "$settings"
+  refuses "a job under the settings $damage" "$settings"
+done
+
+rm "${settings:?}" && ln -s "$work/no-such-file" "$settings"
+refuses "a job under settings that are a broken link" "$settings"
+rm "${settings:?}"
+
+# --- What a job needs --------------------------------------------------------
+
+with_workshop
+refuses "a machine that the settings do not name" "no machine called attic" --on attic
+at_home
+refuses "a need that no machine meets" "does not offer gpu" --needs gpu
+echo '{"offers": {"gpu": ["/no/such/card"]}}' > "$settings"
+refuses "a card that is not there" "does not offer gpu" --needs gpu
+echo '{"offers": {"gpu": ["/dev/null"]}}' > "$settings"
+run --needs gpu echo drawn
+check "a need that this machine meets" drawn "$out"
+with_workshop
+run --needs gpu --memory 9 --alone true
+check "a need that only the other machine meets" 0 "$status"
+says "runs the job there" "the job runs on workshop"
+check "the other machine is told what the job needs" '[["gpu"],9,1,["true"]]' \
+  "$(jq -c '[.needs, .memory, .alone, .command]' "$work/request")"
+
+answers itself
+run --on workshop touch "$work/ran"
+check "a machine with no sandbox takes no job from another" 125 "$status"
+says "and the seat learns why" "cannot start a sandbox"
+fails "and the job does not run" test -e "$work/ran"
+
+# --- What is sent ------------------------------------------------------------
+
+answers 'C 0' 'E'
+sent() { sed -n 's/^F //p' "$work/sent" | jq -r '"\(.base) \(.path)"' | LC_ALL=C sort | tr '\n' ','; }
+echo 'changed since the commit' > src/main.txt
+run --on workshop --send assets true
+check "only tracked files are sent, from a named folder too" \
+  'files .gitignore,files assets/logo.txt,files src/main.txt,' "$(sent)"
+holds "as they stand now" grep -q "D changed since the commit" "$work/sent"
+fails "with no password" grep -q password "$work/sent"
+says "and the seat learns that a folder brings only its tracked files" "only the files in it that git tracks"
+run --on workshop --send assets/.env true
+check "a file named by itself is sent" \
+  'files .gitignore,files assets/.env,files assets/logo.txt,files src/main.txt,' "$(sent)"
+
+mkdir "$work/private" && echo password > "$work/private/main.txt"
+mv src "$work/src" && ln -s "$work/private" src
+run --on workshop true
+check "a tracked file behind a link is not sent" 'files .gitignore,files assets/logo.txt,' "$(sent)"
+refuses "a named file behind a link" "not a real folder" --on workshop --send src/main.txt
+rm src && mv "$work/src" src
+refuses "a file outside the checkout" "not inside the checkout" --on workshop --send "$work/private/main.txt"
+refuses "a file in .git" "in .git" --on workshop --send .git/config
+git init --quiet nested
+echo password > nested/notes
+refuses "a file in another checkout" "belongs to another checkout" --on workshop --send nested/notes
+refuses "packages that belong to another checkout" "belongs to another checkout" --on workshop --packages nested
+refuses "a results folder in another checkout" "belongs to another checkout" --on workshop --results nested/out
+rm -rf nested
+git worktree add --quiet nested
+refuses "a results folder in another worktree" "belongs to another checkout" --on workshop --results nested
+git worktree remove --force nested
+
+mkdir -p packages/one "$HOME/.cache/example/two" "$work/packages"
+echo one > packages/one/lib && ln -s /etc packages/link && echo two > "$HOME/.cache/example/two/lib"
+run --on workshop --packages packages --packages "$HOME/.cache/example" true
+check "packages are sent whole, and a link as a link" \
+  'files .gitignore,files assets/logo.txt,files packages,files packages/link,files packages/one,files packages/one/lib,files src/main.txt,home .cache/example,home .cache/example/two,home .cache/example/two/lib,' \
+  "$(sent)"
+refuses "the checkout as packages" "contains the checkout" --on workshop --packages .
+refuses "the home as packages" "contains the checkout" --on workshop --packages "$HOME"
+refuses "packages with a tracked file" "contains files that git tracks" --on workshop --packages src
+refuses "packages outside the checkout and the home" "neither the checkout nor your home" --on workshop --packages "$work/packages"
+jq -n --arg mark "$HOME/.cache/example/two" '{machines: [{name: "workshop"}], stay_home: [$mark]}' > "$settings"
+refuses "packages with a marked folder in them" "jobs stay on this machine" --on workshop --packages "$HOME/.cache/example"
+with_workshop
+refuses "packages by way of a link" "not a real folder" --on workshop --packages packages/link
+git clone --quiet "$project" "$HOME/.cache/example/other"
+refuses "packages with another checkout in them" "contains another checkout" --on workshop --packages "$HOME/.cache/example"
+rm -rf "${HOME:?}/.cache/example/other"
+git clone -q --bare "$project" "$HOME/.cache/example/copies/app"
+refuses "packages with a repository in them that has no checkout" "contains another checkout" --on workshop --packages "$HOME/.cache/example"
+rm -rf "${HOME:?}/.cache/example/copies"
+
+# --- What comes back ---------------------------------------------------------
+
+file() { jq -nr --arg path "$1" '"F \({base: "files", path: $path, mode: 493, changed: 1} | tojson)"'; }
+link() { jq -nr --arg path "$1" --arg to "$2" '"F \({base: "files", path: $path, link: $to} | tojson)"'; }
+folder() { jq -nr --arg path "$1" '"F \({base: "files", path: $path, folder: 1} | tojson)"'; }
+
+answers 'O some output' 'X some error' 'C 3' "$(folder out)" "$(folder out/sub)" "$(file out/sub/result)" 'D made' \
+  "$(link out/latest sub/result)" "$(link out/sub/up ../sub/result)" E
+run --on workshop --results out false
+check "a job there keeps its status" 3 "$status"
+check "a job there keeps its output" 'some output' "$out"
+says "a job there keeps its errors" 'some error'
+check "a failing job's results come back" 'made made made' "$(cat out/sub/result) $(cat out/latest) $(cat out/sub/up)"
+
+echo kept > out/older
+answers 'C 0' "$(folder out)" "$(file out/sub/result)" 'D newer' E
+run --on workshop --results out true
+check "a result replaces an older one and leaves the rest" 'newer kept' "$(cat out/sub/result) $(cat out/older)"
+
+out_of_reach="$work/private/planted"
+not_written() { # <what> <file that must not be there> <message>...
+  local what=$1 target=$2
+  shift 2
+  answers 'C 0' "$(folder out)" "$@" "$(file out/last)" 'D last' E
+  rm -f out/last
+  run --on workshop --results out true
+  says "$what is not brought back" "not brought back"
+  fails "$what is not written" test -e "$target" -o -L "$target"
+  check "$what does not stop the other results" last "$(cat out/last)"
+}
+not_written "a link to elsewhere" out/bad "$(link out/bad /etc/passwd)"
+not_written "a link up and out" out/sub/bad "$(link out/sub/bad ../../src)"
+not_written "a link out by way of another" out/bad "$(link out/sub/here .)" "$(link out/bad sub/here/../../src)"
+not_written "a file outside the results" stray "$(file stray)" 'D x'
+not_written "a file above the checkout" "$HOME/src/stray" "$(file out/../../stray)" 'D x'
+not_written "a file at a full path" "$out_of_reach" "$(file "$out_of_reach")" 'D x'
+not_written "a file for git to run" out/.git "$(file out/.git/hooks/post-checkout)" 'D x'
+not_written "a file for git to run, spelt otherwise" out/.GIT "$(file out/.GIT/hooks/post-checkout)" 'D x'
+not_written "a file that makes a folder a repository" out/bare/HEAD "$(file out/bare/HEAD)" 'D x'
+hidden=$'out/bare/HE\xe2\x80\x8cAD'
+not_written "the same file, spelt otherwise" "$hidden" "$(file "$hidden")" 'D x'
+not_written "a file through a link the job planted" "$out_of_reach" \
+  "$(link out/way "$work/private")" "$(link out/way .)" "$(file out/way/planted)" 'D x'
+
+rm -f out/way
+ln -s "$work/private" out/way
+not_written "a file through a link that was there" "$out_of_reach" "$(folder out/way)" "$(file out/way/planted)" 'D x'
+holds "the link that was there stays" test -L out/way
+rm out/way
+ln -s "$out_of_reach" out/result
+answers 'C 0' "$(file out/result)" 'D new' E
+run --on workshop --results out true
+check "a result replaces a link and does not follow it" new "$(cat out/result)"
+fails "and nothing is written where it led" test -e "$out_of_reach"
+
+git init --quiet out/dep && echo tracked > out/dep/lib
+git init --quiet --bare out/bare.git
+answers 'C 0' "$(folder out)" "$(folder out/dep)" "$(file out/dep/lib)" 'D changed' \
+  "$(folder out/bare.git)" "$(folder out/bare.git/hooks)" "$(file out/bare.git/hooks/update)" 'D changed' E
+run --on workshop --results out true
+says "a result aimed into another checkout is not brought back" "out/dep: a repository of its own is there"
+check "and its file is as it was" tracked "$(cat out/dep/lib)"
+fails "nor is one aimed into a bare repository" test -e out/bare.git/hooks/update
+rm -rf out/dep out/bare.git
+
+echo tracked > out/tracked && git add -f out/tracked
+answers 'C 0' "$(file out/tracked)" 'D changed' E
+run --on workshop --results out true
+says "a result aimed at a tracked file is not brought back" "out/tracked: git tracks the file"
+check "and the tracked file is as it was" tracked "$(cat out/tracked)"
+git rm --quiet -f --cached out/tracked
+refuses "the checkout as the results folder" "not inside the checkout" --on workshop --results .
+refuses "a results folder in .git" "in .git" --on workshop --results .git/hooks
+refuses "a results folder outside the checkout" "not inside the checkout" --on workshop --results "$work/private"
+ln -s "$work/private" linked
+refuses "a results folder behind a link" "not a real folder" --on workshop --results linked/out
+rm linked
+
+rm -rf out
+for ending in 'a machine lost while the job runs' 'a machine lost while results come back' \
+  'a machine that never says how the job ended'; do
+  case $ending in
+    *runs) answers 'O working' ;;
+    *back) answers 'C 0' "$(folder out)" "$(file out/result)" 'D half' ;;
+    *) answers "$(folder out)" "$(file out/result)" 'D made' E ;;
+  esac
+  run --on workshop --results out true
+  check "$ending fails the command" 125 "$status"
+  says "$ending is reported" "nothing was brought back"
+  fails "$ending leaves no result" test -e out
+done
+large=$(printf '%01000000d' 0)
+answers 'C 0' 'sleep 4' "$(folder out)" "$(file out/large)" "D $large" "D $large" "D $large" E
+began=$SECONDS
+run --on workshop --copy-limit 1 --results out true
+check "results come back under a limit" "0 3000000" "$status $(wc -c < out/large | tr -d ' ')"
+holds "however long the job ran before them" test $((SECONDS - began)) -ge 6
+rm -rf out
+
+printf '%012000000d' 0 > .env
+answers gone
+began=$SECONDS
+run --on workshop --copy-limit 1 --send .env true
+check "a machine lost while files are sent fails the command" 125 "$status"
+holds "at once" test $((SECONDS - began)) -lt 8
+echo password > .env
+
+if [ -e /dev/full ]; then
+  answers 'O some output' 'C 0' E
+  heavy-job --on workshop true > /dev/full 2>"$work/said"
+  check "output that cannot be written fails the command" 125 "$?"
+  said=$(cat "$work/said")
+  says "and the seat learns why" "No space left"
+fi
+
+chmod a-w .
+answers 'C 0' E
+run --on workshop true
+check "a job with no results needs to write nothing in the checkout" 0 "$status"
+chmod u+w .
+
+# Runs a command, sends it a signal once the file is there, and prints the
+# signal that ended it.
+stopped_by() { # <signal> <file> <command>...
+  perl -e '
+    my ($signal, $file) = splice @ARGV, 0, 2;
+    my $pid = fork;
+    if (!$pid) { $SIG{INT} = "DEFAULT"; exec @ARGV }
+    select undef, undef, undef, 0.2 until -s $file;
+    sleep 1;
+    kill $signal, $pid;
+    waitpid $pid, 0;
+    print $? & 127;
+  ' "$@"
+}
+is_left() { ls -d .git/heavy-job-* >/dev/null 2>&1; }
+answers 'O started' "$(folder out)" "$(file out/result)" 'D half' 'sleep 30'
+# shellcheck disable=SC2016
+started() { rm -f "${work:?}/started"; stopped_by "$1" "$work/started" \
+  sh -c 'exec heavy-job --on workshop --results out true > "$1" 2>/dev/null' sh "$work/started"; }
+check "Ctrl-C ends heavy-job by that signal, so that a script around it ends too" 2 "$(started INT)"
+fails "and leaves nothing in git's folder" is_left
+check "heavy-job is killed while results come back" 9 "$(started KILL)"
+holds "what came is left in git's folder, where no commit picks it up" is_left
+answers 'C 0' E
+run --on workshop --results out true
+fails "and the next job deletes it" is_left
+
+answers 'B its sandbox did not start'
+run --on workshop --results out true
+check "a job that could not start there fails the command" 125 "$status"
+says "and the seat learns why" "its sandbox did not start"
+fails "nothing is left in git's folder" is_left
+check "nothing is left in the checkout" '.env,.git,.gitignore,assets,packages,src,' \
+  "$(find . -mindepth 1 -maxdepth 1 | sed 's/^..//' | LC_ALL=C sort | tr '\n' ',')"
+
+echo
+if [ "$failures" -eq 0 ]; then echo "heavy-job: every case holds"; else echo "heavy-job: $failures failed"; fi
+[ "$failures" -eq 0 ]
