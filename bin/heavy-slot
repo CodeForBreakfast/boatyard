@@ -44,14 +44,22 @@ minutes.
 for each job that has ended, with how long it waited and held its slot.
 
 A host has two slots. To change that, write the number to
-~/.config/boatyard/heavy-slots. It takes effect at once.
+~/.config/boatyard/heavy-slots. It takes effect at once. Where the host's
+accounts share its slots, the number is in /etc/boatyard/heavy-slots.
 USAGE
 
 my $default_slots = 2;
 my $longest_hold = 5 * 60;
 my $home = $ENV{HOME} || (getpwuid $<)[7];
-my $slots_file = ($ENV{XDG_CONFIG_HOME} || "$home/.config") . '/boatyard/heavy-slots';
 my $state = ($ENV{XDG_STATE_HOME} || "$home/.local/state") . '/boatyard/heavy-slot';
+
+# Whoever sets a host up for its accounts to share its slots makes this folder.
+# Only a test names another.
+my $shared = $ENV{HEAVY_SLOT_SHARED} || '/var/lib/boatyard/heavy-slot';
+my $is_shared = -e $shared || !$!{ENOENT};
+my $jobs = $is_shared ? $shared : "$state/jobs";
+my $slots_file = $is_shared ? '/etc/boatyard/heavy-slots'
+    : ($ENV{XDG_CONFIG_HOME} || "$home/.config") . '/boatyard/heavy-slots';
 my $history = "$state/history.jsonl";
 my $json = JSON::PP->new->canonical;
 
@@ -130,13 +138,14 @@ sub slurp {
 
 sub locked {
     my ($act) = @_;
-    make_path("$state/jobs", { mode => 0700 });
-    open my $lock, '>>', "$state/lock" or refuse("cannot open $state/lock: $!");
-    flock $lock, LOCK_EX or refuse("cannot lock $state/lock: $!");
+    make_path($is_shared ? $state : $jobs, { mode => 0700 });
+    open my $lock, '<', $jobs or refuse("cannot open $jobs: $!"
+        . ($is_shared && '. The accounts on this host share its slots there, and this one has to be let in'));
+    flock $lock, LOCK_EX or refuse("cannot lock $jobs: $!");
     return $act->();
 }
 
-sub file_of { return "$state/jobs/$_[0]{id}.json" }
+sub file_of { return "$jobs/$_[0]{id}.json" }
 
 sub save {
     my ($job) = @_;
@@ -144,6 +153,7 @@ sub save {
     open my $out, '>', "$file.part" or refuse("cannot write $file.part: $!");
     print $out $json->encode($job);
     close $out or refuse("cannot write $file.part: $!");
+    chmod 0644, "$file.part" if $is_shared;
     rename "$file.part", $file or refuse("cannot write $file: $!");
 }
 
@@ -177,19 +187,34 @@ sub record_end {
     unlink file_of($job);
 }
 
-# Every read settles the jobs that have ended, so no slot waits for a person to
-# free it. Oldest first, because a job's id opens with when it asked.
+# Another account may have written the record, so nothing in it is trusted.
+sub job_in {
+    my ($file) = @_;
+    my $job = eval { $json->decode(slurp($file) // '') };
+    return unless ref $job eq 'HASH' && defined $job->{id} && file_of($job) eq $file;
+    return unless ref $job->{command} eq 'ARRAY' && ref $job->{process} eq 'HASH';
+    return unless ($job->{process}{pid} // '') =~ /^[1-9][0-9]*\z/;
+    return unless defined $job->{process}{start};
+    return $job;
+}
+
+# Every read settles the reader's own jobs that have ended, so no slot waits
+# for a person to free it. Another account's ended job holds no slot, and its
+# record waits for that account. Oldest first, because a job's id opens with
+# when it asked.
 sub current_jobs {
     my @current;
-    for my $file (sort glob "'$state/jobs/*.json'") {
-        my $text = slurp($file) // next;
-        my $job = eval { $json->decode($text) };
-        if (!$job) {
+    for my $file (sort glob "'$jobs/*.json'") {
+        next unless -e $file;
+        my $is_own = -o _;
+        my $job = job_in($file);
+        if ($job && is_running($job)) { push @current, $job }
+        elsif ($job) { record_end($job) if $is_own }
+        elsif ($is_own) {
             print STDERR "heavy-slot: removed $file, which was damaged\n";
             unlink $file;
         }
-        elsif (is_running($job)) { push @current, $job }
-        else { record_end($job) }
+        else { say_once("another account's $file is damaged, so its job does not count") }
     }
     return @current;
 }
@@ -204,14 +229,14 @@ sub slots {
 sub describe {
     my ($job, @current) = @_;
     my $command = join ' ', @{ $job->{command} };
-    $command =~ s/\s+/ /g;
+    s/[\s[:cntrl:]]+/ /g for $command, my $cwd = $job->{cwd};
     my ($doing, $since) = $job->{started} ? ('running', $job->{taken})
         : (grep { $_->{tries_again} || $_->{found_room} } $job, jobs_it_waits_behind($job, @current))
             ? ('waiting for room on the host', $job->{asked})
         : $job->{taken} ? ('checking the host', $job->{taken})
         : ('waiting', $job->{asked});
     return sprintf '%s %ds%s: %s, in %s', $doing, time - $since,
-        $job->{alone} ? ' alone' : '', $command, $job->{cwd};
+        $job->{alone} ? ' alone' : '', $command, $cwd;
 }
 
 # --- Running a job -----------------------------------------------------------

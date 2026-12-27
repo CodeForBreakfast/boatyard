@@ -1,0 +1,126 @@
+# Two accounts on one machine share its slots, set up as the README says. A
+# build runs as one account, so this takes a virtual machine. See
+# docs/design.md, "Heavy-job slots".
+{ pkgs, heavySlot }:
+
+pkgs.testers.runNixOSTest {
+  name = "heavy-slot-accounts";
+
+  nodes.machine = {
+    users.users = {
+      alex.isNormalUser = true;
+      robin.isNormalUser = true;
+      visitor.isNormalUser = true;
+    };
+    users.groups.heavy-jobs.members = [ "alex" "robin" ];
+    systemd.tmpfiles.rules = [
+      "d /var/lib/boatyard 0755 root root -"
+      "d /var/lib/boatyard/heavy-slot 1770 root heavy-jobs -"
+    ];
+    environment.systemPackages = [
+      heavySlot
+      (pkgs.writeShellScriptBin "job" ''
+        echo $$ > "$HOME/$1.pid"
+        exec sleep infinity
+      '')
+    ];
+  };
+
+  testScript = ''
+    shared = "/var/lib/boatyard/heavy-slot"
+
+
+    def as_account(account, command):
+        return f"su - {account} -c '{command}'"
+
+
+    def ask(account, name):
+        # The narrowest umask, so that a record is not readable by luck.
+        machine.succeed(
+            f"systemd-run --unit={name} --uid={account} --working-directory=~ "
+            "--property=UMask=0077 --setenv=PATH=/run/current-system/sw/bin "
+            f"/run/current-system/sw/bin/heavy-slot job {name}"
+        )
+
+
+    def starts(account, name):
+        machine.wait_until_succeeds(f"test -s /home/{account}/{name}.pid", timeout=30)
+
+
+    def waits(account, name):
+        for reader in ["alex", "robin"]:
+            machine.wait_until_succeeds(
+                as_account(reader, "heavy-slot --list")
+                + f" | grep '^waiting .*: job {name}, in /home/{account}$'",
+                timeout=30,
+            )
+        machine.sleep(3)
+        machine.fail(f"test -e /home/{account}/{name}.pid")
+
+
+    def record_of(name):
+        return machine.succeed(f"grep -l '\"{name}\"' {shared}/*.json").strip()
+
+
+    machine.wait_for_unit("multi-user.target")
+
+    with subtest("two accounts fill the slots between them, in one queue"):
+        ask("alex", "alex-first")
+        starts("alex", "alex-first")
+        ask("robin", "robin-first")
+        starts("robin", "robin-first")
+        ask("robin", "robin-second")
+        waits("robin", "robin-second")
+        ask("alex", "alex-second")
+        waits("alex", "alex-second")
+
+    with subtest("neither account can stop the other's job or touch its files"):
+        for account, other in [("alex", "robin"), ("robin", "alex")]:
+            machine.succeed(as_account(other, "echo private > notes && cat notes"))
+            machine.fail(as_account(account, f"cat /home/{other}/notes"))
+            pid = machine.succeed(f"cat /home/{other}/{other}-first.pid").strip()
+            for target in [pid, f"-- -{pid}"]:
+                refusal = machine.fail(as_account(account, f"kill -9 {target} 2>&1"))
+                assert "not permitted" in refusal, refusal
+            machine.succeed(f"kill -0 {pid}")
+            record = record_of(f"{other}-first")
+            machine.succeed(as_account(account, f"cat {record}"))
+            machine.fail(as_account(account, f"rm -f {record}"))
+            machine.fail(as_account(account, f"mv {record} {record}.moved"))
+            machine.fail(as_account(account, f"echo >> {record}"))
+
+    with subtest("a job killed with all that ran it frees its slot for the other account"):
+        machine.succeed("systemctl kill --signal=KILL alex-first")
+        starts("robin", "robin-second")
+        waits("alex", "alex-second")
+
+    with subtest("a job killed alone frees its slot for the other account"):
+        machine.succeed("kill -9 $(cat /home/robin/robin-first.pid)")
+        starts("alex", "alex-second")
+
+    with subtest("each account keeps its own history"):
+        history = machine.succeed(as_account("alex", "heavy-slot --history"))
+        assert "alex-first" in history and "robin" not in history, history
+        machine.fail(as_account("robin", "cat /home/alex/.local/state/boatyard/heavy-slot/history.jsonl"))
+
+    with subtest("one count holds for every account"):
+        machine.succeed("mkdir -p /etc/boatyard && echo 3 > /etc/boatyard/heavy-slots")
+        for account in ["alex", "robin"]:
+            machine.succeed(as_account(account, "mkdir -p .config/boatyard && echo 9 > .config/boatyard/heavy-slots"))
+            machine.succeed(as_account(account, "heavy-slot --list") + " | grep '^3 slots$'")
+
+    with subtest("a record that one account damages does not stop the other"):
+        damaged = f"{shared}/0-damaged.json"
+        machine.succeed(as_account("robin", f"echo {{}} > {damaged} && chmod 644 {damaged}"))
+        said = machine.succeed(as_account("alex", "heavy-slot echo done 2>&1"))
+        assert "done" in said and damaged in said, said
+        machine.succeed(f"test -e {damaged}")
+        machine.succeed(as_account("robin", "heavy-slot true"))
+        machine.fail(f"test -e {damaged}")
+
+    with subtest("an account that is not let in is told so, and takes no slot of its own"):
+        status, said = machine.execute(as_account("visitor", "heavy-slot touch ran 2>&1"))
+        assert status == 2 and shared in said, said
+        machine.fail("test -e /home/visitor/ran")
+  '';
+}
