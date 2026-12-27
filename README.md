@@ -11,7 +11,8 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 - **`berth`** is a small command for opening, naming, reading and closing terminal panes, for asking whether one is still open, and for asking whether the agent in one is busy, at rest or waiting on a person. The skills only ever talk to the multiplexer through it, and herdr is its first backend.
 - **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
 - **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
-- **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once. It comes with the plugin, not as a package.
+- **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once.
+- **`heavy-job`** runs such a job on whichever of your machines has room. It asks `heavy-slot` on each one, and on another machine it runs the job in a sandbox.
 - **`mac-has-room`** says whether a Mac has the idle CPU and the memory for a heavy job. It comes with the plugin, and the `sign-on` package carries its own copy.
 - **The Claude Code plugin** carries five skills, a hook that tells a steward when its bead viewer no longer suits its effort, and a mod that compacts sessions at rest, wakes a resumed steward, and has a compacted steward or worker read its whole skill again:
   - `file-beads` files work as beads, one per outcome, sets what each depends on, and checks them. It starts none of the work.
@@ -31,16 +32,16 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 - **[beady-eye](https://github.com/CodeForBreakfast/beady-eye)**, which wakes an agent when a bead it waits on changes, and whose `bdi` reads readiness across trackers.
 - **GitHub and its `gh` client**, for a repo that takes work through pull requests. A repo hosted anywhere else takes its work by a direct push.
 - **Nix**, if you install the packages from the flake. Without it, you need `bash`, `coreutils`, `git` and `jq` on the path.
-- **Perl**, for `heavy-slot`. macOS and most Linux systems already have it.
+- **Perl**, for `heavy-slot` and `heavy-job`. macOS and most Linux systems already have it.
 
 ## Install
 
 ### The packages
 
-The flake exports `berth` and `sign-on`:
+The flake exports `berth`, `sign-on` and `heavy-job`, whose package carries `heavy-slot` too:
 
 ```sh
-nix profile install github:CodeForBreakfast/boatyard#berth github:CodeForBreakfast/boatyard#sign-on
+nix profile install github:CodeForBreakfast/boatyard#berth github:CodeForBreakfast/boatyard#sign-on github:CodeForBreakfast/boatyard#heavy-job
 ```
 
 Without Nix, put the scripts in `bin/` on your path.
@@ -88,7 +89,7 @@ Compaction is off unless a session opts in. `sign-on` opts in every seat it laun
 
 `sign-on` launches a seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
 
-Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` command the same way, because it runs whatever command it is given.
+Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` or `heavy-job` command the same way, because each runs whatever command it is given.
 
 A host runs two heavy jobs at once, and fewer where it lacks the memory they ask for. To change the number, write it to `~/.config/boatyard/heavy-slots`. It takes effect at once. `heavy-slot --history` prints how long each job waited and how long it held its slot.
 
@@ -122,6 +123,41 @@ systemd.tmpfiles.rules = [
 - **Restart the seats of each account you add.** A program that is already running does not join the group until its account logs in again. Until then `heavy-slot` refuses to run there, and names the folder.
 - **The count moves to `/etc/boatyard/heavy-slots`,** and each account's own file is ignored. Without that file, the host has two slots.
 - **Add only accounts you trust to share the host fairly.** Each one sees the command and folder of every heavy job, and can hold up the others' jobs by taking slots. It cannot read their files or stop their jobs, and needs no sudo.
+
+### Running heavy jobs on another machine
+
+`heavy-job` runs a job at home until you name another machine. Write the settings to `~/.config/boatyard/heavy-jobs.json`, or to `/etc/boatyard/heavy-jobs.json` for every account. Where both files are there, both count.
+
+On the machine where your seats run, name the others and the projects that may not leave:
+
+```json
+{
+  "machines": [{ "name": "workshop", "ssh": "workshop-jobs" }],
+  "stay_home": ["git.example.com/client", "~/clients"]
+}
+```
+
+- **`machines`** names each other machine. `ssh` is the host that ssh knows it by, and may be left out where that is its name.
+- **`stay_home`** names the projects whose jobs never leave this machine. An entry is the start of a remote's address, which covers everything beneath it, or a folder that starts with `/` or `~/`, which covers every checkout in it. There are no wildcards. A project stays where any of its remotes matches. Mark a folder where you can, because a remote's address can be written in more ways than `heavy-job` knows.
+
+On each machine that has something only some jobs need, such as a graphics card, name it and the files that a job must have to use it:
+
+```json
+{
+  "offers": {
+    "gpu": ["/dev/nvidia0", "/dev/nvidiactl", "/dev/nvidia-uvm", "/run/opengl-driver"]
+  }
+}
+```
+
+A machine that takes jobs from another needs these:
+
+- **Linux, and [bubblewrap](https://github.com/containers/bubblewrap)** able to make a sandbox without root. A Mac takes no jobs from another machine.
+- **An account for the jobs,** with no credentials and no sudo. Jobs from every project share it, and the sandbox keeps them apart. Let it into the machine's shared slots, as above.
+- **A login to that account** that needs nobody to type anything, from an ssh key of its own.
+- **`heavy-job` on the path** of a command that ssh runs, at the same revision as at home. The package brings everything it runs.
+
+A settings file that `heavy-job` can't read, or that has a name it doesn't know, stops every job. A misspelt `stay_home` could otherwise send a client's work away.
 
 ### Keeping claims alive
 

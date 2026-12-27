@@ -428,7 +428,7 @@ A heavy job is a build, a full test suite or a flake check. Each seat reads the 
 
 ### Heavy jobs across machines
 
-**`heavy-slot` grows to run heavy jobs on whichever of a person's machines has room, and boatyard adopts no job scheduler.** This is decided and only partly built, because no machine asks another yet. Each machine keeps its own slots, quiet times and memory set aside, and answers live whether it would start a job now. The machine that asks reaches the others over ssh. There is no central queue, so a machine that is off is only one that does not answer.
+**`heavy-job` runs a heavy job on whichever of a person's machines has room, and boatyard adopts no job scheduler.** Each machine keeps its own slots with `heavy-slot`, with its quiet times and the memory it has promised. Each answers live whether it would start a job now. The machine that asks reaches the others over ssh. There is no central queue, so a machine that is off is only one that does not answer.
 
 A person's machines may be laptops and a desktop that is often off. Some may be Macs, and jobs may run under an account with no sudo. Each scheduler we compared falls short there:
 
@@ -442,14 +442,38 @@ Nix chooses a machine for its own builds, so a build it sends elsewhere bypasses
 
 We read the documentation of all five and the source of fleetq and parts of HTCondor's. We ran none of them.
 
-**Jobs will start in the order they asked on each machine, with no one order across machines.** That is the price of having no central queue. The rest of the list above still holds, on Linux and on macOS.
+**Jobs start in the order they asked on each machine, with no one order across machines.** That is the price of having no central queue. The rest of the list above still holds, on Linux and on macOS.
+
+#### Choosing the machine
+
+- **`heavy-job` asks a machine by joining its queue.** The first machine whose `heavy-slot` would start the job runs it, and the job leaves the other queues. An answer that came before the job took its slot could be wrong by the time the job started. So whatever `heavy-slot` learns to weigh counts for jobs from elsewhere with no change to `heavy-job`.
+- **`heavy-slot --confirm` holds the slot while `heavy-job` decides.** The command that `heavy-slot` records and runs is then the job itself, so it still knows a Nix build when it sees one.
+- **Home is asked first.** The others are asked once home has had 8 seconds, which is longer than its test of the host takes. A job that fits at home is therefore never copied, and a busy home costs a heavy job little.
+- **A machine that does not answer is asked again every 30 seconds** while the job waits, so one that is switched on takes work. It never holds up the others.
+- **A job copies its files after it has its slot.** The slot stands idle for that time, but no other job can take the room that the machine promised.
+- **Marks are kept in a file and matched to the checkout.** A mark is a remote or a folder. All of a checkout's remotes count, and so do the main checkout of a worktree and the folder a clone was made from. A folder is matched by its inode as well as its name, because one folder can have several names on macOS. A settings file that can't be read stops the job, because the mark it holds may be the one that matters. A marked folder that isn't there only draws a warning, because several machines may share one file.
+
+#### A job on another machine
+
+The jobs of every project share one account there. So the account is no barrier between them, and each job runs in a bubblewrap sandbox of its own.
+
+- **A job sees a copy of its checkout, an empty home and a `/tmp` of its own.** The first two are at the paths they have at the seat, because tools write full paths into what they make. It sees the Nix store and the system's programs, read-only. It has no network but its own loopback, and sees no process, service socket or variable from outside.
+- **A machine that can't start the sandbox takes no jobs.** It tries one before it asks for a slot. macOS has no such sandbox, so a Mac only sends jobs.
+- **The slot, the copying and any limit stay outside the sandbox.** `heavy-slot` starts the part of `heavy-job` that takes the files, runs the sandbox and sends the results.
+- **A thing that only some jobs may use is a name and a list of files.** `offers` in a machine's settings gives them, and a job that asks for the name gets those files.
+- **Packages are sent as whole folders.** A list of files would need the same folders named to bound it, and would be one more thing for a seat to get wrong.
+- **Neither side trusts the paths it is sent.** `heavy-job` copies with messages of its own, not with `tar` or `rsync`, so that one rule holds in both directions: nothing is written through a link, or read through one. A link comes back only where it leads down from a folder above it, inside the results. A lexical check of a longer path could be fooled by another link.
+- **Results wait in a folder inside `.git` until the last has arrived.** So a machine that is lost partway leaves nothing in the checkout, and no commit can pick up half a result. Moving them into place skips each file that git tracks, by name and by inode, and goes into no other repository.
+- **Each side gives the other up after about a minute of silence.** ssh watches for the seat, and the seat sends a word every 5 seconds for the other side to watch for, even while whoever reads the job's output pauses. A seat's machine that sleeps for longer loses its job, and so does a `heavy-job` that is suspended.
+- **A job's folder is locked while the job runs, and deleted before its results are said to be complete.** A folder with no lock was left by a machine that went down, and is deleted before the next job from elsewhere starts. One that can't be deleted holds up no later job.
+- **A job that itself runs `heavy-job` or `heavy-slot` uses the slot it has.** The sandbox hides the slots, so it sets a variable that tells them so.
 
 **Linux can hold a job to its memory without sudo,** where systemd manages the account's processes. In a trial the limit also held a process that `timeout` had moved out of the job's group. On macOS we know of no kernel limit for a whole job, so something has to watch its memory and stop it.
 
 ## Packaging
 
 - **One repository, one Claude Code plugin, `boatyard`.** It holds the skills and puts the executables in its `bin/`, which reaches the Bash tool's path.
-- **One flake exporting three packages:** `berth`, `sign-on` and `berth-pane`. The packages matter as much as the plugin. A service manager does not see the plugin's `bin/`, so a host that runs agents under one installs the packages.
+- **One flake exporting four packages:** `berth`, `sign-on`, `berth-pane` and `heavy-job`, which carries `heavy-slot` too. The packages matter as much as the plugin. A service manager does not see the plugin's `bin/`, so a host that runs agents under one installs the packages.
 - **A host that runs the herdr app installs the `berth-pane` mod.** It puts the package's folder at `mods/berth-pane` in the home of each window it runs. The default window's home is `~/.config/herdr-app` unless `HERDR_APP_HOME` names another, and a yard's own window has the home *The window that shows a yard* gives. It names the mod as the pane header in the layout the app shows, with `"header": { "content": { "mod": "berth-pane" } }`. The app replaces its shipped layouts when it starts, so that layout is one of the host's own.
 - **Host inputs.** The multiplexer package, the Claude Code command and flags, and the settings path are all package arguments or configuration. A host supplies its own.
 - **A host keeps its seats' claims alive.** A bd claim's lease lapses unless something renews it, and `tally` reads a steward as live only while its top bead's lease is. The host renews the claims of every running seat, including a seat that is asleep.
@@ -471,6 +495,7 @@ We read the documentation of all five and the source of fleetq and parts of HTCo
 - **Resuming under herdr.** A suite of its own launches seats through `sign-on` in a throwaway yard, restarts herdr's server twice, and compares each resumed seat's flags and whole environment with the ones it was launched with. It checks that a resumed seat runs the host's new Claude Code command and names the latest version of its model, whether or not its launch named one.
 - **The review record.** A test runs `bead-reviewed` against the `bd` the flake pins. It reviews a bead, edits each field the fingerprint covers with plain `bd`, and writes what a seat writes as it works. A stand-in `bdi` serves the second project's bead.
 - **Heavy-job slots.** A test runs `heavy-slot` from separate processes in several projects' directories, with its slots in a throwaway home. It fills the slots, kills jobs, the command around them and both together, changes the count while jobs wait, gives the host room just as another job asks, damages its records, gives one a name that a terminal would take for a command, makes one far too long to read, runs a job with a very long command, and reads the times back. A stand-in for Nix writes the log of builds here and elsewhere. A stand-in for the host's memory lets it fill and free that memory at will. A second test drives a shell at a terminal through Ctrl-C, Ctrl-Z and `fg`. A third shares the slots between two accounts on a NixOS virtual machine, set up as the README says. It kills one account's job and sees the other's start, once for the slot and once for the memory, and checks what each account can do to the other's jobs and files. It also runs `tests/heavy-slot-memory`, which promises the host's real memory. A fourth runs real Nix on two virtual machines, one of which sends builds to the other. It takes the slot that such a build leaves free, from the same account and from another that shares the slots. CI runs all four on Linux, and the last two need KVM. For a change to `heavy-slot`, run `tests/heavy-slot`, `tests/heavy-slot-memory` and `tests/heavy-slot-terminal` on a Mac by hand too, because it reads processes and memory differently there.
+- **Heavy jobs across machines.** A test runs `heavy-job` from the seat's side against a stand-in for the other machine, which notes what it is sent and can answer with any lie. It covers which projects may leave, what is sent and what is let back in. A second test runs jobs between two NixOS virtual machines, with the slots at home full. It looks from inside the sandbox for another project's files, processes, sockets and a network, and cuts the other machine off and crashes it partway through a job. CI runs both on Linux, and the second needs KVM. For a change to `heavy-job`, run `tests/heavy-job` on a Mac by hand too.
 - **Room on a Mac.** A test runs `mac-has-room` against stand-ins for macOS's commands: a Mac with room, one that is short, one under memory pressure and one that cannot be read. For a change to it, run it on a Mac by hand too, with Nix's `top` first on the path.
 - **Choosing a backend.** The front end's usage test covers a host that runs both backends. A caller in an app terminal reaches the app's adapter, one in a herdr pane reaches herdr's, and one in both or in neither is refused.
 - **Who may stop a yard.** The same test runs the stop guard against a recording adapter, from no pane, from each multiplexer's pane, and from a pane whose adapter cannot name the yard's server.

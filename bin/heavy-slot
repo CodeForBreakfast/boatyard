@@ -9,7 +9,7 @@ use warnings;
 
 use Cwd qw(getcwd);
 use Digest::SHA qw(sha256_hex);
-use Fcntl qw(LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
+use Fcntl qw(FD_CLOEXEC F_SETFD LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
 use FindBin ();
@@ -20,8 +20,8 @@ use Time::Local qw(timegm timelocal);
 use Time::HiRes qw(sleep time);
 
 my $usage = <<'USAGE';
-usage: heavy-slot [--memory <GiB>] [--alone] [--when <test>]
-                  [--during <id>] [--] <command> [<argument>...]
+usage: heavy-slot [--memory <GiB>] [--alone] [--when <test>] [--during <id>]
+                  [--confirm <out>,<in>] [--] <command> [<argument>...]
        heavy-slot --book <from> <until> [<reason>]
        heavy-slot --unbook <id>
        heavy-slot --bookings
@@ -62,6 +62,9 @@ Later jobs wait behind it. Where the host lacks the memory for it, or its
 --when test exits 1, it keeps the slots empty and tries again at once, for up
 to 5 minutes. Then it lets later jobs go ahead for 15 seconds, waits for the
 slots to empty again, and has another 5 minutes.
+--confirm <out>,<in> takes the numbers of two open files. Once the job can
+start, heavy-slot writes a line to the first and holds the slot until it reads
+a byte from the second. Where that one is closed instead, the job never runs.
 
 --book books a quiet time on this host, and prints its id. No other heavy job
 starts during it, so each one waits until it ends. A job that began earlier
@@ -948,13 +951,32 @@ sub finish {
 # A job may itself run heavy-slot. Waiting for a second slot while holding the
 # first could wait for ever.
 sub inside_a_job {
+    # heavy-job's sandbox hides the record of the job's slot.
+    return 1 if $ENV{HEAVY_JOB_SANDBOX};
     my $id = $ENV{HEAVY_SLOT_JOB} // return;
     return locked(sub { return grep { $_->{id} eq $id } current_jobs() });
 }
 
+# heavy-job asks several machines for a slot, and only one may start the job.
+sub is_confirmed {
+    my ($say, $hear) = @_;
+    syswrite $say, "ready\n";
+    my $heard = sysread $hear, my $word, 1;
+    close $_ for $say, $hear;
+    return $heard;
+}
+
+sub open_numbers {
+    my ($out, $in) = @_;
+    open my $say, '>&=', $out or refuse("cannot write to file $out: $!");
+    open my $hear, '<&=', $in or refuse("cannot read from file $in: $!");
+    fcntl $_, F_SETFD, FD_CLOEXEC for $say, $hear;
+    return $say, $hear;
+}
+
 # --- The command line --------------------------------------------------------
 
-my ($alone, $test, $memory, $during);
+my ($alone, $test, $memory, $during, @confirm);
 while (@ARGV && $ARGV[0] =~ /^-/) {
     my $option = shift @ARGV;
     last if $option eq '--';
@@ -973,6 +995,10 @@ while (@ARGV && $ARGV[0] =~ /^-/) {
     elsif ($option eq '--bookings' && !@ARGV) {
         print map { booking_line($_) } locked(\&current_bookings);
         exit 0;
+    }
+    elsif ($option eq '--confirm' && @ARGV && $ARGV[0] =~ /^(\d+),(\d+)\z/) {
+        @confirm = open_numbers($1, $2);
+        shift @ARGV;
     }
     elsif ($option eq '--list' && !@ARGV) {
         my @current = locked(\&current_jobs);
@@ -994,6 +1020,7 @@ misuse() unless @ARGV;
 
 if (inside_a_job()) {
     refuse('this already runs inside a heavy job, so it cannot wait to run alone') if $alone;
+    exit 1 if @confirm && !is_confirmed(@confirm);
     become(@ARGV);
 }
 
@@ -1003,4 +1030,5 @@ refuse("this job needs $memory GiB of memory, and this host never gives a heavy 
 
 my $job = join_queue($alone, $test, $memory, $during, @ARGV);
 do { wait_for_slot($job) } until !defined $test || host_has_room($job, $test);
+exit 1 if @confirm && !is_confirmed(@confirm);
 exit finish($job, start($job, @ARGV));

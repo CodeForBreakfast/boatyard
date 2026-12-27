@@ -1,0 +1,1352 @@
+#!/usr/bin/env perl
+# heavy-job: runs a heavy job on whichever of a person's machines has room. See
+# docs/design.md, "Heavy jobs across machines".
+#
+# Needs: perl, git, ssh and heavy-slot. For the test of the host, vmstat, free
+# and awk on Linux, and mac-has-room on macOS. To take jobs from another
+# machine, bubblewrap.
+use strict;
+use warnings;
+no warnings 'recursion';
+
+use Cwd qw(getcwd realpath);
+use Errno ();
+use Fcntl qw(:flock :mode F_SETFD O_CREAT O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_WRONLY);
+use File::Copy ();
+use File::Find ();
+use File::Path qw(make_path remove_tree);
+use File::Temp ();
+use FindBin ();
+use IO::Handle;
+use IO::Select;
+use JSON::PP;
+use POSIX ();
+use Time::HiRes qw(sleep time);
+
+my $usage = <<'USAGE';
+usage: heavy-job [<option>...] [--] <command> [<argument>...]
+
+Runs a heavy job, such as a build or a full test suite, on whichever of your
+machines has room for it, and waits where none has. The wait can be long, so
+run it in the background where your tools limit how long a command may take.
+
+This machine is asked first. On another machine the job sees a copy of the
+files that git tracks here, as they stand now, at the same path. It runs in a
+sandbox with no network, no credentials and nothing typed to it.
+
+  --memory <GiB>        the most memory the job takes. Without it, the job
+                        counts as 8 GiB, or as half the machine's memory
+                        where that is less.
+  --needs <thing>       run only on a machine that offers this, such as gpu
+  --on <machine>        run only there. here is this machine.
+  --alone               run with no other heavy job on the machine
+  --results <folder>    bring back what the job leaves in this folder
+  --send <file>         send this file too, though git does not track it
+  --packages <folder>   send all of this folder of fetched packages
+  --copy-limit <MiB>    copy no faster than this each second
+
+Give --needs, --results, --send and --packages once for each thing. Each
+folder and file is inside the checkout, except that a packages folder may be
+in your home instead.
+
+heavy-job says which machine runs the job, prints the job's output and exits
+with the job's own status. It exits 125 where the machine was lost or the job
+could not be run there, and then brings back no results.
+
+~/.config/boatyard/heavy-jobs.json and /etc/boatyard/heavy-jobs.json name the
+machines, what each offers and the projects whose jobs never leave this one.
+USAGE
+
+my $version = 1;
+my $head_start = 8;
+my $asks_again_after = 30;
+my $beat = 5;
+my $longest_silence = 60;
+my $chunk = 65536;
+my $own_failure = 125;
+
+my $home = $ENV{HOME} || (getpwuid $<)[7];
+my $self = "$FindBin::RealBin/$FindBin::RealScript";
+my $folders = ($ENV{XDG_STATE_HOME} || "$home/.local/state") . '/boatyard/heavy-job';
+# A path or an argument is bytes, in no known encoding, and ascii keeps each
+# byte as it is.
+my $json = JSON::PP->new->canonical->ascii;
+
+my %signals = (HUP => 1, INT => 2, QUIT => 3, TERM => 15);
+my ($ended_by, @at_end);
+END {
+    my $status = $?;
+    Time::HiRes::alarm(0);
+    $_->() for splice @at_end;
+    if ($ended_by) {
+        # A shell script goes on after Ctrl-C unless its command ends this way.
+        $SIG{$ended_by} = 'DEFAULT';
+        kill $ended_by, $$;
+    }
+    $? = $status;
+}
+
+sub say_so { print STDERR "heavy-job: $_[0]\n" }
+
+sub say_once {
+    my ($text) = @_;
+    our %said;
+    say_so($text) unless $said{$text}++;
+}
+
+sub refuse { say_so($_[0]); exit 2 }
+
+sub fail { say_so($_[0]); exit $own_failure }
+
+sub misuse { print STDERR $usage; exit 2 }
+
+sub slurp {
+    my ($file) = @_;
+    open my $in, '<', $file or return;
+    local $/;
+    return scalar <$in>;
+}
+
+# --- The settings ------------------------------------------------------------
+
+# Only a test names another file than the one in /etc.
+#
+# A setting that is misread could send a project's work to a machine it is
+# barred from, so anything unexpected in the files stops the job.
+sub settings {
+    my %all = (machines => [], offers => {}, stay_home => []);
+    my $own = ($ENV{XDG_CONFIG_HOME} || "$home/.config") . '/boatyard/heavy-jobs.json';
+    for my $file ($own, $ENV{HEAVY_JOB_SETTINGS} || '/etc/boatyard/heavy-jobs.json') {
+        next if !lstat $file and $!{ENOENT};
+        my $text = slurp($file) // refuse("cannot read $file: $!");
+        my $given = eval { JSON::PP->new->utf8->decode($text) } // refuse("$file is not JSON");
+        change_text($given, sub { utf8::encode($_[0]) });
+        my %times;
+        $times{$1}++ while $text =~ /"(machines|offers|stay_home)"\s*:/g;
+        my ($twice) = grep { $times{$_} > 1 } sort keys %times;
+        my $fault = $twice ? "it has \"$twice\" more than once" : fault_in($given);
+        refuse("$file: $fault") if $fault;
+        push @{ $all{$_} }, @{ $given->{$_} // [] } for qw(machines stay_home);
+        $all{offers} = { %{ $all{offers} }, %{ $given->{offers} // {} } };
+    }
+    return \%all;
+}
+
+sub is_text { return defined $_[0] && !ref $_[0] && length $_[0] }
+
+sub is_list_of_text { return ref $_[0] eq 'ARRAY' && !grep { !is_text($_) } @{ $_[0] } }
+
+sub fault_in {
+    my ($given) = @_;
+    return 'it does not hold an object' unless ref $given eq 'HASH';
+    for my $key (sort keys %$given) {
+        return "it has \"$key\", which heavy-job does not know" unless $key =~ /^(?:machines|offers|stay_home)\z/;
+    }
+    return '"stay_home" is not a list of projects' if exists $given->{stay_home} && !is_list_of_text($given->{stay_home});
+    for my $mark (@{ $given->{stay_home} // [] }) {
+        return "\"stay_home\" has \"$mark\", which is neither a folder that starts with / or ~/ nor a remote such as git.example.com/client"
+            unless $mark =~ m{^(?:~?/|[^/:@]+\.[^/:@]+(?:/|\z)|localhost/)};
+        return "\"stay_home\" has \"$mark\", but a mark has no wildcards. A folder covers all that is in it"
+            if $mark =~ /[*?]/;
+    }
+    return '"offers" is not an object' if exists $given->{offers} && ref $given->{offers} ne 'HASH';
+    for my $thing (keys %{ $given->{offers} // {} }) {
+        my $paths = $given->{offers}{$thing};
+        return "\"offers\" does not give a list of full paths for \"$thing\""
+            unless is_list_of_text($paths) && !grep { !m{^/} } @$paths;
+    }
+    return '"machines" is not a list' if exists $given->{machines} && ref $given->{machines} ne 'ARRAY';
+    for my $machine (@{ $given->{machines} // [] }) {
+        return 'a machine has no "name"' unless ref $machine eq 'HASH' && is_text($machine->{name});
+        return "the machine \"$machine->{name}\" has something other than \"name\" and \"ssh\""
+            if grep { !/^(?:name|ssh)\z/ } keys %$machine;
+        return "the machine \"$machine->{name}\" has an \"ssh\" that is not a host"
+            if exists $machine->{ssh} && !is_text($machine->{ssh}) || ($machine->{ssh} // $machine->{name}) =~ /^-/;
+    }
+    return;
+}
+
+sub decode {
+    my $value = $json->decode($_[0]);
+    change_text($value, sub { utf8::downgrade($_[0], 1) or utf8::encode($_[0]) });
+    return $value;
+}
+
+sub change_text {
+    my ($value, $change) = @_;
+    if (ref $value eq 'HASH') { change_text($_, $change) for values %$value }
+    elsif (ref $value eq 'ARRAY') { change_text($_, $change) for @$value }
+    elsif (defined $value && !ref $value) { $change->($_[0]) }
+}
+
+# --- The seat's project ------------------------------------------------------
+
+# A hook that git runs has these set, and they would name another checkout.
+sub git {
+    my ($folder, @arguments) = @_;
+    delete local @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX)};
+    # A folder of the checkout may be mounted from another filesystem.
+    local $ENV{GIT_DISCOVERY_ACROSS_FILESYSTEM} = 1;
+    my $pid = open(my $out, '-|') // refuse("cannot run git: $!");
+    if (!$pid) {
+        open STDERR, '>', '/dev/null';
+        no warnings 'exec';
+        exec 'git', '-C', $folder, @arguments;
+        POSIX::_exit(127);
+    }
+    local $/;
+    my $said = <$out>;
+    close $out or return;
+    return $said // '';
+}
+
+sub git_line {
+    my $said = git(@_) // return;
+    chomp $said;
+    return $said;
+}
+
+sub project {
+    my $root = git_line('.', 'rev-parse', '--show-toplevel');
+    return unless defined $root && length $root;
+    return {
+        root => realpath($root),
+        shared => shared_folder('.'),
+        dir => (git_line('.', 'rev-parse', '--show-prefix') // '') =~ s{/\z}{}r,
+    };
+}
+
+# The same for every worktree of one clone.
+sub shared_folder {
+    my ($folder) = @_;
+    my $shared = git_line($folder, 'rev-parse', '--git-common-dir') // return;
+    return realpath($shared =~ m{^/} ? $shared : "$folder/$shared");
+}
+
+sub is_within { return $_[0] eq $_[1] || index($_[0], $_[1] eq '/' ? '/' : "$_[1]/") == 0 }
+
+# A clone reached under a name from ssh's own settings is the same remote.
+sub names_of_remote {
+    my ($url) = @_;
+    my ($scheme, $rest) = $url =~ m{^([a-z+]+)://(.*)}is;
+    return if ($scheme // '') eq 'file' || $url =~ m{^[/.~]};
+    my ($host, $path) = $scheme
+        ? $rest =~ m{^(?:[^/@]*@)?([^/:]+)(?::\d+)?/+(.*)}s
+        : $url =~ m{^(?:[^/\@:]*\@)?([^/:]+):/*(.*)}s;
+    return unless defined $host;
+    $path =~ s{(?:\.git)?/*\z}{};
+    my @hosts = ($host);
+    if ((!$scheme || $scheme =~ /ssh/i) && $host !~ /^-/ && open my $ssh, '-|', 'ssh', '-G', $host) {
+        push @hosts, map { /^hostname (.+)/ ? $1 : () } <$ssh>;
+    }
+    return map { lc "$_/$path" } @hosts;
+}
+
+sub file_id {
+    my ($device, $inode) = stat $_[0] or return '';
+    return "$device $inode";
+}
+
+sub is_file_id_within {
+    my ($id, $path) = @_;
+    return if $id eq '';
+    for (my $at = $path; ; $at = parent($at) || '/') {
+        return 1 if file_id($at) eq $id;
+        return if $at eq '/';
+    }
+}
+
+sub marked_folders {
+    my ($marks) = @_;
+    return map { s/^~/$home/r =~ s{(?<=.)/+\z}{}r } grep { m{^~?/} } @$marks;
+}
+
+# One folder can have several names, as where a filesystem ignores case.
+sub meets_marked_folder {
+    my ($path, $marks) = @_;
+    for my $folder (marked_folders($marks)) {
+        my $real = realpath($folder) // $folder;
+        return 1 if grep { is_within($path, $_) || is_within($_, $path) } $folder, $real;
+        return 1 if is_file_id_within(file_id($real), $path) || is_file_id_within(file_id($path), $real);
+    }
+    return;
+}
+
+# A clone of a clone here is the project that the first was cloned from.
+sub stays_home {
+    my ($root, $marks, %seen) = @_;
+    my $shared = @$marks ? shared_folder($root) // return 1 : return;
+    return if $seen{$shared}++;
+    return 1 if grep { meets_marked_folder($_, $marks) } $root, $shared;
+    my $urls = (git($root, 'config', '--get-regexp', '^remote\..*url$') // '') . (git($root, 'remote', '-v') // '');
+    my @urls = $urls =~ /^\S+\s+(\S.*?)(?: \((?:fetch|push)\))?$/mg;
+    my @remotes = map { names_of_remote($_) } @urls;
+    for my $mark (map { lc s{(?:\.git)?/*\z}{}r } grep { !m{^~?/} } @$marks) {
+        return 1 if grep { is_within($_, $mark) } @remotes;
+    }
+    for my $url (grep { m{^(?:file://|[/.~])} } @urls) {
+        my $path = $url =~ s{^file://}{}r =~ s/^~/$home/r;
+        my $source = realpath($path =~ m{^/} ? $path : "$root/$path");
+        return 1 if !defined $source || stays_home($source, $marks, %seen);
+    }
+    return;
+}
+
+# --- What the seat names to send and to bring back ---------------------------
+
+# Some filesystems ignore case and invisible characters in a name.
+sub plain_name { return lc($_[0] =~ s/[^\x21-\x7e]//gr) }
+
+sub is_git_folder { return plain_name($_[0]) =~ /^(?:\.git|git~\d+)\z/ }
+
+sub is_safe_path {
+    my ($path) = @_;
+    return $path !~ /\0/ && !grep { $_ eq '' || $_ eq '.' || $_ eq '..' } split m{/}, $path, -1;
+}
+
+sub full_path {
+    my ($path) = @_;
+    my @parts;
+    for my $part (split m{/}, $path =~ m{^/} ? $path : realpath('.') . "/$path") {
+        next if $part eq '' || $part eq '.';
+        if ($part eq '..') { pop @parts }
+        else { push @parts, $part }
+    }
+    return '/' . join '/', @parts;
+}
+
+# The folders above the checkout may be reached by a link, as /tmp is on macOS.
+sub path_in_checkout {
+    my ($project, $option, $named) = @_;
+    my ($path, $above) = ('', full_path($named));
+    while ($above ne '' && (realpath($above) // '') ne $project->{root}) {
+        $above =~ s{/([^/]*)\z}{};
+        $path = $path eq '' ? $1 : "$1/$path";
+    }
+    refuse("$option $named is not inside the checkout, $project->{root}") if $above eq '' || $path eq '';
+    refuse("$option $named is in .git") if grep { is_git_folder($_) } split m{/}, $path;
+    return $path;
+}
+
+# The first part of a path that is there and is not a real folder. Whatever
+# goes through a link could land, or be read, anywhere.
+sub link_in {
+    my ($base, $path) = @_;
+    my $at = $base;
+    for my $part (split m{/}, $path) {
+        $at .= "/$part";
+        lstat $at or return;
+        return $at unless -d _;
+    }
+    return;
+}
+
+sub parent { return $_[0] =~ m{^(.*)/}s ? $1 : '' }
+
+sub is_in_other_checkout {
+    my ($project, $folder) = @_;
+    my $shared = shared_folder($folder);
+    return defined $shared && $shared ne $project->{shared};
+}
+
+sub results_folder {
+    my ($project, $named) = @_;
+    my $path = path_in_checkout($project, '--results', $named);
+    my $link = link_in($project->{root}, $path);
+    refuse("--results $named: $link is not a real folder") if $link;
+    my $nearest = $path;
+    $nearest = parent($nearest) until -d "$project->{root}/$nearest";
+    my $checkout = git_line("$project->{root}/$nearest", 'rev-parse', '--show-toplevel');
+    refuse("--results $named belongs to another checkout")
+        unless defined $checkout && (realpath($checkout) // '') eq $project->{root};
+    return $path;
+}
+
+sub named_file {
+    my ($project, $named) = @_;
+    my $path = path_in_checkout($project, '--send', $named);
+    my $full = "$project->{root}/$path";
+    lstat $full or refuse("--send $named: $!");
+    my $is_folder = -d _;
+    my $link = link_in($project->{root}, parent($path));
+    refuse("--send $named goes through $link, which is not a real folder") if $link;
+    refuse("--send $named belongs to another checkout")
+        if is_in_other_checkout($project, $is_folder ? $full : parent($full));
+    return $path unless $is_folder;
+    say_so("--send $named is a folder, so only the files in it that git tracks are sent. Name each other file.");
+    return;
+}
+
+sub packages_folder {
+    my ($project, $named, $marks) = @_;
+    lstat $named or refuse("--packages $named: $!");
+    refuse("--packages $named is not a real folder") unless -d _;
+    my $full = realpath($named);
+    refuse("--packages $named contains the checkout") if is_within($project->{root}, $full);
+    refuse("--packages $named is in a project whose jobs stay on this machine") if meets_marked_folder($full, $marks);
+    refuse("--packages $named belongs to another checkout") if is_in_other_checkout($project, $full);
+    refuse("--packages $named contains files that git tracks")
+        if !defined git($full, 'rev-parse', '--git-dir') ? 0 : length(git($full, 'ls-files', '-z') // 'unread');
+    my $checkout = checkout_in($full);
+    refuse("--packages $named contains another checkout, $checkout") if $checkout;
+    my $real_home = realpath($home);
+    for my $base ([files => $project->{root}], [home => $real_home]) {
+        my ($name, $folder) = @$base;
+        next if $full eq $folder || !is_within($full, $folder);
+        my $path = substr $full, length($folder) + 1;
+        refuse("--packages $named is in .git") if grep { is_git_folder($_) } split m{/}, $path;
+        return { base => $name, folder => $folder, path => $path };
+    }
+    refuse("--packages $named is inside neither the checkout nor your home");
+}
+
+sub checkout_in {
+    my ($folder) = @_;
+    my $found;
+    File::Find::find({ no_chdir => 1, wanted => sub {
+        my $is_part_of_one = m{/([^/]+)\z} && (is_git_folder($1) || $1 eq 'HEAD' && is_repository($File::Find::dir));
+        $found //= $File::Find::dir if $is_part_of_one;
+        $File::Find::prune = 1 if $found;
+    } }, $folder);
+    return $found;
+}
+
+sub tracked_files {
+    my ($project) = @_;
+    my $list = git($project->{root}, 'ls-files', '-z') // fail('git cannot list the files it tracks here');
+    my %seen;
+    return grep { !$seen{$_}++ } split /\0/, $list;
+}
+
+# --- Messages between two machines -------------------------------------------
+
+# Each is a letter, a length and that many bytes.
+#
+#   from the seat     Q the request   G this machine has the job   . still here
+#   from the other    R a slot is held   N this machine never takes the job
+#                     B the job could not be run   S something to tell the seat
+#                     O and X the job's output and errors   C its exit status
+#   from either       F a file, a folder or a link   D what is in the file
+#                     E every file has been sent
+my $longest_message = 1 << 20;
+
+sub write_all {
+    my ($to, $bytes) = @_;
+    my $at = 0;
+    while ($at < length $bytes) {
+        my $wrote = syswrite $to, $bytes, length($bytes) - $at, $at;
+        if (defined $wrote) { $at += $wrote }
+        elsif ($!{EAGAIN}) { IO::Select->new($to)->can_write(1) }
+        elsif (!$!{EINTR}) { return }
+    }
+    return 1;
+}
+
+sub message {
+    my ($letter, $body) = @_;
+    $body //= '';
+    $body = $json->encode($body) if ref $body;
+    return pack('a1N', $letter, length $body) . $body;
+}
+
+sub send_message {
+    my ($to, @message) = @_;
+    return write_all($to, message(@message));
+}
+
+# Holds what the other side has not taken yet, so that nothing here waits for
+# it to read.
+sub outbox {
+    my ($to) = @_;
+    $to->blocking(0);
+    return { to => $to, held => '' };
+}
+
+sub post {
+    my ($box, @message) = @_;
+    $box->{held} .= message(@message);
+    deliver($box);
+}
+
+sub deliver {
+    my ($box) = @_;
+    while (length $box->{held}) {
+        my $wrote = syswrite $box->{to}, $box->{held}, $chunk;
+        if (defined $wrote) { substr $box->{held}, 0, $wrote, '' }
+        elsif ($!{EAGAIN}) { return }
+        # Whoever reads from the other side sees that it has gone.
+        elsif (!$!{EINTR}) { $box->{held} = '' }
+    }
+}
+
+# Waits up to half a second for something to read, and delivers meanwhile.
+sub readable {
+    my ($from, @boxes) = @_;
+    my $unsent = IO::Select->new(map { $_->{to} } grep { length $_->{held} } @boxes);
+    my ($readable) = IO::Select->select($from, $unsent, undef, 0.5);
+    deliver($_) for @boxes;
+    return @{ $readable // [] };
+}
+
+sub reader { return { from => $_[0], held => '' } }
+
+sub read_more {
+    my ($reader) = @_;
+    my $read;
+    do { $read = sysread $reader->{from}, $reader->{held}, $chunk, length $reader->{held} }
+        until defined $read || !$!{EINTR};
+    return $read;
+}
+
+sub next_message {
+    my ($reader) = @_;
+    return if length $reader->{held} < 5;
+    my ($letter, $length) = unpack 'a1N', $reader->{held};
+    die "not a message\n" if $letter !~ /[QG.RNBSOXCFDE]/ || $length > $longest_message;
+    return if length $reader->{held} < 5 + $length;
+    my $body = substr $reader->{held}, 5, $length;
+    substr $reader->{held}, 0, 5 + $length, '';
+    return [$letter, $body];
+}
+
+sub wait_for_message {
+    my ($reader) = @_;
+    my $message;
+    until ($message = next_message($reader)) {
+        read_more($reader) or return;
+    }
+    return $message;
+}
+
+# --- Copying -----------------------------------------------------------------
+
+# Never follows a link, and sends a link as a link.
+sub send_tree {
+    my ($copy, $base, $folder, $path) = @_;
+    my $full = "$folder/$path";
+    my $left_out = sub { $copy->{left_out}->("$path: $_[0]") };
+    lstat $full or return $left_out->("$!");
+    my ($mode, $changed) = (stat _)[2, 9];
+    my %entry = (base => $base, path => $path);
+    if (S_ISLNK($mode)) { return $copy->{tell}->('F', { %entry, link => readlink $full }) }
+    if (S_ISDIR($mode)) {
+        opendir my $listing, $full or return $left_out->("$!");
+        my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $listing;
+        $copy->{tell}->('F', { %entry, folder => 1 });
+        send_tree($copy, $base, $folder, "$path/$_") for @names;
+        return;
+    }
+    return $left_out->('it is neither a file, a folder nor a link') unless S_ISREG($mode);
+    sysopen my $in, $full, O_RDONLY | O_NOFOLLOW | O_NONBLOCK or return $left_out->("$!");
+    $copy->{tell}->('F', { %entry, mode => $mode & 0777, changed => $changed });
+    while (1) {
+        my $read = sysread($in, my $bytes, $chunk);
+        return $left_out->("only part of it was read: $!") unless defined $read;
+        last unless $read;
+        $copy->{tell}->('D', $bytes);
+    }
+}
+
+# Makes a folder, and each one above it, and goes through no link.
+sub real_folder {
+    my ($base, $path) = @_;
+    my $at = $base;
+    for my $part (split m{/}, $path) {
+        $at .= "/$part";
+        mkdir $at, 0755 or $!{EEXIST} or return;
+        return unless lstat $at && -d _;
+    }
+    return $at;
+}
+
+# Takes files until some other message comes, and returns that. $refusal says
+# why an entry may not be written, where it may not.
+sub receive_files {
+    my ($next, $bases, $refusal, $left_out) = @_;
+    my ($out, $file, $entry);
+    my $settle = sub {
+        return unless $out;
+        close $out or die "cannot write $entry->{path}: $!\n";
+        chmod $entry->{mode} & 0777 | 0600, $file;
+        utime $entry->{changed}, $entry->{changed}, $file;
+        undef $out;
+    };
+    while (my $message = $next->()) {
+        my ($letter, $body) = @$message;
+        if ($letter eq 'D') {
+            !$out || write_all($out, $body) or die "cannot write $entry->{path}: $!\n";
+            next;
+        }
+        $settle->();
+        return $message unless $letter eq 'F';
+        $entry = decode($body);
+        my $path = $entry->{path};
+        my $base = $bases->{ $entry->{base} };
+        my $why = !defined $base || !is_safe_path($path) ? 'its path leads elsewhere' : $refusal->($entry);
+        if ($why) {
+            $left_out->("$path: $why");
+            next;
+        }
+        if ($entry->{folder}) {
+            $left_out->("$path: it would go through a link") unless real_folder($base, $path);
+            next;
+        }
+        if (!real_folder($base, parent($path))) {
+            $left_out->("$path: it would go through a link");
+            next;
+        }
+        $file = "$base/$path";
+        unlink $file;
+        if (defined $entry->{link}) {
+            symlink $entry->{link}, $file or die "cannot make the link $path: $!\n";
+            next;
+        }
+        sysopen $out, $file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600 or die "cannot write $path: $!\n";
+    }
+    die "the other machine went away\n";
+}
+
+# --- Asking for a slot on one machine ----------------------------------------
+
+# A machine has room where it has the job's memory and a quarter of its CPU idle.
+sub slot_options {
+    my ($request) = @_;
+    my $test = $^O eq 'darwin' ? 'mac-has-room 0' : 'vmstat 5 2 | awk "END {exit \$15 < 25}"';
+    return (($request->{alone} ? '--alone' : ()),
+        (defined $request->{memory} ? ('--memory', $request->{memory}) : ()), '--when', $test);
+}
+
+sub heavy_slot { return -x "$FindBin::RealBin/heavy-slot" ? "$FindBin::RealBin/heavy-slot" : 'heavy-slot' }
+
+sub become {
+    no warnings 'exec';
+    exec { $_[0] } @_;
+    print STDERR "heavy-job: cannot run $_[0]: $!\n";
+    POSIX::_exit($!{ENOENT} ? 127 : 126);
+}
+
+# mac-has-room comes from the same place as heavy-slot.
+sub ask_for_slot {
+    my ($request, @start) = @_;
+    $ENV{PATH} .= ":$FindBin::RealBin";
+    $SIG{PIPE} = 'DEFAULT';
+    become(heavy_slot(), slot_options($request), @start, @{ $request->{command} });
+}
+
+sub keep_open { fcntl $_, F_SETFD, 0 for @_ }
+
+sub ask_here {
+    my ($request) = @_;
+    pipe my $answer, my $held or refuse("cannot ask this machine: $!");
+    pipe my $word, my $go or refuse("cannot ask this machine: $!");
+    my $pid = fork // refuse("cannot ask this machine: $!");
+    if (!$pid) {
+        keep_open($held, $word);
+        ask_for_slot($request, '--confirm', fileno($held) . ',' . fileno($word), '--');
+    }
+    return { name => 'this machine', is_here => 1, pid => $pid, reader => reader($answer), to => $go };
+}
+
+sub ask_there {
+    my ($machine, $request) = @_;
+    pipe my $answer, my $out or refuse("cannot run ssh: $!");
+    pipe my $in, my $to or refuse("cannot run ssh: $!");
+    pipe my $errors, my $error or refuse("cannot run ssh: $!");
+    my $pid = fork // refuse("cannot run ssh: $!");
+    if (!$pid) {
+        open STDIN, '<&', $in;
+        open STDOUT, '>&', $out;
+        open STDERR, '>&', $error;
+        $SIG{PIPE} = 'DEFAULT';
+        # The job must gain nothing from the seat's own connections or keys.
+        become('ssh', '-T', '-a', '-x', (map { ('-o', $_) } qw(
+            BatchMode=yes ConnectTimeout=5 ServerAliveInterval=10 ServerAliveCountMax=5
+            ClearAllForwardings=yes ControlMaster=no ControlPath=none PermitLocalCommand=no
+        )), '--', $machine->{ssh} // $machine->{name}, 'heavy-job --serve');
+    }
+    my $box = outbox($to);
+    post($box, 'Q', $request);
+    return { name => $machine->{name}, pid => $pid, reader => reader($answer), box => $box, errors => $errors };
+}
+
+sub stop_asking {
+    my ($ask) = @_;
+    return unless $ask->{pid};
+    kill 'TERM', $ask->{pid};
+    waitpid $ask->{pid}, 0;
+    delete $ask->{pid};
+}
+
+# What ssh said last, which is its reason.
+sub reason {
+    my ($ask) = @_;
+    my $said = '';
+    if ($ask->{errors}) {
+        while (IO::Select->new($ask->{errors})->can_read(0)) {
+            sysread($ask->{errors}, $said, $chunk, length $said) or last;
+        }
+    }
+    my @lines = grep { /\S/ } split /[\r\n]+/, $said;
+    return @lines ? printable($lines[-1]) : 'it went away';
+}
+
+sub printable { return $_[0] =~ s/[^\t\x20-\x7e\x80-\xff]+/ /gr }
+
+# --- The seat's side ---------------------------------------------------------
+
+# Asks each machine by joining its queue, so the answer is the machine's own
+# and holds until the job starts.
+sub find_machine {
+    my ($request, $here, @elsewhere) = @_;
+    my %asks;
+    my $stop = sub { stop_asking($_) for values %asks };
+    push @at_end, $stop;
+    my @machines = map { { %$_, ask_at => time + ($here ? $head_start : 0) } } @elsewhere;
+    $asks{''} = ask_here($request) if $here;
+    my $beat_at = time + $beat;
+    while (%asks || @machines) {
+        for my $machine (grep { !$asks{ $_->{name} } && time >= $_->{ask_at} } @machines) {
+            $asks{ $machine->{name} } = ask_there($machine, $request);
+            $machine->{ask_at} = time + $asks_again_after;
+        }
+        sleep 0.5 unless %asks;
+        my %from = map { fileno($_->{reader}{from}) => $_ } values %asks;
+        my $answers = IO::Select->new(map { $_->{reader}{from} } values %asks);
+        for my $from (readable($answers, map { $_->{box} // () } values %asks)) {
+            my $ask = $from{ fileno $from };
+            my $key = $ask->{is_here} ? '' : $ask->{name};
+            my $read = read_more($ask->{reader});
+            my $is_ready = $read && $ask->{is_here};
+            while (!$is_ready && (my $message = eval { next_message($ask->{reader}) })) {
+                my ($letter, $body) = @$message;
+                $is_ready = 1 if $letter eq 'R';
+                say_once("$ask->{name}: " . printable($body)) if $letter =~ /[NS]/;
+                @machines = grep { $_->{name} ne $ask->{name} } @machines if $letter eq 'N';
+            }
+            if ($is_ready) {
+                delete $asks{$key};
+                $stop->();
+                %asks = ();
+                return $ask;
+            }
+            if ($@ || !$read) {
+                my $why = $@ ? 'it answered with something other than heavy-job\'s own messages' : reason($ask);
+                stop_asking($ask);
+                delete $asks{$key};
+                say_once("$ask->{name} does not take the job now: $why")
+                    if grep { $_->{name} eq $ask->{name} } @machines;
+            }
+        }
+        if (time >= $beat_at) {
+            post($_->{box}, '.') for grep { $_->{box} } values %asks;
+            $beat_at = time + $beat;
+        }
+    }
+    fail('no machine can take this job');
+}
+
+sub run_here {
+    my ($ask, $project, @results) = @_;
+    for my $signal (keys %signals) {
+        next if ($SIG{$signal} // '') eq 'IGNORE';
+        $SIG{$signal} = sub { kill $signal, $ask->{pid} };
+    }
+    make_path("$project->{root}/$_") for @results;
+    say_so('the job runs on this machine');
+    write_all($ask->{to}, 'G');
+    1 until waitpid($ask->{pid}, 0) == $ask->{pid};
+    my $signal = $? & 127;
+    ($ended_by) = grep { $signals{$_} == $signal } keys %signals;
+    return $signal ? 128 + $signal : $? >> 8;
+}
+
+sub send_files {
+    my ($copy, $project, $files, $packages) = @_;
+    for my $path (tracked_files($project)) {
+        my $full = "$project->{root}/$path";
+        next unless lstat $full;
+        if (-d _) {
+            say_so("$path is a checkout of its own, so its files are not sent");
+            next;
+        }
+        if (link_in($project->{root}, parent($path))) {
+            say_so("$path is behind a link, so it is not sent");
+            next;
+        }
+        send_tree($copy, 'files', $project->{root}, $path);
+    }
+    send_tree($copy, 'files', $project->{root}, $_) for @$files;
+    for my $folder (@$packages) {
+        my $checkout = checkout_in("$folder->{folder}/$folder->{path}");
+        fail("$folder->{path} now contains another checkout, $checkout") if $checkout;
+        send_tree($copy, @$folder{qw(base folder path)});
+    }
+}
+
+sub paced {
+    my ($limit) = @_;
+    return sub { } unless $limit;
+    my $next_at = time;
+    return sub {
+        my $now = time;
+        # Time spent on other things earns no right to copy faster later.
+        $next_at = $now if $next_at < $now;
+        $next_at += $_[0] / ($limit * 1024 * 1024);
+        while ((my $early = $next_at - time) > 0) { sleep $early }
+    };
+}
+
+# A link may lead only down from a folder above it, so it cannot leave the
+# results folder even by way of another link.
+sub leads_outside {
+    my ($link, $depth) = @_;
+    my ($ups, $rest) = $link =~ m{^((?:\.\./+|\./+)*)(.*)\z}s;
+    return 1 if $rest =~ m{^/} || $link eq '' || $link =~ /\0/;
+    return 1 if grep { $_ eq '..' } $rest eq '..' ? () : split m{/}, $rest;
+    my $up = () = "$ups$rest" =~ m{(?:^|/)\.\.(?=/|\z)}g;
+    return $up > $depth;
+}
+
+sub result_refusal {
+    my ($entry, @results) = @_;
+    my $path = $entry->{path};
+    my ($folder) = grep { is_within($path, $_) } @results;
+    return 'it is outside the results folders' unless defined $folder;
+    return 'it is in .git' if grep { is_git_folder($_) } split m{/}, $path;
+    # Git would run what a repository's own settings name, and any folder with
+    # the right files in it is one.
+    return 'git could take its folder for a repository' if plain_name($path =~ s{.*/}{}sr) eq 'head';
+    return if $entry->{folder};
+    return 'the results folder was left as something else' if $path eq $folder;
+    my $depth = () = substr(parent($path), length $folder) =~ m{/}g;
+    return 'it is a link that points outside the results folder'
+        if defined $entry->{link} && leads_outside($entry->{link}, $depth);
+    return;
+}
+
+sub is_same_file {
+    my ($one, $other) = @_;
+    lstat $other && -f _ && lstat $one && -f _ && -s $one == -s $other or return;
+    return slurp($one) eq (slurp($other) // return);
+}
+
+# Another repository's files are not this one's to change, and git would run
+# what its hooks hold.
+sub is_repository {
+    my ($folder) = @_;
+    return 1 if lstat "$folder/.git";
+    return lstat "$folder/HEAD" && lstat "$folder/objects";
+}
+
+# Gives the reason where the file cannot be moved.
+sub move_file {
+    my ($from, $to) = @_;
+    return if rename $from, $to;
+    return "$!" unless $!{EXDEV};
+    if (-l $from) {
+        unlink $to;
+        return symlink(readlink $from, $to) ? undef : "$!";
+    }
+    my ($mode, $changed) = (stat $from)[2, 9];
+    my $copy = eval { File::Temp->new('.heavy-job-XXXXXXXX', DIR => parent($to)) } or return "$!";
+    File::Copy::copy($from, $copy) && close $copy or return "$!";
+    chmod $mode & 0777, "$copy";
+    utime $changed, $changed, "$copy";
+    rename "$copy", $to or return "$!";
+    $copy->unlink_on_destroy(0);
+    return;
+}
+
+# The results wait in a folder of their own until the last has come, so a
+# machine that is lost leaves none that look finished.
+sub put_in_place {
+    my ($project, $from, @results) = @_;
+    my $root = $project->{root};
+    my %tracked = map { $_ => 1 } tracked_files($project);
+    # A filesystem that ignores case has other names for a tracked file.
+    my %tracked_file;
+    for my $path (keys %tracked) {
+        my ($device, $inode) = lstat "$root/$path" or next;
+        $tracked_file{"$device $inode"} = 1;
+    }
+    my $left_out = sub { say_so("not brought back, $_[0]: $_[1]") };
+    my $place;
+    $place = sub {
+        my ($path) = @_;
+        my ($device, $inode) = lstat "$root/$path";
+        my $is_there = defined $device;
+        my $is_folder_there = $is_there && -d _;
+        my $is_tracked = $tracked{$path} || $is_there && $tracked_file{"$device $inode"};
+        lstat "$from/$path" or return;
+        if (-d _) {
+            return $left_out->($path, 'a repository of its own is there')
+                if $is_tracked || $is_folder_there && is_repository("$root/$path");
+            return $left_out->($path, 'something other than a real folder is there')
+                if $is_there && !$is_folder_there || !real_folder($root, $path);
+            opendir my $listing, "$from/$path" or fail("cannot read $from/$path: $!");
+            $place->("$path/$_") for sort grep { $_ ne '.' && $_ ne '..' } readdir $listing;
+            return;
+        }
+        if ($is_tracked) {
+            $left_out->($path, 'git tracks the file that is there') unless is_same_file("$from/$path", "$root/$path");
+            return;
+        }
+        return $left_out->($path, 'a folder is there') if $is_folder_there;
+        my $fault = move_file("$from/$path", "$root/$path");
+        fail("cannot write $path: $fault, so only some of the results are in place") if $fault;
+    };
+    for my $folder (@results) {
+        my $link = link_in($root, $folder);
+        if ($link) { $left_out->($folder, "$link is not a real folder") }
+        else { $place->($folder) }
+    }
+}
+
+sub run_there {
+    my ($ask, $project, $seat) = @_;
+    my ($name, $to) = ($ask->{name}, $ask->{box}{to});
+    push @at_end, sub { stop_asking($ask) };
+    my $pace = paced($seat->{copy_limit});
+    my @results = @{ $seat->{results} };
+    # In git's own folder, where no commit can pick up half a result.
+    my $waiting = @results && (eval { locked_folder($project->{shared}, 'heavy-job-') }
+        // fail('there is nowhere to keep the results until the last has come: ' . $@ =~ s/\s+\z//r));
+    say_so("the job runs on $name");
+
+    my ($gone, $is_sending) = (0, 0);
+    my $told = sub {
+        $is_sending = 1;
+        $gone ||= !send_message($to, @_);
+        $is_sending = 0;
+    };
+    my $status;
+    my $next = sub {
+        while (1) {
+            my $message = wait_for_message($ask->{reader})
+                // fail("$name was lost before the job finished, so nothing was brought back: " . reason($ask));
+            my ($letter, $body) = @$message;
+            if ($letter =~ /[OX]/) {
+                # Whoever read the output may have seen enough.
+                write_all($letter eq 'O' ? \*STDOUT : \*STDERR, $body) || $!{EPIPE} || $!{EBADF}
+                    or fail("cannot pass on what the job prints, so nothing was brought back: $!");
+            }
+            elsif ($letter eq 'S') { say_so("$name: " . printable($body)) }
+            elsif ($letter eq 'C') { $status = $body =~ /^(\d{1,3})\z/ ? $1 : $own_failure }
+            elsif ($letter eq 'B') { fail("$name could not run the job: " . printable($body)) }
+            else {
+                $pace->(length $body) if $letter eq 'D';
+                return $message;
+            }
+        }
+    };
+
+    $to->blocking(1);
+    write_all($to, $ask->{box}{held});
+    # The other machine stops the job once it hears nothing, however long this
+    # one takes to read files or to print what the job says.
+    $SIG{ALRM} = sub { $told->('.') unless $is_sending || $gone };
+    Time::HiRes::alarm($beat, $beat);
+    $told->('G');
+    send_files({
+        tell => sub {
+            $told->(@_);
+            # Its last messages may say why it went.
+            1 while $gone && $next->();
+            $pace->(length $_[1]) if $_[0] eq 'D';
+        },
+        left_out => sub { fail("cannot send $_[0]") },
+    }, $project, $seat->{files}, $seat->{packages});
+    $told->('E');
+
+    my $end = eval {
+        receive_files($next, { $waiting ? (files => $waiting->{path}) : () }, sub { result_refusal($_[0], @results) },
+            sub { say_so('not brought back, ' . printable($_[0])) });
+    } // fail("$name: " . printable($@ =~ s/\s+\z//r) . ', so nothing was brought back');
+    Time::HiRes::alarm(0);
+    fail("$name did not say how the job ended, so nothing was brought back")
+        unless $end->[0] eq 'E' && defined $status;
+    put_in_place($project, $waiting->{path}, @results) if $waiting;
+    return $status;
+}
+
+# --- A job's own folder ------------------------------------------------------
+
+sub locked {
+    my ($folder, $act) = @_;
+    open my $lock, '<', $folder or die "cannot open $folder: $!\n";
+    flock $lock, LOCK_EX or die "cannot lock $folder: $!\n";
+    return $act->();
+}
+
+# Whoever made such a folder keeps it locked, so one that is not locked was
+# left by a machine or a heavy-job that was stopped at once.
+sub delete_left_folders {
+    my ($in, $prefix) = @_;
+    opendir my $listing, $in or return;
+    for my $folder (map { "$in/$_" } grep { /^\Q$prefix\E\w{8}\z/ } readdir $listing) {
+        open my $lock, '<', $folder or next;
+        delete_folder($folder) if flock $lock, LOCK_EX | LOCK_NB;
+    }
+}
+
+# A folder that will not go must not stop every later job.
+sub delete_folder {
+    my ($folder) = @_;
+    let_in($folder);
+    remove_tree($folder, { error => \my $errors });
+    say_so("cannot delete $folder, which a job left") if lstat $folder;
+}
+
+# A job may leave folders that even their owner cannot look into.
+sub let_in {
+    my ($folder) = @_;
+    chmod 0700, $folder;
+    opendir my $listing, $folder or return;
+    my @names = grep { $_ ne '.' && $_ ne '..' } readdir $listing;
+    closedir $listing;
+    for my $path (map { "$folder/$_" } @names) {
+        let_in($path) if lstat $path && -d _;
+    }
+}
+
+# Deletes the ones that were left first.
+sub locked_folder {
+    my ($in, $prefix) = @_;
+    return locked($in, sub {
+        delete_left_folders($in, $prefix);
+        my $folder = File::Temp::tempdir("${prefix}XXXXXXXX", DIR => $in);
+        push @at_end, sub { delete_folder($folder) if lstat $folder };
+        open my $lock, '<', $folder or die "cannot open $folder: $!\n";
+        flock $lock, LOCK_EX or die "cannot lock $folder: $!\n";
+        return { path => $folder, lock => $lock };
+    });
+}
+
+# --- The other machine's side ------------------------------------------------
+
+# The part of heavy-job that ssh starts. It asks this machine for a slot, and
+# stops the job once the seat has gone.
+sub serve {
+    my ($settings) = @_;
+    $| = 1;
+    $SIG{PIPE} = 'IGNORE';
+    my $never = sub { send_message(\*STDOUT, 'N', $_[0]); exit 0 };
+    my $seat = reader(\*STDIN);
+    my $first = wait_for_message($seat) // exit 1;
+    my $request = decode($first->[1]);
+    $never->('its heavy-job is of another version') unless $request->{version} == $version;
+    for my $thing (@{ $request->{needs} }) {
+        $never->("it does not offer $thing") unless offers($settings, $thing);
+    }
+    my $fault = sandbox_fault();
+    $never->("it cannot start a sandbox, so it takes no jobs from another machine: $fault") if $fault;
+
+    make_path($folders, { mode => 0700 });
+    chdir $folders or $never->("it cannot open $folders: $!");
+    pipe my $in, my $to or $never->("$!");
+    pipe my $errors, my $error or $never->("$!");
+    my $pid = fork // $never->("$!");
+    if (!$pid) {
+        open STDIN, '<&', $in;
+        open STDERR, '>&', $error;
+        ask_for_slot($request, '--', $self, '--for-another-machine', '--');
+    }
+    close $_ for $in, $error;
+    my $box = outbox($to);
+    post($box, @$first);
+
+    my ($has_job, $said, $status) = (0, '');
+    my $heard = time;
+    my $pass_on_errors = sub {
+        sysread $errors, $said, $chunk, length $said or return;
+        send_message(\*STDOUT, 'S', $1) while !$has_job && $said =~ s/^(.*)\n//;
+        return 1;
+    };
+    my $listening = IO::Select->new(\*STDIN, $errors);
+    my $is_seat_there = 1;
+    while ($is_seat_there) {
+        if (waitpid($pid, POSIX::WNOHANG()) == $pid) {
+            $status = $?;
+            last;
+        }
+        # A job that is slow to take its files must not have them pile up here.
+        if ($has_job && length $box->{held}) {
+            $listening->remove(\*STDIN);
+            $heard = time;
+        }
+        else { $listening->add(\*STDIN) }
+        for my $from (readable($listening, $box)) {
+            if ($from == $errors) {
+                $pass_on_errors->() or $listening->remove($errors);
+                next;
+            }
+            read_more($seat) or $is_seat_there = 0;
+            $heard = time;
+            while (my $message = eval { next_message($seat) }) {
+                next if $message->[0] eq '.';
+                $has_job = 1 if $message->[0] eq 'G';
+                post($box, @$message);
+            }
+            $is_seat_there = 0 if $@;
+        }
+        $is_seat_there = 0 if time - $heard > $longest_silence;
+    }
+    close $to;
+    if (!defined $status) {
+        kill 'TERM', $pid;
+        my $until = time + 15;
+        sleep 0.1 until waitpid($pid, POSIX::WNOHANG()) == $pid || time > $until && kill 'KILL', $pid;
+    }
+    locked($folders, sub { delete_left_folders($folders, 'job-') });
+    exit 1 unless defined $status;
+    1 while IO::Select->new($errors)->can_read(0) && $pass_on_errors->();
+    my ($last) = $said =~ /([^\n]*)\n*\z/;
+    $never->($last || 'its heavy-slot ended before the job had a slot') unless $has_job;
+    send_message(\*STDOUT, 'S', $last) if $status && length $last;
+    exit 0;
+}
+
+sub offers {
+    my ($settings, $thing) = @_;
+    my $paths = $settings->{offers}{$thing} // return;
+    return !grep { !-e } @$paths;
+}
+
+sub run_for_another_machine {
+    my ($settings) = @_;
+    $SIG{PIPE} = 'IGNORE';
+    $SIG{$_} = sub { exit 1 } for qw(HUP INT TERM);
+    my $seat = reader(\*STDIN);
+    my $request = decode((wait_for_message($seat) // exit 1)->[1]);
+    # A seat may take its time to read, and the part that ssh started watches
+    # for one that has gone.
+    my $tell = sub { send_message(\*STDOUT, @_) or exit 1 };
+    $tell->('R');
+    my $word = wait_for_message($seat);
+    exit 1 unless $word && $word->[0] eq 'G';
+
+    eval {
+        my $own = locked_folder($folders, 'job-');
+        my $folder = $own->{path};
+        mkdir "$folder/$_", 0700 or die "cannot make a folder for the job: $!\n" for qw(files home tmp);
+        my $end = receive_files(sub { wait_for_message($seat) // exit 1 },
+            { files => "$folder/files", home => "$folder/home" },
+            sub { return }, sub { die "cannot take $_[0]\n" });
+        die "the files did not all come\n" unless $end->[0] eq 'E';
+        for my $needed ($request->{dir}, @{ $request->{results} }) {
+            next if $needed eq '';
+            is_safe_path($needed) && real_folder("$folder/files", $needed) or die "cannot make $needed\n";
+        }
+
+        $tell->('C', run_in_sandbox($settings, $request, $folder, $seat, $tell));
+        my $copy = { tell => $tell, left_out => sub { $tell->('S', "not brought back, $_[0]") } };
+        for my $results (@{ $request->{results} }) {
+            my $link = link_in("$folder/files", $results);
+            if ($link) { $copy->{left_out}->("$results: the job left something other than a real folder there") }
+            else { send_tree($copy, 'files', "$folder/files", $results) }
+        }
+        delete_folder($folder);
+        $tell->('E');
+        1;
+    } or $tell->('B', $@ =~ s/\s+\z//r);
+    exit 0;
+}
+
+# --- The sandbox -------------------------------------------------------------
+
+# What a job needs of the system it runs on. The folders that hold sockets,
+# such as /run, /var and /nix/var, stay out, and so does the rest of /etc.
+my @system = (qw(
+    /nix/store /run/current-system /usr /bin /sbin /lib /lib32 /lib64
+), map { "/etc/$_" } qw(
+    alternatives fonts group ld.so.cache localtime nsswitch.conf passwd profiles ssl static zoneinfo
+));
+
+sub sandbox {
+    my (@more) = @_;
+    return ('bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
+        (map { ('--ro-bind-try', $_, $_) } @system), '--proc', '/proc', '--dev', '/dev',
+        '--setenv', 'PATH', $ENV{PATH}, '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HEAVY_JOB_SANDBOX', 1,
+        (map { defined $ENV{$_} ? ('--setenv', $_, $ENV{$_}) : () } 'LOCALE_ARCHIVE'),
+        @more, '--remount-ro', '/', '--');
+}
+
+# --clearenv leaves bwrap's own environment for the job to read in /proc.
+sub become_sandboxed {
+    %ENV = map { defined $ENV{$_} ? ($_ => $ENV{$_}) : () } qw(PATH LOCALE_ARCHIVE);
+    become(@_);
+}
+
+sub sandbox_fault {
+    return 'it runs macOS' if $^O ne 'linux';
+    my $pid = open(my $out, '-|') // return "$!";
+    if (!$pid) {
+        open STDIN, '<', '/dev/null';
+        open STDERR, '>&', \*STDOUT;
+        become_sandboxed(sandbox(), '/bin/sh', '-c', ':');
+    }
+    my $said = do { local $/; <$out> } // '';
+    return if close $out;
+    return $said =~ /([^\n]+)\n*\z/ ? $1 : 'bubblewrap failed';
+}
+
+sub run_in_sandbox {
+    my ($settings, $request, $folder, $seat, $tell) = @_;
+    my ($root, $seat_home) = @$request{qw(root home)};
+    m{^/(.+)}s && is_safe_path($1) or die "$_ is not the full path of a folder\n" for $root, $seat_home;
+    # The outer of two folders goes in first, or it would hide the inner one.
+    my @own = sort { length $a->[1] <=> length $b->[1] }
+        ["$folder/tmp", '/tmp'], ["$folder/home", $seat_home], ["$folder/files", $root];
+    my @offered = map { @{ $settings->{offers}{$_} // die "this machine no longer offers $_\n" } } @{ $request->{needs} };
+    my @command = (sandbox(
+        (map { ('--bind', @$_) } @own),
+        (map { (m{^/dev/} ? '--dev-bind' : '--ro-bind', $_, $_) } @offered),
+        '--setenv', 'HOME', $seat_home,
+        '--chdir', $request->{dir} eq '' ? $root : "$root/$request->{dir}",
+    ), '/bin/sh', '-c', 'exec "$@"', 'sh', @{ $request->{command} });
+
+    pipe my $out, my $to_out or die "cannot start the job: $!\n";
+    pipe my $errors, my $to_errors or die "cannot start the job: $!\n";
+    pipe my $facts, my $to_facts or die "cannot start the job: $!\n";
+    my $pid = fork // die "cannot start the job: $!\n";
+    if (!$pid) {
+        $SIG{$_} = 'DEFAULT' for qw(HUP INT PIPE TERM);
+        open STDIN, '<', '/dev/null';
+        open STDOUT, '>&', $to_out;
+        open STDERR, '>&', $to_errors;
+        keep_open($to_facts);
+        splice @command, 1, 0, '--json-status-fd', fileno $to_facts;
+        become_sandboxed(@command);
+    }
+    close $_ for $to_out, $to_errors, $to_facts;
+    my $known = '';
+    unshift @at_end, sub { end_sandbox($pid, $known) };
+
+    my %letter = (fileno($out) => 'O', fileno($errors) => 'X');
+    my $listening = IO::Select->new($out, $errors, $facts, \*STDIN);
+    my $open = 3;
+    while ($open) {
+        for my $from ($listening->can_read) {
+            if ($from == \*STDIN) {
+                read_more($seat) or exit 1;
+                next;
+            }
+            my $read = sysread($from, my $bytes, $chunk);
+            next if !defined $read && $!{EINTR};
+            if (!$read) {
+                $listening->remove($from);
+                $open--;
+            }
+            elsif ($from == $facts) { $known .= $bytes }
+            else { $tell->($letter{ fileno $from }, $bytes) }
+        }
+    }
+    waitpid $pid, 0;
+    my ($status) = $known =~ /"exit-code"\s*:\s*(\d+)/ or die "its sandbox did not start\n";
+    end_sandbox(undef, $known);
+    return $status;
+}
+
+# Every process of the job has to be gone before its files are read or
+# deleted. The first process in the sandbox takes the rest with it.
+sub end_sandbox {
+    my ($pid, $known) = @_;
+    if ($pid && waitpid($pid, POSIX::WNOHANG()) == 0) {
+        kill 'KILL', $pid;
+        waitpid $pid, 0;
+    }
+    my ($inside) = $known =~ /"child-pid"\s*:\s*(\d+)/ or return;
+    my $until = time + 10;
+    sleep 0.05 while kill(0, $inside) && time < $until;
+}
+
+# --- The command line --------------------------------------------------------
+
+my $role = @ARGV && $ARGV[0] =~ /^--(?:for-another-machine|serve)\z/ ? shift @ARGV : '';
+my $settings = settings();
+serve($settings) if $role eq '--serve';
+run_for_another_machine($settings) if $role eq '--for-another-machine';
+
+my %given = (needs => [], results => [], send => [], packages => []);
+while (@ARGV && $ARGV[0] =~ /^-/) {
+    my $option = shift @ARGV;
+    last if $option eq '--';
+    if ($option eq '--alone') { $given{alone} = 1 }
+    elsif (!@ARGV) { misuse() }
+    elsif ($option =~ /^--(needs|results|send|packages)\z/) { push @{ $given{$1} }, shift @ARGV }
+    elsif ($option eq '--on') { $given{on} = shift @ARGV }
+    elsif ($option eq '--memory' && $ARGV[0] =~ /^[0-9]+(?:\.[0-9]+)?\z/ && $ARGV[0] > 0) { $given{memory} = 0 + shift @ARGV }
+    elsif ($option eq '--copy-limit' && $ARGV[0] =~ /^[1-9][0-9]*\z/) { $given{copy_limit} = shift @ARGV }
+    else { misuse() }
+}
+misuse() unless @ARGV;
+
+my $own_name = (POSIX::uname())[1] =~ s/\..*//sr;
+my @elsewhere = grep { $_->{name} ne $own_name } @{ $settings->{machines} };
+my $here = 1;
+if (defined $given{on}) {
+    my $on = $given{on};
+    $here = $on eq 'here' || $on eq $own_name;
+    @elsewhere = $here ? () : grep { $_->{name} eq $on } @elsewhere;
+    refuse("the settings name no machine called $on") unless $here || @elsewhere;
+}
+
+# A job may itself run heavy-job, and it has its slot already.
+if ($ENV{HEAVY_JOB_SANDBOX}) {
+    make_path(@{ $given{results} });
+    become(heavy_slot(), ($given{alone} ? '--alone' : ()), '--', @ARGV);
+}
+
+my $project = project();
+my $stays = $ENV{HEAVY_SLOT_JOB} ? 'it already runs inside a heavy job'
+    : !$project ? 'it was not started in a git checkout'
+    : stays_home($project->{root}, $settings->{stay_home}) ? 'its project\'s jobs stay here'
+    : $ARGV[0] =~ m{(?:^|/)nix(?:-build|-env|-shell|-store)?\z} ? 'a sandbox on another machine has no Nix daemon'
+    : '';
+if ($stays) {
+    refuse("the job cannot run on $given{on}, because $stays") unless $here;
+    @elsewhere = ();
+}
+if (@elsewhere) {
+    for my $folder (grep { !-d } marked_folders($settings->{stay_home})) {
+        say_so("the settings keep projects in $folder at home, but there is no such folder here");
+    }
+}
+if (!$project && @{ $given{results} }) { refuse('--results needs a git checkout') }
+
+my %seat = (copy_limit => $given{copy_limit}, results => [], files => [], packages => []);
+if ($project) {
+    $seat{results} = [map { results_folder($project, $_) } @{ $given{results} }];
+    $seat{files} = [map { named_file($project, $_) } @{ $given{send} }];
+    $seat{packages} = [map { packages_folder($project, $_, $settings->{stay_home}) } @{ $given{packages} }];
+}
+
+my @lacking = grep { !offers($settings, $_) } @{ $given{needs} };
+$here = 0 if @lacking;
+refuse("this machine does not offer @lacking, and the job can run nowhere else" . ($stays && ", because $stays"))
+    unless $here || @elsewhere;
+
+$SIG{PIPE} = 'IGNORE';
+for my $signal (keys %signals) {
+    next if ($SIG{$signal} // '') eq 'IGNORE';
+    $SIG{$signal} = sub {
+        $ended_by = $signal;
+        exit 128 + $signals{$signal};
+    };
+}
+my $request = {
+    version => $version,
+    command => [@ARGV],
+    memory => $given{memory},
+    alone => $given{alone} ? 1 : 0,
+    needs => $given{needs},
+    results => $seat{results},
+    ($project ? (root => $project->{root}, dir => $project->{dir}) : ()),
+    home => realpath($home) // $home,
+};
+if (@elsewhere && length $json->encode($request) > $longest_message) {
+    refuse('the command is too long to send to another machine') unless $here;
+    @elsewhere = ();
+}
+my $ask = find_machine($request, $here, @elsewhere);
+exit($ask->{is_here} ? run_here($ask, $project, @{ $seat{results} }) : run_there($ask, $project, \%seat));
