@@ -95,6 +95,15 @@ A host runs two heavy jobs at once, and fewer where it lacks the memory they ask
 
 A seat can book a quiet time on a host, such as for timing runs, and no other heavy job starts there until it ends. Before you upgrade or restart a host, read its quiet times. `heavy-slot --bookings` prints one line of JSON for each that has not ended, with `from` and `until` in UTC, and prints nothing where there are none. Where the host's accounts share its slots, run it as one of them or as root. Elsewhere, run it as the account whose seats book.
 
+To take a host back from its seats, such as for your own work or an upgrade, withdraw it from heavy jobs:
+
+```sh
+heavy-slot --withdraw upgrade
+heavy-slot --put-back
+```
+
+The first command prints the heavy jobs that still run, which are left to finish. `heavy-slot --list` shows them until they end. No new heavy job starts until the second command, even if the host restarts in between. Run both as the account whose seats run heavy jobs. Where the host's accounts share its slots, any of them or root can withdraw it, and it is back once each one that did has put it back. Root can do that for another account with `heavy-slot --put-back <account>`. `heavy-slot --withdrawals` prints one line of JSON for each account that has withdrawn the host, and prints nothing where none has.
+
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 
 ### Sharing the slots between accounts

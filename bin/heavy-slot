@@ -9,6 +9,7 @@ use warnings;
 
 use Cwd qw(getcwd);
 use Digest::SHA qw(sha256_hex);
+use Encode qw(decode encode);
 use Fcntl qw(FD_CLOEXEC F_SETFD LOCK_EX LOCK_NB O_RDONLY O_NOFOLLOW O_NONBLOCK);
 use File::Path qw(make_path);
 use File::Temp ();
@@ -25,6 +26,9 @@ usage: heavy-slot [--memory <GiB>] [--alone] [--when <test>] [--during <id>]
        heavy-slot --book <from> <until> [<reason>]
        heavy-slot --unbook <id>
        heavy-slot --bookings
+       heavy-slot --withdraw [<reason>]
+       heavy-slot --put-back [<account>]
+       heavy-slot --withdrawals
        heavy-slot --list
        heavy-slot --history
 
@@ -77,9 +81,18 @@ also waits for those that began earlier.
 --unbook ends a quiet time early, for the account that booked it. --bookings
 prints a line of JSON for each quiet time that has not ended.
 
---list prints the jobs that run and wait now, the quiet times, and the memory
-that a new job could have. --history prints a line of JSON for each job that
-has ended, with how long it waited and held its slot.
+--withdraw withdraws this host from heavy jobs, and prints the jobs that still
+run, which are left to finish. No other heavy job starts, in a quiet time or
+out of it, until --put-back. Each one keeps its place meanwhile. The host stays
+withdrawn when it restarts.
+Each account withdraws the host once, and puts back only its own. The host is
+back once none has withdrawn it. Root can name another account to --put-back.
+--withdrawals prints a line of JSON for each account that has withdrawn the
+host, and nothing where none has.
+
+--list prints the jobs that run and wait now, the quiet times, whether the host
+is withdrawn, and the memory that a new job could have. --history prints a line
+of JSON for each job that has ended, with how long it waited and held its slot.
 
 A host has two slots. To change that, write the number to
 ~/.config/boatyard/heavy-slots. It takes effect at once. Where the host's
@@ -334,6 +347,7 @@ sub booking_with_id {
 
 sub is_held_back {
     my ($job) = @_;
+    return 1 if current_withdrawals();
     my ($quiet) = grep { $_->{from} <= time } current_bookings();
     return !$quiet || $quiet->{id} ne $job->{during} if defined $job->{during};
     return defined $quiet;
@@ -398,7 +412,75 @@ sub describe_booking {
 
 sub booking_line {
     my ($booking) = @_;
-    return $json->encode({ %$booking, map { $_ => stamp($booking->{$_}) } qw(from until) }) . "\n";
+    return json_line({ %$booking, map { $_ => stamp($booking->{$_}) } qw(from until) });
+}
+
+# --- Withdrawing the host ----------------------------------------------------
+
+# The file alone withdraws the host. One that was damaged, as in a crash, or
+# that this account cannot read, must not put the host back.
+sub current_withdrawals {
+    my @current;
+    for my $file (glob "'$jobs/*.withdrawal'") {
+        my ($owner, $changed) = (lstat $file)[4, 9];
+        next unless -f _;
+        my $in = open_record($file);
+        push @current, {
+            %{ $in && record_in($in) || {} },
+            file => $file,
+            account => getpwuid($owner) // $owner,
+            since => $changed,
+        };
+    }
+    return @current;
+}
+
+sub this_account { return getpwuid($>) // $> }
+
+sub withdraw {
+    my ($reason) = @_;
+    return locked(sub {
+        my ($earlier) = grep { $_->{account} eq this_account() } current_withdrawals();
+        if ($earlier) { say_once('this host was already ' . describe_withdrawal($earlier)) }
+        else {
+            my $id = sprintf '%08x', rand 2**32;
+            write_record("$jobs/$id.withdrawal", {
+                id => $id,
+                reason => shortened($reason),
+                cwd => shortened(getcwd() // ''),
+                berth => shortened($ENV{BERTH_ID}),
+                session => shortened($ENV{CLAUDE_CODE_SESSION_ID}),
+            });
+        }
+        # A job that is still checking the host will not start.
+        return grep { $_->{taken} && !$_->{checking} } current_jobs();
+    });
+}
+
+sub put_back {
+    my ($account) = @_;
+    locked(sub {
+        for my $withdrawal (grep { $_->{account} eq $account } current_withdrawals()) {
+            unlink $withdrawal->{file}
+                or refuse("cannot put back this host, which $account withdrew: $!");
+        }
+        my @left = map { describe_withdrawal($_) } current_withdrawals();
+        refuse('this host is still ' . join '. It is also ', @left) if @left;
+    });
+}
+
+sub describe_withdrawal {
+    my ($withdrawal) = @_;
+    return on_one_line(sprintf 'withdrawn from heavy jobs since %s, by %s%s',
+        POSIX::strftime('%Y-%m-%d %H:%M %Z', localtime $withdrawal->{since}), $withdrawal->{account},
+        defined $withdrawal->{reason} ? ", for $withdrawal->{reason}" : '');
+}
+
+sub withdrawal_line {
+    my ($withdrawal) = @_;
+    my %line = (%$withdrawal, since => stamp($withdrawal->{since}));
+    delete $line{file};
+    return json_line(\%line);
 }
 
 # --- Where Nix builds --------------------------------------------------------
@@ -609,13 +691,26 @@ sub slots {
 sub printable { return $_[0] =~ s/([^\x20-\x7e]|\\)/sprintf '\\x%02x', ord $1/gre }
 
 # Another account's text could otherwise send the reader's terminal commands.
-sub on_one_line { return $_[0] =~ s/[\s[:cntrl:]]+/ /gr }
+sub on_one_line { return encode('UTF-8', characters($_[0]) =~ s/[\s\p{Cc}]+/ /gr) }
+
+sub json_line {
+    my $line = characters($json->encode($_[0]));
+    return encode('UTF-8', $line =~ s/(\p{Cc})/sprintf '\\u%04x', ord $1/gre) . "\n";
+}
+
+# A record holds text as the bytes it came in.
+sub characters {
+    my ($text) = @_;
+    utf8::encode($text) if $text =~ /[^\x00-\xff]/;
+    return decode('UTF-8', $text);
+}
 
 sub describe {
     my ($job, $memory, @current) = @_;
     @current = those_that_fit($memory, @current);
     my ($doing, $since) = $job->{away_since} ? ('building on another machine', $job->{away_since})
         : $job->{started} ? ('running', $job->{taken})
+        : !$job->{taken} && current_withdrawals() ? ('waiting for the host to be put back', $job->{asked})
         : !$job->{taken} && is_held_back($job)
             ? (defined $job->{during} ? 'waiting for its quiet time' : 'waiting for the quiet time to end', $job->{asked})
         : !$job->{taken} && need_of($job) > $memory ? ('waiting for memory', $job->{asked})
@@ -1000,11 +1095,25 @@ while (@ARGV && $ARGV[0] =~ /^-/) {
         @confirm = open_numbers($1, $2);
         shift @ARGV;
     }
+    elsif ($option eq '--withdraw' && @ARGV <= 1 && ($ARGV[0] // '') !~ /^-/) {
+        my @running = withdraw(@ARGV);
+        print map { describe($_, 0, @running) . "\n" } @running;
+        exit 0;
+    }
+    elsif ($option eq '--put-back' && @ARGV <= 1 && ($ARGV[0] // '') !~ /^-/) {
+        put_back($ARGV[0] // this_account());
+        exit 0;
+    }
+    elsif ($option eq '--withdrawals' && !@ARGV) {
+        print map { withdrawal_line($_) } locked(\&current_withdrawals);
+        exit 0;
+    }
     elsif ($option eq '--list' && !@ARGV) {
         my @current = locked(\&current_jobs);
         my $free = memory_for_a_new_job(@current);
         print slots(), " slots\n",
             as_gib($free), ' of memory for a new job now, and never more than ', as_gib(most_promised()), "\n",
+            (map { describe_withdrawal($_) . "\n" } locked(\&current_withdrawals)),
             (map { describe_booking($_) . "\n" } locked(\&current_bookings)),
             map { describe($_, $free, @current) . "\n" } @current;
         exit 0;

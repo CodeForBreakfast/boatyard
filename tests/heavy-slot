@@ -956,6 +956,95 @@ wordy=$(heavy-slot --book now 1h "$(printf '%0100000d' 0 | tr 0 '\001')")
 check "a quiet time with a very long reason is booked, with the reason cut short" 4099 "$(booking "$wordy" '.reason | length')"
 heavy-slot --unbook "$wordy"
 
+echo "# a machine withdrawn from heavy jobs"
+withdrawal() { heavy-slot --withdrawals | jq -r "$1"; }
+waits_for_the_host() { heavy-slot --list | grep "^waiting for the host to be put back .*/project-$1\$" >/dev/null; }
+
+check "no withdrawal is nothing to read" "" "$(heavy-slot --withdrawals)"
+rm -f "$work/testing"
+ask still-running
+soon "a job starts before the machine is withdrawn" running still-running
+ask mid-check --when "touch '$work/testing'; sleep 3"
+soon "another is in the middle of its check" test -e "$work/testing"
+heavy-slot --withdraw 'a new disk' > "$work/withdrew"
+check "withdrawing the machine succeeds" 0 "$?"
+check "it shows only the job that runs on" 1 "$(grep -c . "$work/withdrew")"
+holds "by its project" grep -q '^running .*/project-still-running$' "$work/withdrew"
+check "a program reads what it is for" "a new disk" "$(withdrawal .reason)"
+check "and whose it is" "$(id -un)" "$(withdrawal .account)"
+check "and since when" true "$(withdrawal '(now - (.since | fromdate)) | . >= 0 and . < 60')"
+check "the list shows it" 1 "$(heavy-slot --list | grep -c "^withdrawn from heavy jobs since .* by $(id -un), for a new disk\$")"
+soon "the job in the middle of its check waits, though its check passes" waits_for_the_host mid-check
+quiet_time=$(heavy-slot --book now 1h)
+ask in-quiet-time --during "$quiet_time"
+soon "a job for a quiet time waits too" waits_for_the_host in-quiet-time
+holds "and is still waiting later" stays_waiting in-quiet-time
+heavy-slot --unbook "$quiet_time"
+wait "$(asker in-quiet-time)"
+ask by-itself --alone
+soon "and so does one that must run alone" waits_for_the_host by-itself
+check "the job that ran before still runs" 1 "$(heavy-slot --list | grep -c '^running .*/project-still-running$')"
+finish still-running
+wait "$(asker still-running)"
+check "and ends in its own time" 0 "$?"
+holds "a free machine still starts nothing" stays_waiting mid-check
+
+echo "# a withdrawn machine that restarts"
+{
+  kill -9 "$(asker mid-check)" "$(asker by-itself)"
+  wait "$(asker mid-check)" "$(asker by-itself)"
+} 2>/dev/null
+after_a_restart() { env -i HOME="$HOME" PATH="$PATH" HEAVY_SLOT_SHARED="$HEAVY_SLOT_SHARED" HEAVY_SLOT_HOST_MEMORY="$HEAVY_SLOT_HOST_MEMORY" "$@"; }
+check "it is still withdrawn" "a new disk" "$(after_a_restart heavy-slot --withdrawals | jq -r .reason)"
+ask first-back
+soon "a new job waits" waits_for_the_host first-back
+echo 1 > "$config"
+ask second-back
+soon "and so does a later one" waits_for_the_host second-back
+
+echo "# a machine withdrawn again, and put back"
+check "withdrawing it again shows no job, as none runs" "" "$(heavy-slot --withdraw 'a longer job' 2>"$work/again.said")"
+check "and says that it was withdrawn already" 1 "$(grep -c 'already withdrawn .*for a new disk$' "$work/again.said")"
+check "and keeps the first reason" "a new disk" "$(withdrawal .reason)"
+heavy-slot --put-back
+check "putting it back succeeds" 0 "$?"
+soon "the job that asked first starts" running first-back
+check "and the later one keeps its place behind it" "" "$(which_run second-back)"
+finish first-back
+soon "then the later one starts" running second-back
+finish second-back
+wait "$(asker first-back)" "$(asker second-back)"
+rm "$config"
+check "nothing is left to read" "" "$(heavy-slot --withdrawals)"
+check "and no file is left" "" "$(find "$HOME/.local/state/boatyard" -name '*.withdrawal')"
+heavy-slot --put-back
+check "putting it back again changes nothing" 0 "$?"
+: > "$state/jobs/empty.withdrawal"
+check "a withdrawal whose record is lost still holds" 1 "$(heavy-slot --list | grep -c '^withdrawn from heavy jobs')"
+heavy-slot --put-back
+check "until the machine is put back" "started" "$(heavy-slot echo started)"
+heavy-slot --withdraw
+chmod 000 "$state"/jobs/*.withdrawal
+check "one that cannot be read still holds" 1 "$(heavy-slot --list | grep -c '^withdrawn from heavy jobs')"
+heavy-slot --put-back
+heavy-slot --withdraw --help 2>/dev/null
+check "a reason that looks like an option is a misuse" 2 "$?"
+check "and withdraws nothing" "" "$(heavy-slot --withdrawals)"
+
+echo "# text on record that a terminal would take for a command"
+# The first is one byte that is no letter, the second a control character in
+# UTF-8, and the last a letter whose second byte is the same as a control's.
+odd=$(printf 'one \233[31m two \302\233[31m \303\200')
+heavy-slot --withdraw "$odd"
+quiet_time=$(heavy-slot --book now 1h "$odd")
+replaced=$(printf '\357\277\275')
+check "the list leaves out a control character" 2 "$(heavy-slot --list | grep -cF "for one ${replaced}[31m two [31m À")"
+in_json='"one '$replaced'[31m two \u009b[31m À"'
+check "a program reads a withdrawal's with it escaped" 1 "$(heavy-slot --withdrawals | grep -cF "$in_json")"
+check "and a quiet time's" 1 "$(heavy-slot --bookings | grep -cF "$in_json")"
+heavy-slot --unbook "$quiet_time"
+heavy-slot --put-back
+
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'
 check "the job's exit status is passed on" 7 "$?"
