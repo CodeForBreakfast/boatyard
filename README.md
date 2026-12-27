@@ -102,7 +102,7 @@ heavy-slot --withdraw upgrade
 heavy-slot --put-back
 ```
 
-The first command prints the heavy jobs that still run, which are left to finish. `heavy-slot --list` shows them until they end. No new heavy job starts until the second command, even if the host restarts in between. Run both as the account whose seats run heavy jobs. Where the host's accounts share its slots, any of them or root can withdraw it. Only root, or the account that withdrew it, can put it back. `heavy-slot --withdrawals` prints one line of JSON for each account that has withdrawn the host, and prints nothing where none has.
+The first command prints the heavy jobs that still run, which are left to finish. `heavy-slot --list` shows them until they end. No new heavy job starts until the second command, even if the host restarts in between. Run both as the account whose seats run heavy jobs. Where the host's accounts share its slots, any of them or root can withdraw it, and it is back once each one that did has put it back. Root can do that for another account with `heavy-slot --put-back <account>`. `heavy-slot --withdrawals` prints one line of JSON for each account that has withdrawn the host, and prints nothing where none has.
 
 Each seat finds its role in `BOATYARD_SEAT_ROLE`: `person`, `worker`, `steward`, `desk` or `scheduled`. A hook reads it to treat a seat a person works in differently from one nobody watches. `sign-on --role` names it, and without that flag a worker is a `worker` and any other seat a `person`'s. A seat you start without `sign-on`, such as one a timer starts, needs the variable set in its environment. A seat with none reads as a `person`'s.
 

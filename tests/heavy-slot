@@ -1003,8 +1003,9 @@ ask second-back
 soon "and so does a later one" waits_for_the_host second-back
 
 echo "# a machine withdrawn again, and put back"
-check "withdrawing it again shows no job, as none runs" "" "$(heavy-slot --withdraw 'a longer job')"
-check "and replaces the reason" "a longer job" "$(withdrawal .reason)"
+check "withdrawing it again shows no job, as none runs" "" "$(heavy-slot --withdraw 'a longer job' 2>"$work/again.said")"
+check "and says that it was withdrawn already" 1 "$(grep -c 'already withdrawn .*for a new disk$' "$work/again.said")"
+check "and keeps the first reason" "a new disk" "$(withdrawal .reason)"
 heavy-slot --put-back
 check "putting it back succeeds" 0 "$?"
 soon "the job that asked first starts" running first-back
@@ -1022,6 +1023,27 @@ check "putting it back again changes nothing" 0 "$?"
 check "a withdrawal whose record is lost still holds" 1 "$(heavy-slot --list | grep -c '^withdrawn from heavy jobs')"
 heavy-slot --put-back
 check "until the machine is put back" "started" "$(heavy-slot echo started)"
+heavy-slot --withdraw
+chmod 000 "$state"/jobs/*.withdrawal
+check "one that cannot be read still holds" 1 "$(heavy-slot --list | grep -c '^withdrawn from heavy jobs')"
+heavy-slot --put-back
+heavy-slot --withdraw --help 2>/dev/null
+check "a reason that looks like an option is a misuse" 2 "$?"
+check "and withdraws nothing" "" "$(heavy-slot --withdrawals)"
+
+echo "# text on record that a terminal would take for a command"
+# The first is one byte that is no letter, the second a control character in
+# UTF-8, and the last a letter whose second byte is the same as a control's.
+odd=$(printf 'one \233[31m two \302\233[31m \303\200')
+heavy-slot --withdraw "$odd"
+quiet_time=$(heavy-slot --book now 1h "$odd")
+replaced=$(printf '\357\277\275')
+check "the list leaves out a control character" 2 "$(heavy-slot --list | grep -cF "for one ${replaced}[31m two [31m À")"
+in_json='"one '$replaced'[31m two \u009b[31m À"'
+check "a program reads a withdrawal's with it escaped" 1 "$(heavy-slot --withdrawals | grep -cF "$in_json")"
+check "and a quiet time's" 1 "$(heavy-slot --bookings | grep -cF "$in_json")"
+heavy-slot --unbook "$quiet_time"
+heavy-slot --put-back
 
 echo "# what the caller sees"
 heavy-slot sh -c 'exit 7'

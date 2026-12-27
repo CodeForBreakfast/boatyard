@@ -250,7 +250,14 @@ pkgs.testers.runNixOSTest {
         for account in ["alex", "robin"]:
             ask(account, f"{account}-restarted")
             waits(account, f"{account}-restarted", withheld)
-        machine.succeed("heavy-slot --put-back")
+        machine.succeed("heavy-slot --withdraw upgrade")
+        reads_as_withdrawn_by("robin", "root")
+        refusal = machine.fail("heavy-slot --put-back 2>&1")
+        assert "robin" in refusal, refusal
+        reads_as_withdrawn_by("robin")
+        machine.fail(as_account("alex", "heavy-slot --put-back robin"))
+        reads_as_withdrawn_by("robin")
+        machine.succeed("heavy-slot --put-back robin")
         for account in ["alex", "robin"]:
             starts(account, f"{account}-restarted")
 
