@@ -3,7 +3,7 @@
 # host shares. See docs/design.md, "Heavy-job slots".
 #
 # Needs: perl. On Linux, systemd's busctl and systemctl, for the kernel to hold
-# a job to its memory. On macOS, mac-has-room beside it and macOS's own ps,
+# a job to its memory. On macOS, mac-has-room beside it and macOS's own perl, ps,
 # sysctl and top.
 use strict;
 use warnings;
@@ -883,27 +883,40 @@ sub mac_processes_by_start {
         my ($pid, $parent, $group, $start) = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/;
         !defined $pid ? () : {
             pid => $pid, parent => $parent, group => $group, start => $start,
-            own_share => sub { mac_footprint($pid) },
         };
     } `/bin/ps -ax -o pid= -o ppid= -o pgid= -o lstart=`;
 }
 
 # What macOS's proc_pid_rusage asks the kernel. The footprint leaves out memory
 # that a forked process still shares with its parent.
-sub mac_footprint {
-    my ($pid) = @_;
-    # An id that Perl has once used as text would go as the address of the text.
-    $pid = 0 + $pid;
-    my ($proc_info, $pid_rusage, $first_version, $footprint_at) = (336, 9, 0, 72);
+my $print_footprints = <<'PERL';
+my ($proc_info, $pid_rusage, $first_version, $footprint_at) = (336, 9, 0, 72);
+for my $pid (@ARGV) {
     my $usage = "\0" x 512;
-    return 0 if syscall $proc_info, $pid_rusage, $pid, $first_version, 0, $usage, 0;
-    return unpack('Q', substr $usage, $footprint_at, 8) / 1024 ** 3;
+    # An id that is still text would go as the address of the text.
+    next if syscall $proc_info, $pid_rusage, 0 + $pid, $first_version, 0, $usage, 0;
+    print unpack('Q', substr $usage, $footprint_at, 8), "\n";
+}
+PERL
+
+# Nix's perl has no syscall on macOS, and Apple's has.
+sub mac_footprint {
+    my @pids = @_ or return 0;
+    # It can name modules that only the perl running heavy-slot has.
+    delete local $ENV{PERL5OPT};
+    no warnings 'exec';
+    open my $footprints, '-|', '/usr/bin/perl', '-e', $print_footprints, @pids or return 0;
+    return sum0(map { $_ / 1024 ** 3 } <$footprints>);
+}
+
+sub own_memory {
+    return $^O eq 'linux' ? sum0(map { $_->{own_share}->() } @_) : mac_footprint(map { $_->{pid} } @_);
 }
 
 sub stop_if_over_limit {
     my ($job, $seen, $tell) = @_;
     my @processes = processes_it_started($job, $seen);
-    return if need_of($job) >= sum0 map { $_->{own_share}->() } @processes;
+    return if need_of($job) >= own_memory(@processes);
     # heavy-slot looks for this as soon as the job has gone.
     $tell->(1);
     my %is_stopped;
