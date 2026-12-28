@@ -377,8 +377,11 @@ rm "$work/quiet"
 
 echo "# a job that must run alone, on a host that never has room"
 mkdir "$work/impatient"
+script=$(command -v heavy-slot)
+# The packaged command is a wrapper that runs the script.
+wrapped=$(sed -n 's/^exec "\([^"]*\)".*/\1/p' "$script")
 # shellcheck disable=SC2016 # The dollar sign belongs to Perl.
-sed 's/^my [$]longest_hold = .*/my $longest_hold = 4;/' "$(command -v heavy-slot)" > "$work/impatient/heavy-slot"
+sed 's/^my [$]longest_hold = .*/my $longest_hold = 4;/' "${wrapped:-$script}" > "$work/impatient/heavy-slot"
 chmod +x "$work/impatient/heavy-slot"
 check "the test shortens how long it holds the slots" 1 "$(grep -c 'longest_hold = 4;' "$work/impatient/heavy-slot")"
 ask_impatiently() { PATH="$work/impatient:$PATH" ask "$@"; }
