@@ -592,6 +592,78 @@ fails() { # <what> <word the reason has> <sign-on's environment and arguments>..
   check "$what says why" true "$(contains "$err" "$word")"
 }
 
+echo "# Codex"
+
+fails "an unknown agent" usage sign-on --agent other --as independent --cwd "$work/project"
+for option in --settings --threshold; do
+  fails "Codex with $option" "$option" sign-on --as independent --cwd "$work/project" "$option" 10 --agent codex
+done
+fails "an unknown Codex effort" --effort sign-on --agent codex --as independent --cwd "$work/project" --effort extreme
+
+if [ "$BERTH_BACKEND" = herdr ]; then
+  # The host wrapper records its arguments and becomes a process named codex.
+  # No login, trust store or model is involved.
+  cp "$(command -v bash)" "$work/codex"
+  cat >"$work/codex-screen" <<'EOF'
+case "$SCREEN" in
+  ready) printf 'Trust this folder?\n────────\n› Write a test\n────────\n' ;;
+  busy) printf 'Working (esc to interrupt)\n────────\n› Ask a question\n────────\n' ;;
+  trust) printf '────────\n› Old prompt\n────────\nTrust this folder?\n› 1. Trust and continue\n' ;;
+  hooks) printf 'Trust these hooks?\n› 1. Allow\n' ;;
+  login) printf 'Welcome\n› 1. Sign in with ChatGPT\n' ;;
+  other) printf 'Select an account\n› 1. Private choice\n' ;;
+esac
+while read -r _; do echo x >>"$KEYS"; done
+EOF
+  cat >"$work/host-codex" <<EOF
+#!$BASH
+printf '%s\\n' "\$@" >"$work/args-\$SCREEN"
+env >"$work/env-\$SCREEN"
+export KEYS="$work/keys-\$SCREEN"
+exec "$work/codex" --norc --noprofile "$work/codex-screen"
+EOF
+  chmod +x "$work/host-codex"
+  codex_seat() { # <screen> <sign-on arguments>...
+    local screen=$1
+    shift
+    CLAUDE_CONFIG_DIR="$work/missing" SIGN_ON_CLAUDE="$work/missing" SIGN_ON_GATE="Trust and continue" \
+      SIGN_ON_CODEX="$work/host-codex" SIGN_ON_START_TIMEOUT=6 SIGN_ON_MCP_TIMEOUT=4321 \
+      sign-on --cwd "$work/project" --env "SCREEN=$screen" "$@" --agent codex
+  }
+
+  idle=$(LC_ALL=C codex_seat ready --as independent --role steward)
+  check "Codex is ready without a prompt" 0 "$?"
+  check "the wrapper got no arguments" "" "$(cat "$work/args-ready")"
+  check "the idle seat has the given role" steward "$(sed -n 's/^BOATYARD_SEAT_ROLE=//p' "$work/env-ready")"
+  check "Codex gets no compaction threshold or Claude timeout" "" \
+    "$(grep -E '^(BOATYARD_COMPACT_THRESHOLD=|MCP_TIMEOUT=4321$)' "$work/env-ready")"
+  id=$(BERTH_ID="$idle" codex_seat busy --as worker --model a-model --effort high --add-dir "$work/extra" "$prompt")
+  check "a Codex worker in its first turn has started" 0 "$?"
+  check "it prints the worker's berth" "$idle" \
+    "$(berth list | jq -r --arg id "$id" '.[] | select(.id == $id) | .parent')"
+  check "Codex gets its flags and the prompt whole" \
+    "--model a-model -c model_reasoning_effort=\"high\" --add-dir $work/extra -- $prompt" \
+    "$(tr '\n' ' ' <"$work/args-busy" | sed 's/ $//')"
+  check "the worker has its own actor" worker "$(sed -n 's/^BEADS_ACTOR=\([^-]*\)-.*/\1/p' "$work/env-busy")"
+  for screen in trust hooks login other; do
+    case "$screen" in
+      trust) reason="folder trust" ;;
+      hooks) reason="hook trust" ;;
+      login) reason="sign-in" ;;
+      other) reason="unrecognised Codex screen" ;;
+    esac
+    err=$(codex_seat "$screen" --as independent 2>&1 >/dev/null)
+    check "$screen: sign-on refuses the dialog" 1 "$?"
+    check "$screen: it says what it saw" true "$(contains "$err" "$reason")"
+    check "$screen: it names the folder" true "$(contains "$err" "$work/project")"
+    check "$screen: it leaves the berth open" true \
+      "$(berth list | jq -r --arg id "$(sed -n 's/.*the berth \([^ ]*\) .*/\1/p' <<<"$err")" 'any(.[]; .id == $id)')"
+    check "$screen: it sends no key" false "$(test -f "$work/keys-$screen" && echo true || echo false)"
+  done
+else
+  fails "Codex in the app" "herdr backend" sign-on --agent codex --as independent --cwd "$work/project"
+fi
+
 fails "a command that never becomes an agent" "no agent" \
   SIGN_ON_CLAUDE=true SIGN_ON_START_TIMEOUT=3 sign-on --as independent --cwd "$work/project" "$prompt"
 fails "a gate that never appears" "$gate" \

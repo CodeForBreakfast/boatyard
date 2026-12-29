@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# sign-on: launches Claude Code in a berth, opted in to the plugin's compaction
-# mod, and gets it past its startup gate. See docs/design.md, "sign-on".
+# sign-on: launches an agent in a berth. See docs/design.md, "sign-on".
 #
 # The host configures it through the environment:
 #
 #   SIGN_ON_CLAUDE         the Claude Code command, with any wrapper and flags
 #                          baked in. sign-on appends the launch's flags, then
 #                          `--` and the prompt if there is one.
-#   SIGN_ON_GATE           the startup gate's text. Unset, sign-on waits only
-#                          for the agent to start, or to stop at a dialog.
+#   SIGN_ON_CODEX          the Codex executable or wrapper (default: codex).
+#   SIGN_ON_GATE           the text of Claude Code's startup gate. Unset,
+#                          wait for the agent to start or stop at a dialog.
 #   SIGN_ON_MCP_TIMEOUT    Claude Code's MCP start-up timeout, in milliseconds.
 #   SIGN_ON_START_TIMEOUT  how long the agent may take to show its gate, or to
 #                          show at all, in seconds.
@@ -22,6 +22,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage: sign-on --as independent|worker|tender --cwd <dir> [--label <text>]
+               [--agent claude|codex]
                [--role person|worker|steward|desk|scheduled]
                [--beside | --tab] [--focus] [--model <model>] [--effort <level>]
                [--add-dir <dir>] [--env <name>=<value>]... [--settings <file>]
@@ -40,6 +41,9 @@ its opener.
 A seat opens without focus, so the person at the screen stays where they are.
 With --focus, they land on the seat as soon as it opens, before sign-on gets
 it past its startup gate.
+
+--agent defaults to claude. Codex runs in herdr, with no --settings or
+--threshold. A person answers any Codex startup dialog in the open berth.
 
 With no prompt, the seat takes no turn and waits at its prompt for a person.
 
@@ -259,9 +263,14 @@ if [ "${1:-}" = --pass-gate ]; then
   exit 0
 fi
 
-as="" cwd="" label="" role="" place="" focus="" threshold="" prompt=() flags=() env=()
+agent=claude as="" cwd="" label="" role="" place="" focus="" threshold="" prompt=() flags=() env=()
 while [ $# -gt 0 ]; do
   case "$1" in
+    --agent)
+      [[ ${2:-} = claude || ${2:-} = codex ]] || usage
+      agent=$2
+      shift 2
+      ;;
     --as) as=${2:-}; shift 2 || usage ;;
     --cwd) cwd=${2:-}; shift 2 || usage ;;
     --label) label=${2:-}; shift 2 || usage ;;
@@ -306,6 +315,27 @@ if [ -z "$role" ]; then
     worker) role=worker ;;
     *) role=person ;;
   esac
+fi
+
+# Translate only once the agent is known. An option may precede --agent.
+codex_flags() {
+  flags=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --settings) die "Codex has no equivalent for --settings." ;;
+      --effort)
+        [[ $2 =~ ^(none|minimal|low|medium|high|xhigh)$ ]] || die "unsupported Codex --effort."
+        flags+=(-c "model_reasoning_effort=\"$2\"")
+        ;;
+      --model | --add-dir) flags+=("$1" "$2") ;;
+    esac
+    shift 2
+  done
+}
+
+if [ "$agent" = codex ]; then
+  [ -z "$threshold" ] || die "Codex has no equivalent for --threshold."
+  codex_flags "${flags[@]}"
 fi
 
 # Prints the memory available to a new seat in whole GiB, or fails where the
@@ -357,6 +387,10 @@ if [ "$own" != "${BERTH_BACKEND:-}" ]; then
   export BERTH_BACKEND=$own
 fi
 
+if [ "$agent" = codex ] && [ "$own" != herdr ]; then
+  die "a Codex seat needs the herdr backend."
+fi
+
 BERTH_YARD=$(berth yard)
 export BERTH_YARD
 
@@ -374,36 +408,81 @@ else
   folder=$(cd "$cwd" && pwd -P) || die "cannot enter $cwd."
 fi
 
-# Claude Code asks whether to trust a folder unless its config trusts that
-# folder or one above it, looking no higher than the first folder that holds a
-# .git. A person answers that, never sign-on.
-config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
-trusted=$(cd "$cwd" && pwd -P)
-until jq -e --arg d "$trusted" '.projects[$d].hasTrustDialogAccepted == true' "$config" >/dev/null 2>&1; do
-  if [ "$trusted" = / ] || [ -e "$trusted/.git" ]; then
-    die "Claude Code does not trust $folder. A person decides what a folder may run, so open it in Claude Code once and answer its trust dialog, then sign the seat on again."
-  fi
-  trusted=$(dirname "$trusted")
-done
+check_claude_trust() {
+  local config trusted
+  # Claude Code asks whether to trust a folder unless its config trusts that
+  # folder or one above it, looking no higher than the first folder that holds a
+  # .git. A person answers that, never sign-on.
+  config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+  trusted=$(cd "$cwd" && pwd -P)
+  until jq -e --arg d "$trusted" '.projects[$d].hasTrustDialogAccepted == true' "$config" >/dev/null 2>&1; do
+    if [ "$trusted" = / ] || [ -e "$trusted/.git" ]; then
+      die "Claude Code does not trust $folder. A person decides what a folder may run, so open it in Claude Code once and answer its trust dialog, then sign the seat on again."
+    fi
+    trusted=$(dirname "$trusted")
+  done
+}
 
-# An empty BOATYARD_COMPACT_THRESHOLD opts the seat in to the plugin's
-# compaction mod at the plugin's own threshold.
-#
+# Codex owns both folder and hook trust. Never type into its startup screens.
+# A turn and an idle seat both show the composer between two horizontal rules.
+# A dialog can show the same chevron against its selected answer.
+wait_for_codex() {
+  local deadline=$((SECONDS + start_timeout)) screen state ready
+  local composer=$'(^|\n)(─){3,}\n›[^\n]*\n(─){3,}(\n|$)'
+  while :; do
+    state=$(berth agent-state "$id")
+    screen=$(berth read "$id")
+    # A conversation may quote a dialog above the box, or a later dialog
+    # may leave an old box on screen. Only the last prompt can be ready.
+    ready=""
+    if [[ $screen =~ $composer ]]; then
+      screen=${screen##*"${BASH_REMATCH[0]}"}
+      if [[ $state = @(active|at-rest) && $screen != *›* ]]; then
+        ready=1
+      fi
+    fi
+    case "$screen" in
+      *"Trust this folder?"* | *"Do you trust the contents of this directory?"*)
+        stuck "shows Codex's folder trust dialog for $cwd" ;;
+      *"Trust these hooks"* | *"Trust this hook"*)
+        stuck "shows Codex's hook trust dialog for $cwd" ;;
+      *"Sign in with ChatGPT"*) stuck "shows Codex's sign-in screen for $cwd" ;;
+    esac
+    [ -z "$ready" ] || return 0
+    # The screen can contain the launch environment. Never echo it in an error.
+    [ "$SECONDS" -lt "$deadline" ] ||
+      stuck "shows an unrecognised Codex screen for $cwd (agent $state, no ready prompt after ${start_timeout}s)"
+    sleep 1
+  done
+}
+
 # The seat's role is always set, so a seat never inherits its caller's.
 #
 # Each seat claims and writes beads as an actor of its own. bd otherwise falls
 # back to the git user, which would make every seat the person who runs the
 # host. An --env of the same name comes later and wins.
 actor=$as-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-command=(env ${SIGN_ON_MCP_TIMEOUT:+"MCP_TIMEOUT=$SIGN_ON_MCP_TIMEOUT"} "BOATYARD_COMPACT_THRESHOLD=$threshold" "BOATYARD_SEAT_ROLE=$role"
-  "BEADS_ACTOR=$actor" "${env[@]}" "$claude" "${flags[@]}" "${prompt[@]}")
+command=(env)
+if [ "$agent" = claude ]; then
+  check_claude_trust
+  # An empty threshold opts into compaction at the plugin's own setting.
+  command+=(${SIGN_ON_MCP_TIMEOUT:+"MCP_TIMEOUT=$SIGN_ON_MCP_TIMEOUT"} "BOATYARD_COMPACT_THRESHOLD=$threshold")
+  program=$claude
+else
+  program=${SIGN_ON_CODEX:-codex}
+fi
+command+=("BOATYARD_SEAT_ROLE=$role" "BEADS_ACTOR=$actor" "${env[@]}" "$program" "${flags[@]}" "${prompt[@]}")
 id=$(berth open --as "$as" ${place:+"$place"} ${focus:+--focus} --cwd "$cwd" ${label:+--label "$label"} -- "${command[@]}")
 
 stuck() {
   die "the berth $id $1. It is left open to read: berth read $id, then berth close $id."
 }
 
-pass_gate
-berth resumable "$id" || true
+if [ "$agent" = codex ]; then
+  wait_for_codex
+else
+  pass_gate
+  berth resumable "$id" || true
+fi
 
 printf '%s\n' "$id"

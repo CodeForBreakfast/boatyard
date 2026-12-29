@@ -4,12 +4,12 @@ boatyard runs several Claude Code agents through one backlog. Each agent works i
 
 It also compacts an agent's context when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
 
-boatyard is one developer's daily setup, published as it is. It supports one multiplexer, [herdr](https://github.com/herdrdev/herdr), and one agent, Claude Code. It has no other users yet, so expect rough edges.
+boatyard is one developer's daily setup, published as it is. It runs Claude Code in [herdr](https://github.com/herdrdev/herdr) or the herdr app. The launcher can also start Codex in herdr. It has no other users yet, so expect rough edges.
 
 ## What is in it
 
 - **`berth`** is a small command for opening, naming, reading and closing terminal panes, for asking whether one is still open, and for asking whether the agent in one is busy, at rest or waiting on a person. The skills only ever talk to the multiplexer through it, and herdr is its first backend.
-- **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
+- **`sign-on`** starts Claude Code or Codex in a new berth and waits for the seat to be ready.
 - **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
 - **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once.
 - **`heavy-job`** runs such a job on whichever of your machines has room. It asks `heavy-slot` on each one, and on another machine it runs the job in a sandbox.
@@ -26,7 +26,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 ## What a host needs
 
 - **herdr**, with the agents running inside it.
-- **Claude Code.**
+- **Claude Code** for the plugin, or **Codex** for a standalone Codex seat.
 - **A beads tracker** for each project an effort touches, and the `bd` client.
 - **[commy](https://github.com/CodeForBreakfast/commy)**, which carries the messages between the steward and its workers. It needs a Zulip realm.
 - **[beady-eye](https://github.com/CodeForBreakfast/beady-eye)**, which wakes an agent when a bead it waits on changes, and whose `bdi` reads readiness across trackers.
@@ -85,9 +85,21 @@ boatyard.packages.${system}.sign-on.override {
 
 `berth` takes `herdr` as an argument in the same way, so a host can supply its own build.
 
-Compaction is off unless a session opts in. `sign-on` opts in every seat it launches. To opt in every session, turn on the plugin's `compactAtRest` setting.
+Compaction is off unless a session opts in. `sign-on` opts in every Claude Code seat it launches. To opt in every session, turn on the plugin's `compactAtRest` setting.
 
-`sign-on` launches a seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
+`sign-on` launches a Claude Code seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
+
+### Launching Codex
+
+With the herdr backend, choose Codex for one seat at a time. The default is still Claude Code.
+
+```sh
+sign-on --agent codex --as independent --cwd "$HOME/src/skiff" "Summarise the build instructions"
+```
+
+Omit the prompt for an idle seat. The host supplies `codex` on the path or sets `SIGN_ON_CODEX` (the Nix argument `codexCommand`) to one executable. Use a wrapper for extra flags. Codex applies its own folder and hook trust. If it asks for a decision, `sign-on` leaves the berth open for a person and exits with a diagnostic. Automatic resume, the plugin and the herdr app still require Claude Code.
+
+### Seat permissions and resources
 
 Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` or `heavy-job` command the same way, because each runs whatever command it is given.
 
