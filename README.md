@@ -26,7 +26,7 @@ boatyard is one developer's daily setup, published as it is. It runs Claude Code
 ## What a host needs
 
 - **herdr**, with the agents running inside it.
-- **Claude Code** for the plugin, or **Codex** for a standalone Codex seat.
+- **Claude Code** for the plugin, or **Codex** for a standalone seat or a supervised worker handoff.
 - **A beads tracker** for each project an effort touches, and the `bd` client.
 - **[commy](https://github.com/CodeForBreakfast/commy)**, which carries the messages between the steward and its workers. It needs a Zulip realm.
 - **[beady-eye](https://github.com/CodeForBreakfast/beady-eye)**, which wakes an agent when a bead it waits on changes, and whose `bdi` reads readiness across trackers.
@@ -49,6 +49,14 @@ Without Nix, put the scripts in `bin/` on your path.
 Install the packages even though the plugin carries the same scripts. A service manager does not see the plugin's `bin/`, so anything started outside Claude Code needs them on the path.
 
 Under the herdr app, a berth's status text shows only through the flake's `berth-pane` mod. Put the package's folder at `~/.config/herdr-app/mods/berth-pane`, and name `berth-pane` as the pane header in a layout of your own: `"header": { "content": { "mod": "berth-pane" } }`.
+
+### A supervised Codex handoff
+
+Build `nix build .#codex-skills`. Under `result/share/boatyard/codex`, link the two directories `boatyard-dispatch` and `boatyard-worker` into the Codex home's `skills/`. Include the contents of `worker-instructions.md` in that home's `AGENTS.md` so a compacted worker can recover. Keep the package installed. The entry points refer to its shared rules by absolute path.
+
+The host supplies `bin/bead-reviewed` on the path, herdr's Codex session reporting, separate seat identities and the commy and beady-eye tools with wake delivery to the original conversation. A person settles trust and sign-in first.
+
+In a Codex steward berth invoke `$boatyard-dispatch` with one reviewed brief and an explicit choice of Codex for its worker. Stay with the handoff through sign-off. The skill covers one dispatch. Running an effort independently and compacting a seat at rest remain Claude Code features.
 
 ### The plugin
 
