@@ -26,6 +26,7 @@ berth() {
     yard) echo fixture ;;
     open) echo "$*" >"$HOME/launch"; echo trial ;;
     agent-state) echo at-rest ;;
+    resumable) echo "$*" >>"$HOME/launch" ;;
     read) printf '───\n› Work\n───\n' ;;
     list) jq -n --arg session "$listed" '[{id:"trial",agent_session:$session}]' ;;
     send-text|send-key|name) echo "$*" >>"$HOME/events" ;;
@@ -43,7 +44,7 @@ example 'sign-on --as worker' "$dispatch" | grep -F 'sign-on --as worker --cwd p
 for runtime in codex legacy; do
   if [[ $runtime == codex ]]; then
     seat=$(example 'sign-on --agent codex' "$dispatch" | bash -eu)
-    [[ $(cat "$HOME/launch") == *'BOATYARD_SEAT_ROLE=worker BEADS_ACTOR=worker-'*' codex -c model_reasoning_effort="medium"' ]]
+    [[ $(cat "$HOME/launch") == *'BOATYARD_SEAT_ROLE=worker BEADS_ACTOR=worker-'*' codex -c model_reasoning_effort="medium"'$'\nresumable trial' ]]
     prompt="\$boatyard-worker"
     listed=thread-trial
     export CODEX_THREAD_ID="$listed"
