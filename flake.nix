@@ -86,6 +86,17 @@
           touch $out
         '';
 
+        workerHandoffTest = pkgs.runCommand "worker-handoff-test"
+          {
+            nativeBuildInputs = [
+              beads.packages.${system}.bd pkgs.bash pkgs.git pkgs.gnused pkgs.jq
+              (componentOutputs "packages").sign-on
+            ];
+          } ''
+          bash ${./tests/worker-handoff} ${./skills}
+          touch $out
+        '';
+
         musterGoAheadTest = pkgs.runCommand "muster-go-ahead-test"
           { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq ]; } ''
           bash ${./tests/muster-go-ahead} ${./skills/muster/SKILL.md}
@@ -433,6 +444,7 @@ and a second line"
           check-before-push-test = checkBeforePushTest;
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
+          worker-handoff-test = workerHandoffTest;
           muster-go-ahead-test = musterGoAheadTest;
           muster-claim-test = musterClaimTest;
           bead-reviewed-test = beadReviewedTest;

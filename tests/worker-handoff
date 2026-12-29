@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Run the skill examples in a scratch tracker with a recording berth. The
+# brief is an invented topic record. Neither worker contacts a messaging service.
+set -euo pipefail
+skills=$1
+dispatch=$skills/steward/starting-a-worker.md
+worker=$skills/worker/SKILL.md
+work=$(mktemp -d)
+cd "$work"
+export HOME="$work/home" BEADS_DIR="$work/.beads" BD_NON_INTERACTIVE=1
+mkdir "$HOME"
+bd init --prefix t --skip-agents --non-interactive >init.log 2>&1 || { cat init.log; exit 1; }
+git init -q -b main project
+git -C project -c user.name=fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
+git -C project update-ref refs/remotes/origin/main HEAD
+
+# Extract a single fenced command block, substituting only invented values.
+example() {
+  sed -n "/^   $1/,/^   \`\`\`/p" "$2" |
+    sed -e '/^   ```/d' -e "s/<bead>/$bead/g; s/<id>/trial/g; s/<project-checkout>/project/g" \
+        -e "s|<channel>/<topic>|$topic|g; s|<project>/<effort>-$bead|$topic|g"
+}
+
+berth() {
+  case "$1" in
+    yard) echo fixture ;;
+    open) echo "$*" >"$HOME/launch"; echo trial ;;
+    agent-state) echo at-rest ;;
+    resumable) echo "$*" >>"$HOME/launch" ;;
+    read) printf '───\n› Work\n───\n' ;;
+    list) jq -n --arg session "$listed" '[{id:"trial",agent_session:$session}]' ;;
+    send-text|send-key|name) echo "$*" >>"$HOME/events" ;;
+    *) exit 2 ;;
+  esac
+}
+export -f berth
+export BERTH_BACKEND=herdr SIGN_ON_MIN_MEMORY=0 SIGN_ON_START_TIMEOUT=2
+export BERTH_ID=trial BEADS_ACTOR=worker-trial
+bead=$(bd create --silent --title "Paint the hull")
+topic=forge/paint-$bead
+
+# The default launch stays on the legacy path. Only record its arguments.
+example 'sign-on --as worker' "$dispatch" | grep -F 'sign-on --as worker --cwd project' >/dev/null
+for runtime in codex legacy; do
+  if [[ $runtime == codex ]]; then
+    seat=$(example 'sign-on --agent codex' "$dispatch" | bash -eu)
+    [[ $(cat "$HOME/launch") == *'BOATYARD_SEAT_ROLE=worker BEADS_ACTOR=worker-'*' codex -c model_reasoning_effort="medium"'$'\nresumable trial' ]]
+    prompt="\$boatyard-worker"
+    listed=thread-trial
+    export CODEX_THREAD_ID="$listed"
+    example 'session=' "$worker" >check
+    if listed=wrong bash -eu check; then exit 1; fi
+    export listed
+    bash -eu check
+    session=$CODEX_THREAD_ID
+  else
+    seat=trial
+    prompt=/boatyard:worker
+    CLAUDE_CODE_SESSION_ID=legacy-trial
+    session=$CLAUDE_CODE_SESSION_ID
+  fi
+  echo "Seat $seat Bead $bead Report in $topic" >"$HOME/events"
+  example "berth send-text .*$(basename "$prompt")" "$dispatch" | bash -eu
+  export session
+  example 'bd update <bead> --claim' "$worker" | bash -eu
+  [[ $(cat "$HOME/events") == "Seat trial Bead $bead Report in $topic
+send-text trial $prompt #$topic
+send-key trial Enter
+name $bead" ]]
+  bd show "$bead" --json | jq -e --arg topic "$topic" --arg session "$session" '
+    .[0] | .status=="in_progress" and .assignee=="worker-trial" and
+    .metadata.agent_session==$session and .metadata.agent_pane=="trial" and
+    .metadata.working_topic==$topic' >/dev/null
+  git -C project worktree add -q -b "$runtime" "$work/seat" origin/main
+  [[ $(git -C seat branch --show-current) == "$runtime" ]]
+  example 'bd update <bead> --unset-metadata' "$skills/worker/finishing.md" | bash -eu
+  bd show "$bead" --json | jq -e '.[0] | .status=="open" and (.assignee // "")=="" and
+    (.metadata | .agent_pane==null and .agent_session==null and .working_topic==null)' >/dev/null
+  git -C project worktree remove "$work/seat"
+done

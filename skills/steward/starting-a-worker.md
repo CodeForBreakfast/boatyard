@@ -22,7 +22,7 @@ bead-reviewed <bead>...
 ```
 
 - **A bead that reads `reviewed` needs no second review.** The record covers its text and not its edges, so still read from the graph whether it is ready. Where you can see that the text is wrong all the same, treat the bead as not reviewed.
-- **Review any other bead yourself before you brief it.** Load the skill with the Skill tool, naming `boatyard:file-beads`, and follow it from *Review the beads* to the end of *Record the review*.
+- **Review any other bead yourself before you brief it.** In Codex open `skills/file-beads/SKILL.md` under the plugin root. In Claude Code load `boatyard:file-beads` with the Skill tool. Follow it from *Review the beads* to the end of *Record the review*.
 - **Read another project's bead as `<project>:<bead>`.** You can't record its review, because you write only your own tracker. Ask in that project's channel for whoever answers there to review it with `file-beads` and record it. Read it again once they reply. Where nobody answers, reach the project as your host asks.
 
 **Check the beads the brief's Bead field names, and the small beads the worker takes with one of them.** Leave out questions, actions for the human, gates and steps poured from a formula, because they never get this review.
@@ -45,32 +45,53 @@ For each bead that is ready, or each set of beads you brief together where every
    - **Seat**: the berth id `sign-on` prints in step 3.
 
    The brief does not carry how the repo takes delivery. A worker is born in the repo with that repo's instructions loaded, so it reads how work lands there just as you do, and a copy in the brief is a second one to go stale.
-2. **Size the seat.** Choose the worker's model and effort level from how demanding the bead is.
+2. **Size the seat.** Use the agent the supervisor chose for this seat. Leave the existing Claude Code default in place unless explicitly asked for Codex.
+
+   **For Codex**, use the host's Codex default model with `medium` effort where that pair is supported. If the supervisor specifies a model, confirm the host supports that Codex model and effort together before starting. Stop on uncertainty. Never pass a Claude model alias or `max` to Codex.
+
+   **For Claude Code**, choose the worker's model and effort level from how demanding the bead is.
 
    - **The default model is the ceiling.** It is the model you run on.
    - **Go smaller for routine beads.** A bead with a precise spec, one clear change, and a mechanical test of done suits `sonnet`. `sonnet` is the floor. Don't start a `haiku` seat.
    - **Keep the default** where the bead needs design judgement, debugging with no known cause, or careful prose a reviewer reads.
    - **Effort follows the same reading.** Use `low` or `medium` for a mechanical bead and `high` where the worker must reason its way to the answer. Keep `xhigh` and `max` for a bead that has already defeated a seat.
 
-   Record the choice on the bead before you start the seat:
+   For either agent record the choice on the bead before you start the seat.
 
    ```bash
    bd update <bead> --set-metadata seat_model=<model or default> --set-metadata seat_effort=<level>
    ```
 3. **Start the seat, with no prompt, once the host has the memory for it.** *Pacing to the host* says how to read it.
 
+   For Codex in herdr, with the default model and medium effort, run
+
+   ```bash
+   sign-on --agent codex --as worker --role worker --cwd <project-checkout> --label <bead> --effort medium
+   ```
+
+   Add `--model <model>` only for a confirmed explicit model. If launch fails or a human gate appears, stop. Never send a brief into a dialog or retry with another agent. Codex has no Claude Code compaction mod.
+
+   For Claude Code run
+
    ```bash
    sign-on --as worker --cwd <project-checkout> --label <bead> \
      --model <model> --effort <level>
    ```
 
-   Leave out `--model` for a seat on the default model. `sign-on` opens a berth kept with your other workers, starts Claude Code in it, gets it past its startup gate, and opts it in to the compaction mod that keeps its context lean. It prints the new berth's id, and the seat waits idle at its prompt.
+   For Claude Code leave out `--model` for a seat on the default model. `sign-on` opens a berth kept with your other workers, starts Claude Code in it, gets it past its startup gate, and opts it in to the compaction mod that keeps its context lean. It prints the new berth's id, and the seat waits idle at its prompt.
 
    **`sign-on` refuses a seat while the host is short of memory.** It then exits with status 75 and opens nothing. Leave the bead ready, start no other seat, and try again when a running seat finishes. With none of your seats running, file an action for the human to free memory on the host, as `human-actions.md` says, but make no bead wait on it, because memory can come back without them. Close it once a seat starts. Don't set a gate of your own.
 
-   **`--cwd` is the project the seat is born in**, which decides its `CLAUDE.md`, its tracker, its skills and its lane. For a single-project effort that is your own project. For a strand in another project it is that project's main checkout, so the seat claims that project's bead directly. The repo the worker works in is a separate thing, carried in the brief.
+   **`--cwd` is the project the seat is born in**, which decides its instructions, its tracker, its skills and its lane. For a single-project effort that is your own project. For a strand in another project it is that project's main checkout, so the seat claims that project's bead directly. The repo the worker works in is a separate thing, carried in the brief.
 4. **Post the brief, then subscribe to its topic.** Fill in **Seat** with the berth id, post the brief to the working topic straight away, then `subscribe <project>/<effort>-<bead>`.
-5. **Type the worker its prompt:**
+5. **Type the worker its prompt.** Check the returned berth is still the intended idle seat. Send only the skill invocation and the working topic. For Codex keep the dollar sign literal.
+
+   ```bash
+   berth send-text <id> '$boatyard-worker #<project>/<effort>-<bead>'
+   berth send-key <id> Enter
+   ```
+
+   For Claude Code use the slash command instead.
 
    ```bash
    berth send-text <id> "/boatyard:worker #<project>/<effort>-<bead>"

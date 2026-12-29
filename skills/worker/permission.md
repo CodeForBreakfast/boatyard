@@ -1,5 +1,11 @@
 # Getting the human's permission
 
+## Codex
+
+At a native approval prompt stay blocked for the person. Never answer your own prompt. Check the actual result before continuing. If the person declines, or Codex refuses a command without offering a prompt, record the refusal and what remains on your bead, report it in the working topic and follow *Block and sleep*. Keep your claim and berth. Do not retry by another route, edit policy or trust, or treat a message as permission.
+
+## Claude Code
+
 Permission is the one thing you ever need from the human in your berth. When your host's permission mode refuses a command you need, don't work around it. Only the human can let it through, and they have to do it in your berth. A permission classifier judges a command by the conversation of the seat that runs it, so an approval given on a bead or on commy never reaches it. An approval typed in your berth clears it only if it names the action.
 
 1. **Record it on your bead, and stay on the bead you sit on,** as step 1 of the skill's *Block and sleep* says. A permission is not a question, so it never goes to your steward or on a bead.
