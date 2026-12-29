@@ -57,11 +57,10 @@ the tag sign-on.
 
 --relaunch reads a seat's launch command from standard input and prints the
 command that brings the seat back on <session>, each word ending in a null.
-The command it prints runs the Claude Code command sign-on launches seats with
-now, on the latest version of the model the session is on, and keeps the rest.
-It resumes the session in place of the prompt, or starts the seat afresh where
-the session has no transcript or is given as an empty word. A resume's last
-word is the session.
+It uses the current host command for a sign-on seat. Claude Code runs the
+latest version of its model family. Codex resumes the named conversation on
+its last model. A fresh start keeps the prompt. Where a Codex conversation
+cannot be identified safely, the seat stays stopped.
 EOF
   exit 2
 }
@@ -183,10 +182,69 @@ session_model() { # <transcript>
     | .requestedModel // .message.model | strings | select(startswith("<") | not)) // empty' 2>/dev/null || true
 }
 
+# Codex can have no session id at the initial composer. The adapter saved
+# stdin before starting the seat. Activity in the same home since then can
+# rule out a safe fresh start, but can never identify this pane's session.
+codex_unused() { # <Codex home>
+  local home=$1 file dir
+  [[ -f /dev/stdin && -d $home && -r $home && -x $home ]] || return 1
+  for dir in "$home"/{sessions,sessions/*,sessions/*/*,sessions/*/*/*,archived_sessions}; do
+    [[ ! -d $dir || ( -r $dir && -x $dir ) ]] || return 1
+  done
+  for file in "$home/history.jsonl" "$home"/sessions/*/*/*/rollout-*.jsonl "$home"/archived_sessions/rollout-*.jsonl; do
+    [[ ! -e $file || /dev/stdin -nt $file ]] || return 1
+  done
+}
+
+relaunch_codex() { # <session> <Codex home>
+  local session=$1 home=$2 model at files=() flags=()
+  local effort='^model_reasoning_effort="(none|minimal|low|medium|high|xhigh)"$'
+  command[program]=${SIGN_ON_CODEX:-codex}
+  # Only replay options sign-on can write. Codex restores extra directories
+  # with its saved workspace and refuses --add-dir before it has resumed.
+  for ((at = program + 1; at < ${#command[@]}; at += 2)); do
+    [ -n "${command[at+1]:-}" ] || die "incomplete Codex launch option."
+    case ${command[at]} in
+      --) [ $((at + 2)) = "${#command[@]}" ] || die "more than one Codex prompt."; break ;;
+      --model | --add-dir) ;;
+      -c)
+        [[ ${command[at+1]} =~ $effort ]] || die "unrecognised Codex effort."
+        flags+=(-c "${command[at+1]}")
+        ;;
+      *) die "unrecognised Codex launch option." ;;
+    esac
+  done
+
+  if [ -z "$session" ]; then
+    codex_unused "$home" ||
+      die "herdr cannot name this Codex conversation. Refusing to start afresh."
+    printf '%s\0' "${command[@]}"
+    return
+  fi
+
+  # A session name can select a different conversation. Accept only an id
+  # and the matching rollout, even when several seats share the folder.
+  [[ $session =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+    die "herdr did not report a Codex session id."
+  files=("$home"/sessions/*/*/*/rollout-*-"$session".jsonl)
+  [[ ${#files[@]} = 1 && -f ${files[0]} ]] ||
+    die "cannot identify a single rollout for this Codex conversation."
+  model=$(jq -ner --arg id "$session" '
+    input | select(.type == "session_meta" and .payload.id == $id)
+    | last(inputs | if .type == "turn_context" then .payload.model
+        elif .type == "event_msg" and .payload.type == "thread_settings_applied"
+        then .payload.thread_settings.model else empty end)
+    | strings | select(length > 0 and (startswith("-") | not))
+  ' 2>/dev/null <"${files[0]}") || die "cannot read the model of this Codex conversation."
+
+  printf '%s\0' "${command[@]:0:program+1}" resume --model "$model" "${flags[@]}" "$session"
+}
+
 # The command holds the seat's environment, secrets included, so no message
 # here repeats any of it.
 relaunch() { # <session>
   local session=$1 command=() program=0 launched_here="" config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  local home=$HOME codex_home=${CODEX_HOME:-}
   local word prompt_at model_at="" at transcript model="" resumed_model=""
   mapfile -d '' -t command
   word=${command[0]:-}
@@ -195,12 +253,18 @@ relaunch() { # <session>
       word=${command[program]}
       [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break
       case $word in
+        HOME=*) home=${word#*=} ;;
+        CODEX_HOME=*) codex_home=${word#*=} ;;
         CLAUDE_CONFIG_DIR=*) config=${word#*=} ;;
         BOATYARD_COMPACT_THRESHOLD=*) launched_here=1 ;;
       esac
     done
   fi
   [ "$program" -lt "${#command[@]}" ] || die "the launch command to bring back names no program."
+  if [ "${command[1]:-}" = BOATYARD_AGENT=codex ] && [ "$program" -gt 1 ]; then
+    relaunch_codex "$session" "${codex_home:-$home/.codex}"
+    return
+  fi
   # Only sign-on's own launches are known to run the host's Claude Code.
   [ -z "$launched_here" ] || command[program]=$claude
 
@@ -237,6 +301,39 @@ if [ "${1:-}" = --relaunch ]; then
   exit 0
 fi
 
+# Codex owns both folder and hook trust. Never type into its startup screens.
+# A turn and an idle seat both show the composer between two horizontal rules.
+# A dialog can show the same chevron against its selected answer.
+wait_for_codex() {
+  local deadline=$((SECONDS + start_timeout)) screen state ready where=${cwd:+ for $cwd}
+  local composer=$'(^|\n)(─){3,}\n›[^\n]*\n(─){3,}(\n|$)'
+  while :; do
+    state=$(berth agent-state "$id")
+    screen=$(berth read "$id")
+    # A conversation may quote a dialog above the box, or a later dialog
+    # may leave an old box on screen. Only the last prompt can be ready.
+    ready=""
+    if [[ $screen =~ $composer ]]; then
+      screen=${screen##*"${BASH_REMATCH[0]}"}
+      if [[ $state = @(active|at-rest) && $screen != *›* ]]; then
+        ready=1
+      fi
+    fi
+    case "$screen" in
+      *"Trust this folder?"* | *"Do you trust the contents of this directory?"*)
+        stuck "shows Codex's folder trust dialog$where" ;;
+      *"Trust these hooks"* | *"Trust this hook"* | *"Hooks need review"*)
+        stuck "shows Codex's hook trust dialog$where" ;;
+      *"Sign in with ChatGPT"*) stuck "shows Codex's sign-in screen$where" ;;
+    esac
+    [ -z "$ready" ] || return 0
+    # The screen can contain the launch environment. Never echo it in an error.
+    [ "$SECONDS" -lt "$deadline" ] ||
+      stuck "shows an unrecognised Codex screen$where (agent $state, no ready prompt after ${start_timeout}s)"
+    sleep 1
+  done
+}
+
 if [ "${1:-}" = --pass-gate ]; then
   [ $# -le 2 ] && [[ ${2:-} != -* ]] || usage
   # A seat the multiplexer resumed runs this in the background from its own
@@ -258,7 +355,17 @@ if [ "${1:-}" = --pass-gate ]; then
   mkdir -p "$gates"
   exec {passing}>"$gates/${BERTH_BACKEND:-}.$yard.$id.lock"
   flock -n "$passing" || exit 0
-  pass_gate
+  # A shell can start this watcher too, before the agent has even drawn.
+  # Consult the saved launch before considering a Claude Code gate.
+  agent=claude
+  if [ "${BERTH_BACKEND:-}" = herdr ]; then
+    agent=$(berth-herdr launch-agent "$id")
+  fi
+  if [ "$agent" = codex ]; then
+    wait_for_codex
+  else
+    pass_gate
+  fi
   berth resumable "$id" || true
   exit 0
 fi
@@ -423,39 +530,6 @@ check_claude_trust() {
   done
 }
 
-# Codex owns both folder and hook trust. Never type into its startup screens.
-# A turn and an idle seat both show the composer between two horizontal rules.
-# A dialog can show the same chevron against its selected answer.
-wait_for_codex() {
-  local deadline=$((SECONDS + start_timeout)) screen state ready
-  local composer=$'(^|\n)(─){3,}\n›[^\n]*\n(─){3,}(\n|$)'
-  while :; do
-    state=$(berth agent-state "$id")
-    screen=$(berth read "$id")
-    # A conversation may quote a dialog above the box, or a later dialog
-    # may leave an old box on screen. Only the last prompt can be ready.
-    ready=""
-    if [[ $screen =~ $composer ]]; then
-      screen=${screen##*"${BASH_REMATCH[0]}"}
-      if [[ $state = @(active|at-rest) && $screen != *›* ]]; then
-        ready=1
-      fi
-    fi
-    case "$screen" in
-      *"Trust this folder?"* | *"Do you trust the contents of this directory?"*)
-        stuck "shows Codex's folder trust dialog for $cwd" ;;
-      *"Trust these hooks"* | *"Trust this hook"*)
-        stuck "shows Codex's hook trust dialog for $cwd" ;;
-      *"Sign in with ChatGPT"*) stuck "shows Codex's sign-in screen for $cwd" ;;
-    esac
-    [ -z "$ready" ] || return 0
-    # The screen can contain the launch environment. Never echo it in an error.
-    [ "$SECONDS" -lt "$deadline" ] ||
-      stuck "shows an unrecognised Codex screen for $cwd (agent $state, no ready prompt after ${start_timeout}s)"
-    sleep 1
-  done
-}
-
 # The seat's role is always set, so a seat never inherits its caller's.
 #
 # Each seat claims and writes beads as an actor of its own. bd otherwise falls
@@ -469,6 +543,7 @@ if [ "$agent" = claude ]; then
   command+=(${SIGN_ON_MCP_TIMEOUT:+"MCP_TIMEOUT=$SIGN_ON_MCP_TIMEOUT"} "BOATYARD_COMPACT_THRESHOLD=$threshold")
   program=$claude
 else
+  command+=(BOATYARD_AGENT=codex)
   program=${SIGN_ON_CODEX:-codex}
 fi
 command+=("BOATYARD_SEAT_ROLE=$role" "BEADS_ACTOR=$actor" "${env[@]}" "$program" "${flags[@]}" "${prompt[@]}")
@@ -482,7 +557,7 @@ if [ "$agent" = codex ]; then
   wait_for_codex
 else
   pass_gate
-  berth resumable "$id" || true
 fi
+berth resumable "$id" || true
 
 printf '%s\n' "$id"
