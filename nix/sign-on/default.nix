@@ -20,6 +20,17 @@ in
     sign-on-herdr-app = signOnSuite "sign-on-herdr-app" ../../tests/with-herdr-app-yard
       [ pkgs.flock pkgs.herdr-core ];
 
+    sign-on-codex = pkgs.runCommand "sign-on-codex"
+      {
+        nativeBuildInputs = [
+          sign-on berth pkgs.bash pkgs.coreutils pkgs.git pkgs.jq pkgs.herdr pkgs.codex pkgs.python3
+        ];
+      } ''
+      export SIGN_ON_MIN_MEMORY=0 SIGN_ON_START_TIMEOUT=6
+      bash ${../../tests/with-herdr-yard} timeout 120 python3 -u ${../../tests/sign-on-codex.py}
+      touch $out
+    '';
+
     sign-on-shellcheck = pkgs.runCommand "sign-on-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
       shellcheck ${../../bin/sign-on} ${../../tests/sign-on}

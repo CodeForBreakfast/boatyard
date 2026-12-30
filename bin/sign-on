@@ -302,18 +302,19 @@ if [ "${1:-}" = --relaunch ]; then
 fi
 
 # Codex owns both folder and hook trust. Never type into its startup screens.
-# A turn and an idle seat both show the composer between two horizontal rules.
-# A dialog can show the same chevron against its selected answer.
+# With a background fill, herdr reads the edges as blank rows. The footer
+# distinguishes that box from a previous message or a selected answer.
 wait_for_codex() {
   local deadline=$((SECONDS + start_timeout)) screen state ready where=${cwd:+ for $cwd}
-  local composer=$'(^|\n)(─){3,}\n›[^\n]*\n(─){3,}(\n|$)'
+  local filled=$'(^|\n)\n› [^\n]+\n\n(  [^\n]*\n)?  [^\n]*[?] for shortcuts[^\n]*$'
+  local ruled=$'(^|\n)(─){3,}\n›[^\n]*\n(─){3,}(\n|$)'
   while :; do
     state=$(berth agent-state "$id")
     screen=$(berth read "$id")
     # A conversation may quote a dialog above the box, or a later dialog
     # may leave an old box on screen. Only the last prompt can be ready.
     ready=""
-    if [[ $screen =~ $composer ]]; then
+    if [[ $screen =~ $filled || $screen =~ $ruled ]]; then
       screen=${screen##*"${BASH_REMATCH[0]}"}
       if [[ $state = @(active|at-rest) && $screen != *›* ]]; then
         ready=1
