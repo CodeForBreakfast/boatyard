@@ -31,9 +31,27 @@ in
       touch $out
     '';
 
+    sign-on-codex-app = pkgs.runCommand "sign-on-codex-app"
+      {
+        nativeBuildInputs = [
+          sign-on berth pkgs.bash pkgs.coreutils pkgs.git pkgs.jq pkgs.flock
+          pkgs.herdr-core pkgs.codex pkgs.python3
+        ];
+      } ''
+      export SIGN_ON_MIN_MEMORY=0 SIGN_ON_START_TIMEOUT=10 BERTH_TEST_YARD=harbour
+      bash ${../../tests/with-herdr-app-yard} timeout 120 python3 -u ${../../tests/sign-on-codex-app.py}
+      touch $out
+    '';
+
+    sign-on-caller = pkgs.runCommand "sign-on-caller"
+      { nativeBuildInputs = [ sign-on berth pkgs.bash pkgs.coreutils pkgs.git ]; } ''
+      bash ${../../tests/sign-on-caller}
+      touch $out
+    '';
+
     sign-on-shellcheck = pkgs.runCommand "sign-on-shellcheck"
       { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-      shellcheck ${../../bin/sign-on} ${../../tests/sign-on}
+      shellcheck ${../../bin/sign-on} ${../../tests/sign-on} ${../../tests/sign-on-caller}
       touch $out
     '';
   };
