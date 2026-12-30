@@ -328,7 +328,7 @@ wait_for_codex() {
       *"Sign in with ChatGPT"*) stuck "shows Codex's sign-in screen$where" ;;
     esac
     if [ -n "$ready" ]; then
-      if [ "${BERTH_BACKEND:-}" != herdr-app ] || berth-herdr-app codex-ready "$id"; then
+      if [ "${BERTH_BACKEND:-}" != herdr-app ] || berth-herdr-app codex-ready "$id" "${1:-active}"; then
         return 0
       fi
       [ "$SECONDS" -lt "$deadline" ] ||
@@ -568,7 +568,12 @@ stuck() {
 }
 
 if [ "$agent" = codex ]; then
-  wait_for_codex
+  # An idle seat may have no SessionStart until its caller sends the first turn.
+  if [ ${#prompt[@]} -eq 0 ]; then
+    wait_for_codex idle
+  else
+    wait_for_codex active
+  fi
 else
   pass_gate
 fi

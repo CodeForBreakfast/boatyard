@@ -107,7 +107,7 @@ sign-on --agent codex --as independent --cwd "$HOME/src/skiff" "Summarise the bu
 
 Omit the prompt for an idle seat. The host supplies `codex` on the path or sets `SIGN_ON_CODEX` (the Nix argument `codexCommand`) to one executable. Use a wrapper for extra flags. Codex applies its own folder and hook trust. If it asks for a decision, `sign-on` leaves the berth open for a person and exits with a diagnostic. The plugin and automatic resume in the app still require Claude Code.
 
-In the herdr app, run the command from an app terminal. The host must supply a [Codex session hook](docs/design.md#the-herdr-app-adapter). The launcher passes `--no-daemon` and waits for the hook to identify the foreground Codex process. Use `berth list --all` to include ordinary app terminals.
+In the herdr app, run the command from an app terminal. The host must supply a [Codex session hook](docs/design.md#the-herdr-app-adapter). The launcher passes `--no-daemon`. A launch with a prompt waits for the hook to identify the conversation. An idle seat can return its berth id before the first turn. Check the session after that turn starts. Use `berth list --all` to include ordinary app terminals.
 
 ### Seat permissions and resources
 

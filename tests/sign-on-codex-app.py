@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from queue import Queue
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,7 +46,7 @@ def check_session(address, thread, *scope):
     assert rows[0]["agent_state"] == "active"
 
 
-def report(address, prompt, *scope):
+def report(address, prompt, *scope, idle=False, leader=None):
     # The host owns SessionStart. Supply its two labels from the actual turn
     # and foreground client in this yard, without installing a trusted hook.
     messages, thread = turns.get(timeout=15)
@@ -54,33 +55,70 @@ def report(address, prompt, *scope):
     deadline = time.monotonic() + 6
     while True:
         terminal = hc("get", address)
-        if (terminal.get("status") or {}).get("state") == "working":
+        if ((terminal.get("status") or {}).get("state") == "working"
+                and (not leader or (terminal.get("foreground") or {}).get("name") == leader)):
             break
-        assert time.monotonic() < deadline, address
+        assert time.monotonic() < deadline, (address, leader, terminal.get("status"))
         time.sleep(0.1)
     assert Path(terminal["cwd"]) == project
     if Path("/proc/self").exists():
         root = terminal["pid"]
         pid = Path(f"/proc/{root}/stat").read_text().split()[7]
-        assert prompt.encode() in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        if leader:
+            fg = terminal["foreground"]
+            assert fg["name"] == leader and str(fg["pid"]) == pid, fg
+            ui = (Path.home() / address).read_text()
+            assert Path(f"/proc/{ui}/comm").read_text().strip() == "codex"
+            assert Path(f"/proc/{ui}/stat").read_text().split()[4] == str(fg["pid"])
+        else:
+            ui = pid
+        if not idle:
+            assert prompt.encode() in Path(f"/proc/{ui}/cmdline").read_bytes().split(b"\0")
     else:
         pid = str(terminal["foreground"]["pid"])
-        assert prompt in terminal["foreground"]["argv"]
+        if not idle:
+            assert prompt in terminal["foreground"]["argv"]
     check_session(address, None, *scope)
+    if leader:
+        run("hc", "label", address, f"codex.session={thread}", f"codex.pid={ui}")
+        check_session(address, None, *scope)
     run("hc", "label", address, f"codex.session={thread}", f"codex.pid={pid}")
+    if leader == "other-worker":
+        check_session(address, None, *scope)
+        print(address, "unrelated leader rejected")
+        return thread, pid
     check_session(address, thread, *scope)
     print(address, "active with matching thread", thread)
     return thread, pid
 
 
-def launch(opener, relationship, role, prompt):
+def group_launcher(name):
+    # Run the real UI as a child of a Python foreground group leader.
+    path = Path.home() / name
+    path.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+with subprocess.Popen(["codex", *sys.argv[1:]]) as ui:
+    (Path.home() / os.environ["HC_TERMINAL_ID"]).write_text(str(ui.pid))
+    sys.exit(ui.wait())
+""")
+    path.chmod(0o700)
+    return path
+
+
+def launch(opener, relationship, role, prompt, idle=False, leader=None):
     before = {row["id"] for row in listed()}
     env = dict(os.environ, HC_TERMINAL_ID=opener)
+    if leader:
+        env["SIGN_ON_CODEX"] = str(group_launcher(leader))
     if relationship == "worker":
         env["BERTH_ID"] = opener
     with subprocess.Popen(
         ["sign-on", "--agent", "codex", "--as", relationship, "--role", role,
-         "--cwd", project, prompt], env=env, stdout=subprocess.PIPE,
+         "--cwd", project, *([] if idle else [prompt])], env=env, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
     ) as proc:
         deadline = time.monotonic() + 10
@@ -95,9 +133,21 @@ def launch(opener, relationship, role, prompt):
         address = row["id"]
         assert row["relationship"] == relationship
         assert row["parent"] == (opener if relationship == "worker" else None)
-        thread, pid = report(address, prompt)
+        if not idle:
+            thread, pid = report(address, prompt, leader=leader)
         out, err = proc.communicate(timeout=15)
+        if leader == "other-worker":
+            assert proc.returncode == 1 and not out and "no verified foreground" in err, err
+            return
         assert (proc.returncode, out, err) == (0, address + "\n", ""), (out, err)
+    if idle:
+        [current] = [r for r in listed() if r["id"] == address]
+        assert current["agent_state"] == "at-rest" and current["agent_session"] is None, current
+        assert "› Ask Codex to do anything" in run("berth", "read", address)
+        print(address, "idle before the first turn")
+        run("berth", "send-text", address, prompt)
+        run("berth", "send-key", address, "Enter")
+        thread, pid = report(address, prompt, idle=True, leader=leader)
     entries = hc("get", address)["argv"]
     assert f"BOATYARD_SEAT_ROLE={role}" in entries
     [actor] = [entry for entry in entries if entry.startswith("BEADS_ACTOR=")]
@@ -153,10 +203,15 @@ wire_api = "responses"
                    "--", "codex", "--no-daemon", another)["address"]
     neighbour_thread, neighbour_pid = report(neighbour, another, "--all")
     check_session(caller, first, "--all")
-    seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars")
-    worker, third, _, child = launch(seat, "worker", "worker", "Find the moon")
-    expected = {first, neighbour_thread, second, third}
-    assert actor != child and len(expected) == 4
+    direct, direct_thread, _, direct_actor = launch(caller, "independent", "steward", "Find Mars")
+    _, direct_child, _, worker_actor = launch(direct, "worker", "worker", "Find Venus")
+    assert direct_actor != worker_actor
+    listener = "codex-worker" if Path("/proc/self").exists() else None
+    seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars",
+                                        leader=listener)
+    worker, third, _, child = launch(seat, "worker", "worker", "Find the moon", idle=True, leader=listener)
+    expected = {first, neighbour_thread, direct_thread, direct_child, second, third}
+    assert actor != child and len(expected) == 6
     sessions = set()
     for rollout in (home / "sessions").rglob("*.jsonl"):
         with rollout.open() as stream:
@@ -174,3 +229,5 @@ wire_api = "responses"
         check_session(caller, None, "--all")
         check_session(seat, second)
     print("missing, invalid and stale labels rejected")
+    if listener:
+        launch(seat, "worker", "worker", "Find a comet", leader="other-worker")
