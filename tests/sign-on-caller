@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Only inspect the caller. A non-directory stops sign-on before it can open a terminal.
+set -euo pipefail
+
+unset BERTH_BACKEND BERTH_ID BERTH_YARD HC_TERMINAL_ID HC_SESSION HERDR_PANE_ID
+export SIGN_ON_MIN_MEMORY=0
+failures=0
+
+check() {
+  local want=$1 got code=0
+  shift
+  got=$("$@" 2>&1) || code=$?
+  if [[ "$code ${got##*$'\n'}" != "$want" ]]; then
+    printf 'FAIL: %s expected %s, got %s %s\n' "$*" "$want" "$code" "$got" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+wrong_yard="1 berth (herdr-app): the caller's herdr app terminal is in the yard harbour, not in dock, so there is no berth to act on."
+wrong_terminal="1 berth (herdr-app): the caller's terminal t7 does not match berth t8."
+caller=(env HC_TERMINAL_ID=t7 HC_SESSION=harbour)
+check "0 harbour" "${caller[@]}" berth yard
+check "0 t7" "${caller[@]}" berth id
+check "0 t7" "${caller[@]}" BERTH_ID=t7 berth id
+check "$wrong_yard" \
+  "${caller[@]}" BERTH_ID=t7 BERTH_YARD=dock berth id
+check "$wrong_terminal" \
+  "${caller[@]}" BERTH_ID=t8 berth id
+
+launch=(sign-on --agent codex --cwd /dev/null)
+check "$wrong_terminal" \
+  "${caller[@]}" BERTH_ID=t8 "${launch[@]}" --as worker
+check "$wrong_yard" \
+  "${caller[@]}" BERTH_YARD=dock "${launch[@]}" --as independent
+check "1 sign-on: cannot enter /dev/null." "${caller[@]}" "${launch[@]}" --as independent --role steward
+check "1 sign-on: cannot enter /dev/null." "${caller[@]}" BERTH_ID=t7 "${launch[@]}" --as worker
+check "1 sign-on: a Codex seat needs the herdr backend or a herdr app terminal." \
+  env BERTH_BACKEND=herdr-app "${launch[@]}" --as worker
+check "1 sign-on: cannot enter /dev/null." env HERDR_PANE_ID=w3:p2 "${launch[@]}" --as worker
+check "1 sign-on: Codex has no equivalent for --settings." "${caller[@]}" "${launch[@]}" --as worker --settings unused
+exit "$failures"

@@ -4,7 +4,7 @@ boatyard runs Claude Code and Codex agents through one backlog. Each agent works
 
 The Claude Code plugin also compacts a session when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
 
-boatyard is one developer's daily setup, published as it is. It runs Claude Code in [herdr](https://github.com/herdrdev/herdr) or the herdr app. The launcher can also start Codex in herdr. It has no other users yet, so expect rough edges.
+boatyard is one developer's daily setup, published as it is. It runs Claude Code in [herdr](https://github.com/herdrdev/herdr) or the herdr app. The launcher can also start Codex in either frontend. It has no other users yet, so expect rough edges.
 
 ## What is in it
 
@@ -103,13 +103,15 @@ Compaction is off unless a session opts in. `sign-on` opts in every Claude Code 
 
 ### Launching Codex
 
-With the herdr backend, choose Codex for one seat at a time. The default is still Claude Code.
+Choose Codex for one seat at a time. The default is still Claude Code.
 
 ```sh
 sign-on --agent codex --as independent --cwd "$HOME/src/skiff" "Summarise the build instructions"
 ```
 
-Omit the prompt for an idle seat. The host supplies `codex` on the path or sets `SIGN_ON_CODEX` (the Nix argument `codexCommand`) to one executable. Use a wrapper for extra flags. Codex applies its own folder and hook trust. If it asks for a decision, `sign-on` leaves the berth open for a person and exits with a diagnostic. Automatic resume, the plugin and the herdr app still require Claude Code.
+Omit the prompt for an idle seat. The host supplies `codex` on the path or sets `SIGN_ON_CODEX` (the Nix argument `codexCommand`) to one executable. Use a wrapper for extra flags. Codex applies its own folder and hook trust. If it asks for a decision, `sign-on` leaves the berth open for a person and exits with a diagnostic. The plugin and automatic resume in the app still require Claude Code.
+
+In the herdr app, run the command from an app terminal. The host must supply a [Codex session hook](docs/design.md#the-herdr-app-adapter). The launcher passes `--no-daemon`. A launch with a prompt waits for the hook to identify the conversation. An idle seat can return its berth id before the first turn. Check the session after that turn starts. Use `berth list --all` to include ordinary app terminals.
 
 ### Seat permissions and resources
 

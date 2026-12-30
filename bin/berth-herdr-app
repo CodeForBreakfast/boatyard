@@ -205,7 +205,10 @@ berth_command() {
   berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION OSC7577_TOKEN
     export BERTH_BACKEND=herdr-app BERTH_YARD=$1 BERTH_ID=$HC_TERMINAL_ID
     [ -z "$2" ] || export HERDR_APP_HOME=$2
-    shift 2; "$@"; exec "${SHELL:-sh}"' berth "$yard" "$window_home")
+    shift 2
+    # hc reports the foreground process group leader. Give Codex its own group.
+    if [[ $1 = env && ${2:-} = BOATYARD_AGENT=codex ]]; then set -m; fi
+    "$@"; exec "${SHELL:-sh}"' berth "$yard" "$window_home")
 }
 
 state_dir() {
@@ -233,6 +236,18 @@ keep_command() { # <id> <command>...
   file=$(kept_command "$(existing_terminal "$1" "its command cannot be kept")")
   shift
   (umask 077 && mkdir -p "${file%/*}" && printf '%s\0' "$@" >"$file")
+}
+
+launch_agent() { # <id>
+  local file program marker
+  file=$(kept_command "$(existing_terminal "$1" "its command cannot be read")")
+  if [ -f "$file" ] && {
+    IFS= read -r -d '' program && IFS= read -r -d '' marker
+  } <"$file" && [[ $program = env && $marker = BOATYARD_AGENT=codex ]]; then
+    echo codex
+  else
+    echo claude
+  fi
 }
 
 # herdr-core restarts a kept terminal with its shell as the program, in place
@@ -982,13 +997,81 @@ read_screen() {
   on_berth "$id" "it cannot be read" hc_call read "$id" --lines 0 | jq -r .text
 }
 
+foreground_member() { # <pid> <name> <terminal session> <foreground group>
+  local name state group sid tty foreground
+  read -r _ name state _ group sid tty foreground _ 2>/dev/null <"/proc/$1/stat" || return 1
+  [[ $name = "($2)" && $state != Z && $sid = "$3" && $tty != 0 &&
+     $group = "$4" && $foreground = "$4" ]]
+}
+
+# Any of the listener's threads can start the UI.
+listener_has_ui() { # <terminal session> <foreground group>
+  local children file child
+  for file in /proc/"$2"/task/*/children; do
+    children=()
+    read -r -a children 2>/dev/null <"$file" || true
+    for child in "${children[@]}"; do
+      foreground_member "$child" codex "$1" "$2" && return 0
+    done
+  done
+  return 1
+}
+
+# hc can omit foreground when it cannot read a working Codex's cwd.
+codex_groups() {
+  local root leader pid
+  [ -d /proc/self ] || return 0
+  while read -r root leader; do
+    [[ $root =~ ^[1-9][0-9]*$ ]] || continue
+    read -r _ _ _ _ _ _ _ pid _ 2>/dev/null <"/proc/$root/stat" || continue
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || continue
+    if [ "$leader" = direct ]; then
+      foreground_member "$pid" codex "$root" "$pid" || continue
+    else
+      [ "$leader" = "$pid" ] || continue
+      foreground_member "$pid" codex-worker "$root" "$pid" || continue
+      listener_has_ui "$root" "$pid" || continue
+    fi
+    printf '%s:%s\n' "$root" "$pid"
+  done < <(jq -r 'arrays // [.] | .[] | select(.status.app == "codex" and (.address | test("^t[0-9]+$")))
+    | if .foreground == null then [.pid, "direct"]
+      elif .foreground.name == "codex-worker" and .labels["berth.relationship"] != null
+        and .argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
+        and (.argv[8] | IN("BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=worker"))
+      then [.pid, .foreground.pid] else empty end | @tsv' <<<"$1")
+}
+
+# shellcheck disable=SC2016 # jq binds the variables.
+codex_session='def codex_pid:
+  if .status.app != "codex" then null
+  elif .foreground.name == "codex" and .foreground.pid > 0 then .foreground.pid | tostring
+  else (.pid | tostring) as $root |
+    first($groups | split("\n")[] | split(":") | select(.[0] == $root) | .[1]) // null end;
+def codex_session:
+  .labels["codex.pid"] as $pid |
+  if (($pid // "") | test("^[1-9][0-9]*\\z")) and $pid == codex_pid
+    and ((.labels["codex.session"] // "") | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z"))
+  then .labels["codex.session"] else null end;'
+
+codex_ready() { # <id> <launch>
+  local terminal
+  terminal=$(terminal_get "$1") || return 1
+  jq -e --arg launch "$2" --arg groups "$(codex_groups "$terminal")" "$agent_state_of $codex_session"'
+    (agent_state == "active" or agent_state == "at-rest") and
+    (codex_session != null or ($launch == "idle" and .status.state == "idle"
+      and .labels["codex.pid"] == null and .labels["codex.session"] == null
+      and codex_pid != null))' <<<"$terminal" >/dev/null
+}
+
 # With all, a terminal that berth did not open is listed while it runs an
 # agent. Like herdr, the app keeps a terminal's session once its agent has
 # left, so a berth with no agent state lists none.
 list() { # <yard> <berths|all>
   yard=${1:-$yard}
   resume_seats
-  terminals | jq --arg scope "$2" "$agent_state_of"'
+  local +x all
+  all=$(terminals)
+  jq --arg scope "$2" --arg groups "$(codex_groups "$all")" "$agent_state_of $codex_session"'
     [.[] | agent_state as $agent
       | (.labels["berth.relationship"] // null) as $relationship
       | select($relationship != null or ($scope == "all" and $agent != null)) | {
@@ -998,8 +1081,10 @@ list() { # <yard> <berths|all>
       parent: (.labels["berth.parent"] // null),
       state: "open",
       agent_state: $agent,
-      agent_session: (if $agent == null then null else .labels["claude.session"] // null end)
-    }]'
+      agent_session: (if $agent == null then null
+        elif .status.app == "codex" then codex_session
+        else .labels["claude.session"] // null end)
+    }]' <<<"$all"
 }
 
 state() {
@@ -1058,9 +1143,19 @@ case "$verb" in
   serve | stop | open | layout | size | rearranged | name | status | list | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
+  launch-agent) launch_agent "$1" ;;
+  codex-ready) codex_ready "$1" "$2" ;;
   server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;
-  id) berth_id "$1" ;;
+  id)
+    if [ -n "${HC_TERMINAL_ID:-}" ]; then
+      [ -z "$1" ] || [ "$1" = "$HC_TERMINAL_ID" ] ||
+        die "the caller's terminal $HC_TERMINAL_ID does not match berth $1."
+      berth_id ""
+    else
+      berth_id "$1"
+    fi
+    ;;
   send-text) send_text "$@" ;;
   send-key) send_key "$@" ;;
   wait-text) wait_text "$@" ;;

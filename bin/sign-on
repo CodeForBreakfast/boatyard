@@ -42,7 +42,7 @@ A seat opens without focus, so the person at the screen stays where they are.
 With --focus, they land on the seat as soon as it opens, before sign-on gets
 it past its startup gate.
 
---agent defaults to claude. Codex runs in herdr, with no --settings or
+--agent defaults to claude. Codex takes neither --settings nor
 --threshold. A person answers any Codex startup dialog in the open berth.
 
 With no prompt, the seat takes no turn and waits at its prompt for a person.
@@ -327,7 +327,13 @@ wait_for_codex() {
         stuck "shows Codex's hook trust dialog$where" ;;
       *"Sign in with ChatGPT"*) stuck "shows Codex's sign-in screen$where" ;;
     esac
-    [ -z "$ready" ] || return 0
+    if [ -n "$ready" ]; then
+      if [ "${BERTH_BACKEND:-}" != herdr-app ] || berth-herdr-app codex-ready "$id" "${1:-active}"; then
+        return 0
+      fi
+      [ "$SECONDS" -lt "$deadline" ] ||
+        stuck "has no verified foreground Codex session$where after ${start_timeout}s"
+    fi
     # The screen can contain the launch environment. Never echo it in an error.
     [ "$SECONDS" -lt "$deadline" ] ||
       stuck "shows an unrecognised Codex screen$where (agent $state, no ready prompt after ${start_timeout}s)"
@@ -344,6 +350,8 @@ if [ "${1:-}" = --pass-gate ]; then
   # which need not name the backend.
   if [ -z "${BERTH_BACKEND:-}" ] && [ -n "${HERDR_PANE_ID:-}" ]; then
     export BERTH_BACKEND=herdr
+  elif [ -z "${BERTH_BACKEND:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then
+    export BERTH_BACKEND=herdr-app
   fi
   id=${2:-$(berth id)}
   stuck() {
@@ -361,6 +369,8 @@ if [ "${1:-}" = --pass-gate ]; then
   agent=claude
   if [ "${BERTH_BACKEND:-}" = herdr ]; then
     agent=$(berth-herdr launch-agent "$id")
+  elif [ "${BERTH_BACKEND:-}" = herdr-app ]; then
+    agent=$(berth-herdr-app launch-agent "$id")
   fi
   if [ "$agent" = codex ]; then
     wait_for_codex
@@ -496,7 +506,10 @@ if [ "$own" != "${BERTH_BACKEND:-}" ]; then
 fi
 
 if [ "$agent" = codex ] && [ "$own" != herdr ]; then
-  die "a Codex seat needs the herdr backend."
+  [ "$own" = herdr-app ] && [ -n "${HC_TERMINAL_ID:-}" ] ||
+    die "a Codex seat needs the herdr backend or a herdr app terminal."
+  berth id >/dev/null
+  flags=(--no-daemon "${flags[@]}")
 fi
 
 BERTH_YARD=$(berth yard)
@@ -555,7 +568,12 @@ stuck() {
 }
 
 if [ "$agent" = codex ]; then
-  wait_for_codex
+  # An idle seat may have no SessionStart until its caller sends the first turn.
+  if [ ${#prompt[@]} -eq 0 ]; then
+    wait_for_codex idle
+  else
+    wait_for_codex active
+  fi
 else
   pass_gate
 fi
