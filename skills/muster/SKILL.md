@@ -138,7 +138,7 @@ Your current role determines who becomes the steward. Decide it from that role, 
 - **A seat with a standing role hands the start back** when another seat asked it to muster, as *Hand the start back* says. A standing role is one such as answering in a project's channel. The asking seat starts the steward on its own host, so the work runs where it was asked for.
 - **A seat with a standing role starts a separate steward** where it runs, when a person asks it to muster or its host's instructions send it to muster.
 
-You create none of the effort's commy topics and no line in the project's `boatyard` index. The steward opens its topics and registers the effort in the index when it binds, and it names its own berth.
+You create none of the effort's commy topics and no line in the project's `boatyard` index. On a fresh start the steward opens its topics, registers the effort in the index and names its berth.
 
 ### Wait for the go-ahead
 
@@ -158,7 +158,7 @@ Ask once, after the readiness gate. The human's yes covers the whole effort.
 
 Sign off first, as *Sign off* says, because the preparation ends here. In Codex follow `codex/boatyard-steward/SKILL.md` under the plugin root in this thread with the top bead. In Claude Code use the Skill tool with `boatyard:steward` and the top bead. From then on this seat follows the steward skill, not this one. Leave your claim and the viewer as they are, because the steward's start-up keeps both.
 
-**Start the steward fresh, whatever `current_identity` says.** Your seat may have bound its commy identity while you prepared, and the steward's wake ritual would read that as a compaction and skip its reachable half. So do the reachable half of the wake ritual, then the reconstruct half.
+Treat the handover as a fresh start in the steward's wake ritual.
 
 ### Hand the start back
 

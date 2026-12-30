@@ -56,7 +56,11 @@ Build `nix build .#codex-skills`. Under `result/share/boatyard/codex`, link `boa
 
 The host supplies `bin/bead-reviewed` on the path, herdr's Codex session reporting, separate seat identities and the commy and beady-eye tools with wake delivery to the original conversation. A person settles trust and sign-in first.
 
-In an attended Codex berth, invoke `$boatyard-muster` with the work to prepare. To start a separate Codex steward for an authorised effort, give `sign-on --agent codex --role steward` the literal prompt `'$boatyard-steward <top-bead>'`. The steward chooses workers as work becomes ready and the host has room.
+In an attended Codex berth, invoke `$boatyard-muster` with the work to prepare. To start a separate Codex steward for an authorised effort, run the following command from the project. The steward chooses workers as work becomes ready and the host has room.
+
+```sh
+sign-on --agent codex --as independent --role steward --cwd "$PWD" --label paint '$boatyard-steward t-1'
+```
 
 ### The plugin
 
