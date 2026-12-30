@@ -96,7 +96,8 @@ def exercise(proc):
         assert receive("method", "turn/completed")["params"]["turn"]["status"] == "completed"
         entry = root / f"codex/boatyard-{skill.parent.name}/SKILL.md"
         text = turn(thread, "continue", [entry, skill])
-        assert prompt in text and str(entry) in text and str(skill) in text
+        for required in (prompt, str(entry), str(skill)):
+            assert required in text, required
         if skill == worker:
             assert "including after every compaction" in text
 
