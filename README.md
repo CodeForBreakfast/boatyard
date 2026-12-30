@@ -1,8 +1,8 @@
 # boatyard
 
-boatyard runs several Claude Code agents through one backlog. Each agent works in a terminal multiplexer pane of its own, called a berth. A steward agent drives an effort from its top bead, starts a worker agent for each piece of work that is ready, and keeps track of them until the work lands. The work and its state live in a [beads](https://github.com/gastownhall/beads) tracker, so a seat that dies can be replaced without losing anything.
+boatyard runs Claude Code and Codex agents through one backlog. Each agent works in a terminal multiplexer pane of its own, called a berth. A steward agent drives an effort from its top bead, starts a worker agent for each piece of work that is ready, and keeps track of them until the work lands. The work and its state live in a [beads](https://github.com/gastownhall/beads) tracker, so a seat that dies can be replaced without losing anything.
 
-It also compacts an agent's context when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
+The Claude Code plugin also compacts a session when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
 
 boatyard is one developer's daily setup, published as it is. It runs Claude Code in [herdr](https://github.com/herdrdev/herdr) or the herdr app. The launcher can also start Codex in herdr. It has no other users yet, so expect rough edges.
 
@@ -26,7 +26,7 @@ boatyard is one developer's daily setup, published as it is. It runs Claude Code
 ## What a host needs
 
 - **herdr**, with the agents running inside it.
-- **Claude Code** for the plugin, or **Codex** for a standalone seat or a supervised worker handoff.
+- **Claude Code** for the plugin, or **Codex** for the packaged muster, steward and worker skills.
 - **A beads tracker** for each project an effort touches, and the `bd` client.
 - **[commy](https://github.com/CodeForBreakfast/commy)**, which carries the messages between the steward and its workers. It needs a Zulip realm.
 - **[beady-eye](https://github.com/CodeForBreakfast/beady-eye)**, which wakes an agent when a bead it waits on changes, and whose `bdi` reads readiness across trackers.
@@ -50,13 +50,13 @@ Install the packages even though the plugin carries the same scripts. A service 
 
 Under the herdr app, a berth's status text shows only through the flake's `berth-pane` mod. Put the package's folder at `~/.config/herdr-app/mods/berth-pane`, and name `berth-pane` as the pane header in a layout of your own: `"header": { "content": { "mod": "berth-pane" } }`.
 
-### A supervised Codex handoff
+### Running an effort in Codex
 
-Build `nix build .#codex-skills`. Under `result/share/boatyard/codex`, link the two directories `boatyard-dispatch` and `boatyard-worker` into the Codex home's `skills/`. Include the contents of `worker-instructions.md` in that home's `AGENTS.md` so a compacted worker can recover. Keep the package installed. The entry points refer to its shared rules by absolute path.
+Build `nix build .#codex-skills`. Under `result/share/boatyard/codex`, link `boatyard-muster`, `boatyard-steward` and `boatyard-worker` into the Codex home's `skills/`. Include the contents of `worker-instructions.md` in that home's `AGENTS.md` so each seat can recover after compaction. Keep the package installed. The entry points refer to its shared rules by absolute path.
 
 The host supplies `bin/bead-reviewed` on the path, herdr's Codex session reporting, separate seat identities and the commy and beady-eye tools with wake delivery to the original conversation. A person settles trust and sign-in first.
 
-In a Codex steward berth invoke `$boatyard-dispatch` with one reviewed brief and an explicit choice of Codex for its worker. Stay with the handoff through sign-off. The skill covers one dispatch. Running an effort independently and compacting a seat at rest remain Claude Code features.
+In an attended Codex berth, invoke `$boatyard-muster` with the work to prepare. To start a separate Codex steward for an authorised effort, give `sign-on --agent codex --role steward` the literal prompt `'$boatyard-steward <top-bead>'`. The steward chooses workers as work becomes ready and the host has room.
 
 ### The plugin
 

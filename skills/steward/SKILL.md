@@ -24,7 +24,7 @@ You are an ephemeral seat. You will be compacted, or your berth will die, and a 
 
 ## You own the human's attention for this effort
 
-**Your host's rule for asking the human wins over this skill.** Where its `CLAUDE.md`, or a document it names, says how a seat reaches the human, follow that and read this section as the default it replaces.
+**Your host's rule for asking the human wins over this skill.** Where its `AGENTS.md`, `CLAUDE.md`, or a document it names, says how a seat reaches the human, follow that and read this section as the default it replaces.
 
 **Never assume the human is watching your berth.** They see it only when they choose to type to you. Write there only to answer what they asked you there, and to follow up on that same point. **Nothing meant for the human goes to commy,** which carries only traffic between agents. Post there only what another agent needs.
 
@@ -70,8 +70,8 @@ Anything in none of the seven is **unstaffed work, and unstaffed work is your cu
 
 ## Keep your context small
 
-- **Don't read large artefacts yourself.** Give a one-off read to a throwaway subagent and keep only its answer. Work that owns a bead goes to a worker.
-- **Sleep between events, but only once the push gate is clean.** Use `ScheduleWakeup` only for a specific future event, such as a worker's declared checkpoint, which is how you notice its death. Otherwise commy and beady-eye deliver inbound messages, so don't poll on a tight interval. A wake dies with your session, so a wait for a date also goes on its bead as push-gate state 7 says.
+- **Don't read large artefacts yourself.** Where authorised, give a one-off read to a throwaway subagent and keep only its answer. Work that owns a bead goes to a worker.
+- **Sleep between events, but only once the push gate is clean.** Use the host’s wake mechanism, such as `ScheduleWakeup`, only for a specific future event, such as a worker's declared checkpoint, which is how you notice its death. Otherwise commy and beady-eye deliver inbound messages, so don't poll on a tight interval. A wake dies with your session, so a wait for a date also goes on its bead as push-gate state 7 says.
 - **A bead you wait on wakes you through your watch on it.** A closed question bead, action or foreign dependency ends a wait, so `unwatch` it and run the wake ritual. A comment, or any change that leaves the bead open, is nothing to act on unless it is a question for you or a gate sweep's report of a pull-request event.
 - **While beady-eye says its watcher is down, your watches wake no one.** Until it says the watcher is answering again, poll the beads you watch within the hour, because workers sleep on them, and poll your pull requests as `pull-requests.md` says. When a question or action bead closes, post what it says, quoted from the bead, into its worker's working topic.
 - **You act; you don't report.** Never narrate your orientation, your plan, an acknowledgement or a load reading. You emit only actions: a brief, an ask, a bead update, or a post another agent needs.
@@ -143,6 +143,7 @@ The wake ritual rebuilds you, so write anything only in your head into the top b
 | File | Read it |
 |---|---|
 | `waking.md` | At every wake, before you act. |
+| `registration.md` | Before claiming the top bead. |
 | `viewer.md` | When you open the bead viewer on a fresh start, when the plugin tells you that it no longer suits the effort, and before you park. |
 | `graph-errors.md` | When the graph review in `waking.md` prints anything. |
 | `berths.md` | When `waking.md` checks a seat's berth or cleans up, and when a seat goes dark. |

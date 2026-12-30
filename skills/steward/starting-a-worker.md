@@ -45,9 +45,9 @@ For each bead that is ready, or each set of beads you brief together where every
    - **Seat**: the berth id `sign-on` prints in step 3.
 
    The brief does not carry how the repo takes delivery. A worker is born in the repo with that repo's instructions loaded, so it reads how work lands there just as you do, and a copy in the brief is a second one to go stale.
-2. **Size the seat.** Use the agent the supervisor chose for this seat. Leave the existing Claude Code default in place unless explicitly asked for Codex.
+2. **Size the seat.** Choose the worker within the effort's authority and the host's runtime policy. Stop if the runtime is unclear or unavailable. For Codex confirm the host provides the worker skill, session reporting, separate actors and commy and beady-eye wakes. Leave trust, sign-in and permissions to the person.
 
-   **For Codex**, use the host's Codex default model with `medium` effort where that pair is supported. If the supervisor specifies a model, confirm the host supports that Codex model and effort together before starting. Stop on uncertainty. Never pass a Claude model alias or `max` to Codex.
+   **For Codex**, use the host's Codex default model with `medium` effort where that pair is supported. If the brief specifies a model, confirm the host supports that Codex model and effort together before starting. Stop on uncertainty. Never pass a Claude model alias or `max` to Codex.
 
    **For Claude Code**, choose the worker's model and effort level from how demanding the bead is.
 
@@ -98,6 +98,8 @@ For each bead that is ready, or each set of beads you brief together where every
    berth send-key <id> Enter
    ```
 
+6. **Verify the assessment and registration.** Match the commy sender and topic to the brief. Check the claim on the worker's current bead or delivery step against its own actor, working topic and returned berth. Compare its session with `berth list`. Each live seat needs a distinct actor, session and berth. Stop and resolve a mismatch before relying on the seat.
+
    If the seat has not claimed its bead by the time you next look, `berth read <id>` shows whether the prompt is still sitting unsent.
 
 ## A rework seat
@@ -111,7 +113,7 @@ A rework seat opens no new pull request, so the cap in `delivery.md` never holds
 
 ## Moving a seat up
 
-When steering an undersized worker has stopped working, post `stand down: restarting on a larger model` in its topic. Once it has handed the bead back, start the bead one step up, `sonnet` to the default or the default at a higher effort. Record the new `seat_model` and `seat_effort` on the bead, and brief the new seat into a fresh `-r2` topic with what the last one got wrong.
+When steering an undersized worker has stopped working, post `stand down: restarting on a larger model` in its topic. Once it has handed the bead back, choose a stronger model or effort supported by the authorised runtime and host. For Claude Code move from `sonnet` to the default or increase the default model’s effort. Record the new `seat_model` and `seat_effort` on the bead, and brief the new seat into a fresh `-r2` topic with what the last one got wrong.
 
 ## A strand in another project
 
@@ -121,7 +123,7 @@ When steering an undersized worker has stopped working, post `stand down: restar
 
 ## Pacing to the host
 
-**Available memory decides when a seat starts. Idle CPU and available memory decide when a heavy job starts.** Your workers share the host with other stewards' workers and with the human's own work. A seat's Claude Code session is light on its own, and the load comes from the builds, test suites and flake checks it runs. Each worker starts each of those with `heavy-job`, which waits for a slot and for room on the host or on another machine, as `references/heavy-jobs.md` under the plugin's root says. So neither a busy CPU nor a full set of slots is a reason to hold a seat back. Never judge a host by its load average, which can sit above the core count while much of the CPU is idle.
+**Available memory decides when a seat starts. Idle CPU and available memory decide when a heavy job starts.** Your workers share the host with other stewards' workers and with the human's own work. An agent session is light on its own, and the load comes from the builds, test suites and flake checks it runs. Each worker starts each of those with `heavy-job`, which waits for a slot and for room on the host or on another machine, as `references/heavy-jobs.md` under the plugin's root says. So neither a busy CPU nor a full set of slots is a reason to hold a seat back. Never judge a host by its load average, which can sit above the core count while much of the CPU is idle.
 
 1. **Read the memory available now,** with the command for your host in `references/heavy-jobs.md`.
 2. **Start each ready strand the effort needs while the host has the memory for a seat,** however busy the CPU is and whatever heavy jobs the seat will run later. The host has the memory while what is available is at or above `sign-on`'s floor. The floor is `SIGN_ON_MIN_MEMORY` GiB where the host sets it, and 8 GiB otherwise. Read again before each further seat. Below the floor, start nothing and do as step 3 of *The steps* says for a seat that `sign-on` refuses.
