@@ -36,11 +36,11 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
 
 ## Open the viewer, where your seat will be the steward
 
-**Decide who will steward the effort before you file anything,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too.
+**Decide who will steward the effort before you file anything,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too. In Codex report a missing berth before any in-place takeover.
 
 **Until you have read the top bead in the viewer, the top bead is the only bead you touch.** The human watches the graph grow from its first bead, and a script that files the graph and then opens the viewer shows them only the finished one. Knowing every bead you will file changes nothing. So file or adopt the top bead in a Bash call of its own, and give each step below a call of its own, after the one before has returned. Put no command that files, wires or reviews another bead in any of them, or in a call sent alongside them. A title and a first description are enough for the top bead, because you finish it later.
 
-1. **Claim the top bead and name your berth on it.** The viewer folds away a tree with no live agent, so this comes before the viewer opens. The effort's slug names your berth, the viewer and the effort:
+1. **Claim the top bead and name your berth on it.** Follow `skills/steward/registration.md` under the plugin root first. The viewer folds away a tree with no live agent, so this comes before the viewer opens. The effort's slug names your berth, the viewer and the effort:
 
    ```bash
    berth name "<slug>"
@@ -48,7 +48,7 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
    bd update <top-bead> --claim
    bd update <top-bead> --set-metadata effort_slug=<slug> \
                         --set-metadata agent_pane="$(berth id)" \
-                        --set-metadata agent_session="$CLAUDE_CODE_SESSION_ID"
+                        --set-metadata agent_session="${session:?}"
    ```
 
    If the claim refuses, another seat holds the effort. Tell the person who holds it, and open no viewer.
@@ -76,7 +76,7 @@ Rename your berth too, so that nobody takes it for the effort's steward. Where t
 
 **Where your seat opens the viewer, start here only once you have read the top bead in it,** or once `viewer.md` has told you to stop trying.
 
-Load the `file-beads` skill with the Skill tool, naming `boatyard:file-beads`, and follow it for everything in scope, beads that already exist included. In an effort:
+In Codex read `skills/file-beads/SKILL.md` under the plugin root. In Claude Code load `boatyard:file-beads` with the Skill tool. Follow the skill for everything in scope, beads that already exist included. In an effort:
 
 - **The goal is the top bead.** Intermediate outcomes sit between it and the work. Where the work really is a flat set of outcomes, each an outcome of the effort in its own right, the top bead says why.
 - **A foreign slice that is itself part of the goal** is wired from the top bead. Name the commy topic you agree it in for the effort.
@@ -90,13 +90,15 @@ Write the top bead to the bar for the top bead. Put the effort's slug in its met
 bd update <top-bead> --set-metadata effort_slug=<slug>
 ```
 
-Then run the bar's test: a fresh steward holding only the top bead and the graph can rebuild the whole effort.
+Record the host’s runtime choice and any limits on the effort in the top bead. Record direct authorisation there when the host accepts it. A go-ahead question carries its own answer. Then run the bar's test: a fresh steward holding only the top bead and the graph can rebuild the whole effort.
 
 ## Have the effort reviewed
 
 Run the review `file-beads` describes over the whole effort, top bead included. Two lines join the subagent's brief. It also reports work the top bead names that no bead carries, and code work that reaches its evidence through no release or deployment while the top bead gives no reason.
 
-**When your seat will take the effort over itself, the subagent review always runs, even on an effort of one bead.** A fresh steward is what proves the graph can be driven cold, and a seat that has held the whole conversation is not fresh. So add one more line to the subagent's brief: rebuild the effort from the top bead alone, and report every fact the effort needs that the beads do not hold.
+**When your seat will take the effort over itself, include a cold-start review even for one bead.** Ask the reviewer to rebuild the effort from the top bead alone and report any missing facts.
+
+Where delegation is unavailable or forbidden, apply the self-check in `file-beads` to the whole review and report that limitation.
 
 ## What waits on the human
 
@@ -110,8 +112,11 @@ Once the review's findings are fixed, confirm that the graph can be driven. All 
 - Something in the effort can start now: bdi lists it under `ready` in the top bead's tree. Read the tree from your project's directory, and never scope the read with `--project`, because a blocker in a project left out then reads as not ready. A ready gate, or a ready bead labelled `human`, is a wait and does not count. Your own claim keeps the top bead out of `ready`. So where the top bead is the only work, it counts when bdi lists it under `waiting` with no unmet dependencies.
 
   ```bash
-  bdi --beads --brief <project>:<top-bead> | jq -r '.ready[] | "\(.project):\(.id) \(.labels | join(",")) \(.title)"'
+  bdi --beads --brief <project>:<top-bead> | jq -r '
+    (.unread_trees[], .failed_projects[], .behind_the_journal[] | "unread or stale \(tojson)"),
+    (.ready[] | "\(.project):\(.id) \(.labels | join(",")) \(.title)")'
   ```
+- Resolve missing or stale records at source before relying on the result.
 - Every bead, the graph and the top bead meet every rule in the bar.
 - `bead-reviewed` reads each bead that holds work as reviewed, the top bead and other projects' beads included. Leave out questions, actions for the human, gates and steps poured from a formula. An edit since the review, such as one this gate asks for, needs the review and its record again.
 
@@ -124,16 +129,16 @@ Once the review's findings are fixed, confirm that the graph can be driven. All 
 
 ## Start the steward
 
-**Where your host requires the human's go-ahead before work starts, check that you have it.** A person who asked this seat to muster in its own berth, or who says yes there, has given it, so carry on as below. Otherwise wait for the go-ahead as *Wait for the go-ahead* says, and start no steward until it comes. Where your host has no such rule, carry on as below.
+**Where your host requires the human's go-ahead before work starts, check that you have it.** Where the host accepts direct consent, a person who asked this seat to muster in its own berth, or who says yes there, has given it, so carry on as below. Otherwise wait for the go-ahead as *Wait for the go-ahead* says, and start no steward until it comes. Where your host has no such rule, carry on as below.
 
-Who becomes the steward depends on the role your seat already holds. Decide it from that role, and don't ask the person.
+Your current role determines who becomes the steward. Decide it from that role, and don't ask the person.
 
-- **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. No second steward starts. A seat that already stewards an effort is the exception, below.
+- **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. If the host requires another runtime or this seat already stewards an effort, start a separate steward instead.
 - **A seat that already stewards an effort starts a separate steward** for the effort it musters.
 - **A seat with a standing role hands the start back** when another seat asked it to muster, as *Hand the start back* says. A standing role is one such as answering in a project's channel. The asking seat starts the steward on its own host, so the work runs where it was asked for.
 - **A seat with a standing role starts a separate steward** where it runs, when a person asks it to muster or its host's instructions send it to muster.
 
-You create none of the effort's commy topics and no line in the project's `boatyard` index. The steward opens its topics and registers the effort in the index when it binds, and it names its own berth.
+You create none of the effort's commy topics and no line in the project's `boatyard` index. On a fresh start the steward opens its topics, registers the effort in the index and names its berth.
 
 ### Wait for the go-ahead
 
@@ -151,33 +156,35 @@ Ask once, after the readiness gate. The human's yes covers the whole effort.
 
 ### Take the effort over
 
-Sign off first, as *Sign off* says, because the preparation ends here. Then load the steward skill in this seat with the Skill tool, naming `boatyard:steward` and passing the top bead as its argument. From then on this seat follows the steward skill, not this one. Leave your claim and the viewer as they are, because the steward's start-up keeps both.
+Sign off first, as *Sign off* says, because the preparation ends here. In Codex follow `codex/boatyard-steward/SKILL.md` under the plugin root in this thread with the top bead. In Claude Code use the Skill tool with `boatyard:steward` and the top bead. From then on this seat follows the steward skill, not this one. Leave your claim and the viewer as they are, because the steward's start-up keeps both.
 
-**Start the steward fresh, whatever `current_identity` says.** Your seat may have bound its commy identity while you prepared, and the steward's wake ritual would read that as a compaction and skip its reachable half. So do the reachable half of the wake ritual, then the reconstruct half.
+Treat the handover as a fresh start in the steward's wake ritual.
 
 ### Hand the start back
 
-Reply to the asking seat where it asked, with the top bead, the project it lives in, and the line that starts its steward:
-
-```bash
-sign-on --as independent --role steward --cwd <its checkout of this project> --label <effort> \
-  "/boatyard:steward <top-bead>"
-```
-
-The asking seat fills in its own checkout of the project, because a path holds on one host only. You start no steward yourself, and you do not wait for the asking seat to start it.
+Reply where the seat asked with the top bead, its project and the matching command from *Start a separate steward*. The asking seat supplies its own checkout path. Leave the launch to that seat.
 
 ### Start a separate steward
 
-Start the steward with one call, from the project where the top bead lives. Your seat keeps its place in the terminal layout, so the steward opens apart from it:
+Use the runtime authorised for the steward on the launching host. Stop and report an unclear choice or missing capability. Run the matching command once in the top bead's project. Keep the Codex prompt single-quoted.
+
+For Codex run
 
 ```bash
-sign-on --as independent --role steward --cwd <this project's checkout> --label <effort> \
+sign-on --agent codex --as independent --role steward --cwd <project-checkout> --label <effort> \
+  '$boatyard-steward <top-bead>'
+```
+
+For Claude Code run
+
+```bash
+sign-on --as independent --role steward --cwd <project-checkout> --label <effort> \
   "/boatyard:steward <top-bead>"
 ```
 
 The steward's berth is independent of yours, so closing your seat leaves the steward running. `sign-on` prints the new berth's id. It births the seat in the project's main checkout, where the top bead's tracker and instructions are.
 
-If `sign-on` fails, report its message. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the line `/boatyard:steward <top-bead>` to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
+If `sign-on` fails, report its message and keep the same runtime. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the prompt from the matching command to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
 
 **You do not close your own seat.** A seat with a standing role that musters an effort, whether it started the steward, handed the start back or waits for the go-ahead, has to outlive the preparation. Sign off, and whatever role you had before carries on.
 

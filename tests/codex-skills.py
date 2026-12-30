@@ -15,7 +15,14 @@ root = Path(sys.argv[1]) / "share/boatyard"
 requests = []
 commands = deque()
 worker = root / "skills/worker/SKILL.md"
-dispatch = root / "skills/steward/starting-a-worker.md"
+steward = root / "skills/steward/SKILL.md"
+muster = root / "skills/muster/SKILL.md"
+roles = ("worker", "steward", "muster")
+
+for role in roles:
+    entry = root / f"codex/boatyard-{role}"
+    assert str(root / f"skills/{role}/SKILL.md") in (entry / "SKILL.md").read_text()
+    assert "allow_implicit_invocation: false" in (entry / "agents/openai.yaml").read_text()
 
 
 def read_files(paths):
@@ -84,10 +91,27 @@ def exercise(proc):
             assert chunk in output["output"], output["output"][:250]
         return json.dumps(requests[start]["input"])
 
+    def compact(thread, prompt, skill):
+        call("thread/compact/start", threadId=thread)
+        assert receive("method", "turn/completed")["params"]["turn"]["status"] == "completed"
+        entry = root / f"codex/boatyard-{skill.parent.name}/SKILL.md"
+        text = turn(thread, "continue", [entry, skill])
+        for required in (prompt, str(entry), str(skill)):
+            assert required in text, required
+        if skill == worker:
+            assert "including after every compaction" in text
+
     # The provider scripts the reads. It cannot demonstrate model judgement.
-    first = call("thread/start")["thread"]["id"]
-    text = turn(first, "$boatyard-dispatch", [dispatch])
-    assert "Supervised dispatch" in text and str(dispatch) in text
+    for prompt, skill, references in [
+        ("$boatyard-muster t-1", muster, [root / "skills/file-beads/SKILL.md",
+                                        root / "references/good-bead.md", steward.parent / "viewer.md"]),
+        ("$boatyard-steward t-1", steward, [steward.parent / name for name in
+                                           ("waking.md", "registration.md", "starting-a-worker.md", "finishing.md")]),
+    ]:
+        first = call("thread/start")["thread"]["id"]
+        text = turn(first, prompt, [skill, *references])
+        assert str(skill) in text and f"name: boatyard-{skill.parent.name}" in text
+        compact(first, prompt, skill)
 
     thread = call("thread/start")["thread"]["id"]
     prompt = "$boatyard-worker #forge/paint-t-1"
@@ -101,19 +125,15 @@ def exercise(proc):
     ])
     assert "Check that `BOATYARD_SEAT_ROLE`" in text and str(worker) in text
     assert requests[-1]["reasoning"]["effort"] == "medium"
-    call("thread/compact/start", threadId=thread)
-    assert receive("method", "turn/completed")["params"]["turn"]["status"] == "completed"
-    entry = root / "codex/boatyard-worker/SKILL.md"
-    text = turn(thread, "continue", [entry, worker])
-    assert prompt in text and "including after every compaction" in text
-    assert str(entry) in text and str(worker) in text
+    compact(thread, prompt, worker)
 
 
 with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Fixture) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     home = Path(tmp) / ".codex"
     (home / "skills").mkdir(parents=True)
-    for name in ("boatyard-worker", "boatyard-dispatch"):
+    for role in roles:
+        name = f"boatyard-{role}"
         (home / "skills" / name).symlink_to(root / "codex" / name)
     shutil.copyfile(root / "codex/worker-instructions.md", home / "AGENTS.md")
     (home / "config.toml").write_text(f"""

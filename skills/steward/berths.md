@@ -1,8 +1,8 @@
 # Watching the berths you started
 
 - **What ties a seat to its work** is the `agent_pane` and `agent_session` on the bead the seat sits on. That is the bead you briefed it on, the first where you briefed several, or under a delivery formula the step of that bead's molecule it is working. `sign-on` labels the berth with the bead you brief, the worker names its berth after each bead it moves to, and you set neither yourself.
-- **`berth agent-state <id>` reads `blocked` when a worker is waiting at a permission prompt, or at its startup gate.** `berth read <id>` shows which. Only the human can clear a permission, as `human-actions.md` says. A seat stops at its startup gate when the multiplexer restores it, and your host may pass that gate itself. Where a seat is still at its gate when you look, pass it with `sign-on --pass-gate <id>`. If the seat is still at its gate afterwards, it needs the human in its berth, as a permission does.
-- **A bead names a berth only while that berth is its seat.** A seat that dies before it finishes leaves its berth on its bead, and a berth id is reused once its berth closes. A stale `agent_pane` then joins the bead to whatever seat takes the id next. The berth is still the bead's seat only while `berth list` holds its id, labelled with the bead's id, with an agent in it. A berth whose Claude Code has exited to its shell is still open, but it holds no agent, so its seat is dead:
+- **`berth agent-state <id>` reads `blocked` when a worker is waiting at a permission prompt, or at its startup gate.** `berth read <id>` shows which. Only the human can clear a permission, as `human-actions.md` says. A seat stops at its startup gate when the multiplexer restores it, and your host may pass that gate itself. Leave Codex dialogs to the human. Where a Claude Code seat is still at its startup gate when you look, pass it with `sign-on --pass-gate <id>`. If the seat is still at its gate afterwards, it needs the human in its berth, as a permission does.
+- **A bead names a berth only while that berth is its seat.** A seat that dies before it finishes leaves its berth on its bead, and a berth id is reused once its berth closes. A stale `agent_pane` then joins the bead to whatever seat takes the id next. The berth is still the bead's seat only while `berth list` holds its id, labelled with the bead's id, with an agent in it. A berth whose agent has exited to its shell is still open, but it holds no agent, so its seat is dead:
 
   ```bash
   berth list | jq --arg id <berth> --arg bead <bead> \
@@ -36,7 +36,7 @@
   A berth's label is the bead its seat sits on. Read that bead with `bd show`, and close the berth with `berth close <id>` when any of these holds:
 
   - **The bead is closed.**
-  - **The berth holds no agent.** Its Claude Code has exited to the shell, so the seat is dead whatever its bead says. `sign-on` returns only once the agent has shown, so a seat you started is never caught still starting.
+  - **The berth holds no agent.** Its agent has exited to the shell, so the seat is dead whatever its bead says. `sign-on` returns only once the agent has shown, so a seat you started is never caught still starting.
   - **The bead does not name the berth in `agent_pane`, and the berth's agent reads `at-rest`.** The worker let the bead go and stopped, or the seat never claimed it. A seat moving to its next bead reads `active`, so it is left alone.
 
   Then clear the bead as the bullet above says. A seat whose latest post in its working topic waits on you, such as for a missing brief or a refused claim, is asleep on you, so answer it instead. A label your tracker does not hold belongs to a seat born in another project, so leave that berth alone.

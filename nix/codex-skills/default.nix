@@ -7,6 +7,7 @@ let
     cp -r ${../../skills/worker} "$root/skills/worker"
     cp -r ${../../skills/file-beads} "$root/skills/file-beads"
     cp -r ${../../skills/steward} "$root/skills/steward"
+    cp -r ${../../skills/muster} "$root/skills/muster"
     cp -r ${../../references} "$root/references"
     cp -r ${../../codex} "$root/codex"
     chmod -R u+w "$root/codex"
