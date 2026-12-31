@@ -38,6 +38,7 @@ in
           pkgs.herdr-core pkgs.codex pkgs.python3
         ];
       } ''
+      export BERTH_APP_ADAPTER=${../../bin/berth-herdr-app}
       export SIGN_ON_MIN_MEMORY=0 SIGN_ON_START_TIMEOUT=10 BERTH_TEST_YARD=harbour
       bash ${../../tests/with-herdr-app-yard} timeout 120 python3 -u ${../../tests/sign-on-codex-app.py}
       touch $out
