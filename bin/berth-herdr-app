@@ -868,7 +868,7 @@ open() {
   # parent. A kept terminal comes back as a bare shell when herdr-core
   # restarts, where a terminal not kept would come back finished.
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
-  if [[ $1 = env && ${2:-} = BOATYARD_AGENT=codex ]]; then
+  if [[ ${1:-} = env && ${2:-} = BOATYARD_AGENT=codex ]]; then
     labels+=(--label berth.agent=codex)
   fi
   [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
