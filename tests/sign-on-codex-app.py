@@ -134,6 +134,46 @@ with subprocess.Popen([{shutil.which("codex")!r}, *sys.argv[1:]]) as ui:
     return path
 
 
+def stale_listener(thread):
+    launcher = Path.home() / "codex-worker"
+    launcher.write_text(f"""#!{sys.executable}
+import os
+import subprocess
+import sys
+import time
+
+mode = sys.argv[1]
+if mode != "empty":
+    options = {{"start_new_session": True}} if mode == "nested" else {{"process_group": 0}}
+    child = subprocess.Popen([{shutil.which("codex")!r}, "app-server"], stdin=subprocess.PIPE,
+                             stdout=subprocess.DEVNULL, **options)
+    print(child.pid, flush=True)
+print("\\033]7501;:state=working:app=codex\\033\\\\", flush=True)
+time.sleep(60)
+""")
+    launcher.chmod(0o700)
+    for mode in ["empty", "background", "nested"]:
+        address = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
+                     "--", "bash", "-mc", '"$1" "$2"; wait', "bash", launcher, mode)["address"]
+        deadline = time.monotonic() + 6
+        while True:
+            terminal = hc("get", address)
+            if ((terminal.get("status") or {}).get("app") == "codex"
+                    and (terminal.get("foreground") or {}).get("name") == "codex-worker"):
+                break
+            assert time.monotonic() < deadline, mode
+            time.sleep(0.1)
+        pid = terminal["foreground"]["pid"]
+        if mode != "empty":
+            child = int(run("berth", "read", address).splitlines()[0])
+            assert Path(f"/proc/{child}/comm").read_text().strip() == "codex"
+            assert os.getpgid(child) != pid
+            assert (os.getsid(child) != terminal["pid"]) == (mode == "nested")
+        run("hc", "label", address, f"codex.session={thread}", f"codex.pid={pid}")
+        check_session(address, None, "--all")
+        print(mode, "listener rejected")
+
+
 def launch(opener, relationship, role, prompt, idle=False, leader=None):
     before = {row["id"] for row in listed()}
     env = dict(os.environ, HC_TERMINAL_ID=opener)
@@ -294,6 +334,7 @@ wire_api = "responses"
     seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars",
                                         leader=listener)
     if listener:
+        stale_listener(first)
         manual = []
         for question in ["Name a star", "Name a moon"]:
             address = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
