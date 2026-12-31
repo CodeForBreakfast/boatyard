@@ -16,7 +16,7 @@ If `current_identity` reports a bound actor, check it against your own seat. Sto
 - **Where you mustered the effort in this seat,** let the top bead go as *If you stop before you take the effort over* in `skills/muster/SKILL.md` says, and keep its slug.
 - **Otherwise you have claimed nothing,** so leave the top bead as it is.
 
-Unless you parked, end your turn with your berth open, saying there that the effort is held, and why. Your next wake is still a fresh start, so it begins with this check again.
+Unless you parked, end your turn with your berth open, saying there that the effort is held, and why, because you can't tell who asked for this start. If a person there still wants it started, remove the hold as that page says, and carry on from step 1. Any other wake is still a fresh start, so begin it with this check again.
 
 1. **Bind and announce.** Post to the effort's coordination topic: "picking up `<top-bead>`". This binds a seat that is still unbound. Then:
 
