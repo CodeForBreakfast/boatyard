@@ -3,8 +3,9 @@
 {
   checks = {
     tally-efforts = pkgs.runCommand "tally-efforts"
-      { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gawk pkgs.jq ]; } ''
-      bash ${../../tests/tally-efforts} ${../../skills/tally/efforts}
+      { nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnused pkgs.jq ]; } ''
+      bash ${../../tests/tally-efforts} ${../../skills/tally/efforts} \
+        ${../../skills/muster/SKILL.md}
       touch $out
     '';
 

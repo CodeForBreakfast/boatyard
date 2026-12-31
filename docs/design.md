@@ -158,13 +158,14 @@ Where a verb needs the caller, such as a worker's opener or the opener a berth o
 
 ### Contract for outside consumers
 
-A product outside boatyard may depend on six things, and on nothing else of boatyard's:
+A product outside boatyard may depend on these things, and on nothing else of boatyard's:
 
 - **The three variables** above, inherited by every process a berth runs.
 - **`berth list`'s JSON:** an array with one object per berth, each holding exactly the fields `id`, `label`, `relationship`, `parent`, `state`, `agent_state` and `agent_session`, with the values the verbs table and *Berth and agent states* give them. Only `--all` lists a null relationship.
 - **The `claude.session` label:** on a herdr app terminal running a Claude Code session that loads the plugin, the hc label `claude.session` holds that session's id, as *Agent state under the herdr app* says.
 - **The efforts output:** the JSON lines that `skills/tally/efforts` prints, one per open effort, each holding at least the fields `project`, `top`, `slug`, `steward`, `ready`, `hold` and `restart`, with the meanings the tally skill gives them. Its other fields, `also`, `status`, `gates`, `moves`, `asks` and `seats`, are not part of the contract.
 - **The `effort_hold` key:** a host may set it on an effort's top bead, as *An effort its host holds* says.
+- **The `effort_agent` key:** a host may set it on an effort's top bead, as *The agent an effort's steward runs on* says.
 - **`bead-reviewed <bead>...`:** its exit status, and a line for each bead that starts `<bead> reviewed` or `<bead> not reviewed`, as *The review record* gives them. The metadata key behind it is not part of the contract.
 - **`heavy-slot`:** its options, the exit status it passes on, the file that holds a host's count, and the fields of each `--history` line. The files under its state folder are not part of the contract.
 
@@ -239,7 +240,7 @@ Codex decides whether to ask about a folder or a hook. The launcher consults no 
 
 For native herdr the host installs herdr's Codex integration in the seat's Codex home. Its SessionStart hook tells herdr which conversation belongs to the pane. A person decides whether to trust that hook. The host must make the same Codex home visible to `sign-on` on restore, through the pane's environment or the seat's `--env`.
 
-- **A named conversation resumes by id.** The first assignment in the kept command, `BOATYARD_AGENT=codex`, selects the host's current `SIGN_ON_CODEX`. The adapter takes only a Codex session id from that pane. `sign-on` checks the ID against a single matching rollout under `CODEX_HOME/sessions` (by default `~/.codex/sessions`). It reads the last model from the turn context or applied thread settings. An unreadable or ambiguous conversation stops the restore. `resume` and the id replace the launch prompt. The launch effort stays. Codex restores extra workspace roots from the conversation itself. Repeating `--add-dir` would ask it to confirm them before it knows the workspace.
+- **A named conversation resumes by id.** The first assignment in the kept command, `BOATYARD_AGENT=codex`, selects the host's current `SIGN_ON_CODEX`. The adapter takes only a Codex session id from that pane. `sign-on` checks the ID against a single matching rollout under `CODEX_HOME/sessions` (by default `~/.codex/sessions`). It reads the last model from the turn context or applied thread settings. An unreadable or ambiguous conversation stops the restore. `resume` and the id replace the launch prompt, and a steward's id is followed by a prompt of its own, as *A resumed steward* says. The launch effort stays. Codex restores extra workspace roots from the conversation itself. Repeating `--add-dir` would ask it to confirm them before it knows the workspace.
 - **An unused seat can start afresh.** Codex can show its first prompt before reporting an id. Where native herdr has none, the adapter's private command file dates the launch. A history entry or rollout as new as that file, even for another seat in the same home, makes recovery ambiguous. The berth says why it stopped. With no such activity the original flags and prompt run again. A folder or a time never selects a conversation.
 - **The restore watcher sends no keys.** Even a `sign-on --pass-gate` started by the shell consults the saved agent before it looks for a gate. For Codex it waits for the input box and logs a dialog for a person to answer.
 
@@ -312,11 +313,19 @@ A mod in the plugin compacts a session at the end of a turn once its free contex
 
 ## A resumed steward
 
-A multiplexer that restores its session resumes each seat's conversation in a new process. The steward's wake ritual tells a fresh start from a compaction by whether commy is bound, and a resumed seat's commy comes back bound. So the plugin's mod tells a resumed steward to run the whole ritual.
+A multiplexer that restores its session resumes each seat's conversation in a new process. The steward's wake ritual tells a fresh start from a compaction by whether commy is bound, and a resumed seat's commy comes back bound. So a resumed steward is told to run the whole ritual.
+
+In Claude Code the plugin's mod tells it:
 
 - **The mod marks a steward when the steward skill loads,** never by its claim on a top bead, which a seat also holds while it musters the effort. It keeps the mark in the plugin's own store under the session's id, which a resume keeps.
 - **On a resume of a marked session, the mod submits one message.** It tells the seat to run the wake ritual's reachable half, then its reconstruct half. A worker, a person's session, a fresh start and a compaction get nothing.
 - **The message waits until the session's interface has mounted.** Claude Code runs its start hooks before that, and refuses a prompt until it has. A resumed session with no interface, such as a `-p` run, gets nothing.
+
+In Codex `sign-on --relaunch` tells it:
+
+- **The message is the prompt of the `codex resume` command.** It names `$boatyard-steward`, which loads the steward's instructions again.
+- **The role in the kept launch command marks a steward.** A seat launched as anything else gets nothing. That includes a person's seat that took an effort over in place, so the person there tells it to run the ritual.
+- **A seat that starts afresh gets its launch prompt alone.**
 
 ## A compacted seat
 
@@ -386,6 +395,14 @@ A host may want an authorised effort to wait. It says so with the metadata key `
 - **Whoever starts a steward reads the hold right before,** `muster` and the seats it hands a start to included, because a host can set it after the go-ahead.
 - **No code or skill decides anything from the value.** `tally` prints it, and gives no line to start the effort.
 - **A hold that can't be read is reported,** and never taken as no hold. `references/effort-hold.md` holds the one command that reads it, which prints `not held` only for a bead it has read.
+
+### The agent an effort's steward runs on
+
+The metadata key `effort_agent` on the effort's top bead names the agent its steward runs on, `claude` or `codex`, as `sign-on --agent` does. It is the only record of the choice.
+
+- **`muster` writes it and starts the steward from it,** and `tally` builds the restart line from it, so a program that runs the line keeps each effort where it was put.
+- **With no key, the steward runs on Claude Code.** With any other value, `tally` gives no line and names the effort on standard error, because starting either agent would be a guess.
+- **Setting the key again moves the effort at its next start.** A steward that is already running stays where it is, and one that a multiplexer restores comes back on the agent it was launched with.
 
 ### The review record
 

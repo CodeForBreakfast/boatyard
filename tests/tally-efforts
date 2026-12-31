@@ -5,12 +5,16 @@
 # effort depends on, and fold beads that share one slug. See
 # skills/tally/SKILL.md, "Steps".
 #
-# Run it with the repo's skills/tally/efforts as its first argument.
+# The agent an effort's steward runs on is read from the record that muster
+# tells a seat to write, so the check takes the record from that skill.
 #
-# Needs: bash, coreutils, jq, awk.
+# Run it as: tally-efforts <skills/tally/efforts> <skills/muster/SKILL.md>.
+#
+# Needs: bash, coreutils, gnused, jq, awk.
 set -uo pipefail
 
 efforts=$1
+muster=$2
 work=$(mktemp -d)
 failures=0
 
@@ -111,9 +115,28 @@ cat > "$work/beads.json" <<'EOF'
    "assignee": "tiller-steward", "lease_expires_at": "2099-01-01T00:00:00Z",
    "metadata": {"effort_slug": "tiller-fit", "effort_hold": "the slipway is booked until Friday"}},
   {"project": "shipwright", "id": "ex-26", "status": "open", "issue_type": "task", "ready": true,
-   "blocked_by": [], "agent": null, "labels": [], "metadata": {}}
+   "blocked_by": [], "agent": null, "labels": [], "metadata": {}},
+
+  {"project": "shipwright", "id": "ex-30", "status": "open", "issue_type": "feature", "ready": true,
+   "blocked_by": [], "agent": null, "labels": [], "metadata": {"effort_slug": "oar-lock"}},
+  {"project": "shipwright", "id": "ex-31", "status": "open", "issue_type": "feature", "ready": true,
+   "blocked_by": [], "agent": null, "labels": [], "metadata": {"effort_slug": "bow-thruster"}},
+  {"project": "shipwright", "id": "ex-32", "status": "open", "issue_type": "feature", "ready": true,
+   "blocked_by": [], "agent": null, "labels": [],
+   "metadata": {"effort_slug": "cargo-net", "effort_hold": "the crane is booked"}}
 ]}
 EOF
+
+agent_key=$(sed -n 's/^ *bd update <top-bead> --set-metadata \([a-z_]*\)=<claude|codex>$/\1/p' "$muster")
+check "muster records the steward's agent in one place" 1 "$(grep -c . <<<"$agent_key")"
+record_agent() { # <top> <agent>
+  jq --arg top "$1" --arg key "$agent_key" --arg agent "$2" \
+    '(.beads[] | select(.id == $top) | .metadata)[$key] = $agent' "$work/beads.json" > "$work/recorded.json"
+  mv "$work/recorded.json" "$work/beads.json"
+}
+record_agent ex-30 codex
+record_agent ex-31 claude
+record_agent ex-32 codex
 
 cat > "$work/bin/bdi" <<EOF
 #!$(command -v bash)
@@ -131,7 +154,7 @@ effort() { # <top> <jq filter>
 }
 
 check "one line per effort, folding the effort another depends on and the shared slug" \
-  '["ch-2","ch-3","ex-1","ex-20","ex-22","ex-25","ex-3","ex-7","ex-8"]' "$(jq -sc 'map(.top) | sort' <<<"$output")"
+  '["ch-2","ch-3","ex-1","ex-20","ex-22","ex-25","ex-3","ex-30","ex-31","ex-32","ex-7","ex-8"]' "$(jq -sc 'map(.top) | sort' <<<"$output")"
 
 check "every line holds the fields outside products rely on" '[]' \
   "$(jq -sc 'map(["project","top","slug","steward","ready","restart","hold"] - keys | select(length > 0)) | unique' <<<"$output")"
@@ -185,6 +208,42 @@ output=$(bash "$efforts")
 check "an effort gets its line back once the hold is removed" \
   "[null,\"sign-on --as independent --role steward --cwd '/srv/yard/shipwright' --label 'deck-plan' '/boatyard:steward ex-20'\"]" \
   "$(effort ex-20 '[.hold, .restart]')"
+
+cat > "$work/bin/sign-on" <<EOF
+#!$(command -v bash)
+printf '%s|' "\$@"
+EOF
+chmod +x "$work/bin/sign-on"
+restarts_with() { # <top>
+  bash -c "$(jq -r --arg top "$1" 'select(.top == $top) | .restart' <<<"$output")"
+}
+
+# shellcheck disable=SC2016 # Codex reads the skill's name
+check "an effort recorded for Codex restarts a Codex steward, its dollar sign whole" \
+  '--agent|codex|--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|oar-lock|$boatyard-steward ex-30|' \
+  "$(restarts_with ex-30)"
+check "an effort recorded for Claude Code has the line of one with no record" \
+  "\"sign-on --as independent --role steward --cwd '/srv/yard/shipwright' --label 'bow-thruster' '/boatyard:steward ex-31'\"" \
+  "$(effort ex-31 .restart)"
+check "a held effort recorded for Codex has no line to run" 'null' "$(effort ex-32 .restart)"
+
+record_agent ex-30 claude
+record_agent ex-31 codex
+output=$(bash "$efforts")
+check "an effort moved to Claude Code restarts there" \
+  '--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|oar-lock|/boatyard:steward ex-30|' "$(restarts_with ex-30)"
+# shellcheck disable=SC2016 # Codex reads the skill's name
+check "an effort moved to Codex restarts there" \
+  '--agent|codex|--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|bow-thruster|$boatyard-steward ex-31|' \
+  "$(restarts_with ex-31)"
+
+record_agent ex-31 Codex
+output=$(bash "$efforts" 2>"$work/stderr")
+check "an effort recorded for an agent sign-on lacks has no line to run" 'null' "$(effort ex-31 .restart)"
+check "and stderr says why" \
+  "efforts: shipwright:ex-31 records the agent 'Codex', which is neither claude nor codex, so it has no restart line" \
+  "$(cat "$work/stderr")"
+record_agent ex-31 codex
 
 jq '.failed_projects = ["chandlery"]' "$work/beads.json" > "$work/failed.json"
 mv "$work/failed.json" "$work/beads.json"

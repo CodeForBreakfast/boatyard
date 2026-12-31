@@ -90,7 +90,17 @@ Write the top bead to the bar for the top bead. Put the effort's slug in its met
 bd update <top-bead> --set-metadata effort_slug=<slug>
 ```
 
-Record the host’s runtime choice and any limits on the effort in the top bead. Record direct authorisation there when the host accepts it. A go-ahead question carries its own answer. Then run the bar's test: a fresh steward holding only the top bead and the graph can rebuild the whole effort.
+**Record the agent that the effort's steward runs on,** where the host or a person chose one. A seat that will take the effort over itself records its own agent where nobody chose:
+
+```bash
+bd update <top-bead> --set-metadata effort_agent=<claude|codex>
+```
+
+This key is the only record of the choice, so leave it out of the description. `tally` builds the effort's restart line from it. With no key the line starts Claude Code, so don't guess one.
+
+**To move an effort to the other agent, set the key again** on the word of the host or a person. A steward that is already running stays where it is, so ask it to park. The effort's next start is then on the new agent.
+
+Record any limits on the effort in the top bead. Record direct authorisation there when the host accepts it. A go-ahead question carries its own answer. Then run the bar's test: a fresh steward holding only the top bead and the graph can rebuild the whole effort.
 
 ## Have the effort reviewed
 
@@ -135,7 +145,7 @@ Once the review's findings are fixed, confirm that the graph can be driven. All 
 
 Your current role determines who becomes the steward. Decide it from that role, and don't ask the person.
 
-- **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. If the host requires another runtime or this seat already stewards an effort, start a separate steward instead.
+- **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. If the top bead's `effort_agent` names another agent or this seat already stewards an effort, start a separate steward instead.
 - **A seat that already stewards an effort starts a separate steward** for the effort it musters.
 - **A seat with a standing role hands the start back** when another seat asked it to muster, as *Hand the start back* says. A standing role is one such as answering in a project's channel. The asking seat starts the steward on its own host, so the work runs where it was asked for.
 - **A seat with a standing role starts a separate steward** where it runs, when a person asks it to muster or its host's instructions send it to muster.
@@ -168,7 +178,7 @@ Reply where the seat asked with the top bead, its project and the matching comma
 
 ### Start a separate steward
 
-Use the runtime authorised for the steward on the launching host. Stop and report an unclear choice or missing capability. Run the matching command once in the top bead's project. Keep the Codex prompt single-quoted.
+Use the agent that the top bead's `effort_agent` metadata names, and Claude Code where it names none. Stop and report an agent that the launching host does not authorise or cannot run. Run the matching command once in the top bead's project. Keep the Codex prompt single-quoted.
 
 For Codex run
 
@@ -186,7 +196,7 @@ sign-on --as independent --role steward --cwd <project-checkout> --label <effort
 
 The steward's berth is independent of yours, so closing your seat leaves the steward running. `sign-on` prints the new berth's id. It births the seat in the project's main checkout, where the top bead's tracker and instructions are.
 
-If `sign-on` fails, report its message and keep the same runtime. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the prompt from the matching command to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
+If `sign-on` fails, report its message and keep the same agent. Where the message says your seat is in no multiplexer, because no backend is named or your seat is in no pane, give the human the prompt from the matching command to start by hand, and say which project the top bead lives in. Where they are not at your seat, file it as an action where your host keeps their actions. Where your host names no such place, file nothing, because `tally` lists the effort as parked with ready work and gives its restart line. Where it opened a berth and then got stuck, its message names that berth, so pass the name on for the human to read and close.
 
 **You do not close your own seat.** A seat with a standing role that musters an effort, whether it started the steward, handed the start back or waits for the go-ahead, has to outlive the preparation. Sign off, and whatever role you had before carries on.
 

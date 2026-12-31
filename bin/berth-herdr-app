@@ -403,7 +403,8 @@ resume_seats() {
     [ -n "$session_id" ] || { not_resumed "$terminal" "its session is missing"; continue; }
     mapfile -d '' -t command < <(host_sign_on --relaunch "$session_id" <"$file")
     [ ${#command[@]} -gt 0 ] || { not_resumed "$terminal" "sign-on could not make its command again"; continue; }
-    if [ "${command[-1]}" = "$session_id" ]; then
+    # Codex never starts afresh when it is given a session.
+    if [ "$agent" = codex ] || [ "${command[-1]}" = "$session_id" ]; then
       type_command "$terminal" resumed "${command[@]}"
     else
       echo "berth (herdr-app): the berth $id is started fresh, because its session $session_id has no transcript." >&2
