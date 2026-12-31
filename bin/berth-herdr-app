@@ -280,7 +280,8 @@ restored='.pid != null and (.argv[1] != "-c" or .argv[3] != "berth")
 # A berth's command has ended once its shell has taken the command's place.
 at_a_shell='.pid != null and .foreground.pid == .pid
   and (.foreground.argv[1] != "-c" or .foreground.argv[3] != "berth")'
-seat='(.labels["berth.relationship"] and .labels["claude.session"])'
+seat='(.labels["berth.relationship"] and
+  (.labels["claude.session"] or .labels["codex.session"] or .labels["berth.agent"] == "codex"))'
 
 # Two berth calls at once would each type into the same restored shell, and
 # the second line would land in the agent the first one started. So one call
@@ -336,12 +337,19 @@ from_core='core=("${@:2:$1}"); shift "$(($1 + 1))"
 # command is, and says on the terminal what was done with its shell. hc types
 # nothing into a program that reports itself blocked.
 type_command() { # <terminal> <outcome> <command>...
-  local id pid line berth core
+  local id pid line berth core launch
   capture_id id jq -r .address <<<"$1"
   pid=$(jq -r .pid <<<"$1")
   berth_command
   core_environment
-  printf -v line '%q ' exec "$BASH" -c "$from_core" berth "${#core[@]}" "${core[@]}" "${berth[@]}" "${@:3}"
+  # Only the file name may appear in the shell's history or on screen.
+  launch=$(mktemp "$(state_dir)/launch.XXXXXXXX")
+  {
+    printf '%q ' "$(command -v rm)" -- "$launch"
+    printf '\n'
+    printf '%q ' exec "$BASH" -c "$from_core" berth "${#core[@]}" "${core[@]}" "${berth[@]}" "${@:3}"
+  } >"$launch"
+  printf -v line '%q ' exec "$BASH" "$launch"
   hc_call send -- "$id" "$line" >/dev/null
   hc_call label -- "$id" "berth.restore=$pid $2" >/dev/null
 }
@@ -376,7 +384,7 @@ host_has_sign_on() {
 # starts afresh. sign-on then gets the seat past its startup gate. A restored
 # seat waits while the host has no sign-on, and a later call resumes it.
 resume_seats() {
-  local seats terminal id file command session_id restoring
+  local seats terminal id file command session_id restoring agent
   restore_lock
   mapfile -t seats < <(terminals | jq -c ".[] | select($seat and $restored)")
   if [ ${#seats[@]} -gt 0 ] && ! host_has_sign_on; then
@@ -389,7 +397,10 @@ resume_seats() {
     shell_settled "$id" || continue
     file=$(kept_command "$terminal")
     [ -f "$file" ] || { not_resumed "$terminal" "its command was not kept"; continue; }
-    session_id=$(jq -r '.labels["claude.session"]' <<<"$terminal")
+    agent=$(launch_agent "$id")
+    # shellcheck disable=SC2016 # jq binds the variable.
+    capture_id session_id jq -r --arg agent "$agent" '.labels[$agent + ".session"] // ""' <<<"$terminal"
+    [ -n "$session_id" ] || { not_resumed "$terminal" "its session is missing"; continue; }
     mapfile -d '' -t command < <(host_sign_on --relaunch "$session_id" <"$file")
     [ ${#command[@]} -gt 0 ] || { not_resumed "$terminal" "sign-on could not make its command again"; continue; }
     if [ "${command[-1]}" = "$session_id" ]; then
@@ -857,6 +868,9 @@ open() {
   # parent. A kept terminal comes back as a bare shell when herdr-core
   # restarts, where a terminal not kept would come back finished.
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
+  if [[ $1 = env && ${2:-} = BOATYARD_AGENT=codex ]]; then
+    labels+=(--label berth.agent=codex)
+  fi
   [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
   if [ "$as" = tender ]; then
     record=$(launch_record)
@@ -1066,6 +1080,8 @@ codex_groups() {
   done < <(jq -r 'arrays // [.] | .[] | select(.status.app == "codex")
     | if .foreground == null then [.pid, "direct"]
       elif .foreground.name == "codex-worker" and (.labels["berth.relationship"] == null
+        or (.labels["berth.agent"] == "codex"
+          and .labels["berth.restore"] == ((.pid | tostring) + " resumed"))
         or (.argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
           and (.argv[8] | IN("BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=worker"))))
       then [.pid, .foreground.pid] else empty end | @tsv' <<<"$1")

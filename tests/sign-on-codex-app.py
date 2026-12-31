@@ -1,6 +1,7 @@
 """Exercise the app's session label contract with offline Codex conversations."""
 import json
 import os
+import shutil
 from pathlib import Path
 from queue import Queue
 import subprocess
@@ -11,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 turns = Queue()
+initial_prompts = {}
 
 
 class Turn(BaseHTTPRequestHandler):
@@ -50,6 +52,7 @@ def report(address, prompt, *scope, idle=False, leader=None):
     # The host owns SessionStart. Supply its two labels from the actual turn
     # and foreground client in this yard, without installing a trusted hook.
     messages, thread = turns.get(timeout=15)
+    initial_prompts[thread] = prompt
     assert thread and any(part.get("text") == prompt for item in messages
                           if item.get("role") == "user" for part in item["content"])
     deadline = time.monotonic() + 6
@@ -123,7 +126,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-with subprocess.Popen(["codex", *sys.argv[1:]]) as ui:
+with subprocess.Popen([{shutil.which("codex")!r}, *sys.argv[1:]]) as ui:
     (Path.home() / os.environ["HC_TERMINAL_ID"]).write_text(str(ui.pid))
     sys.exit(ui.wait())
 """)
@@ -177,6 +180,64 @@ def launch(opener, relationship, role, prompt, idle=False, leader=None):
     return address, thread, pid, actor
 
 
+def restore(seats, unidentified):
+    host = Path(os.environ["BERTH_HOST_COMMANDS"]) / "codex"
+    host.write_text(f"""#!{sys.executable}
+import os
+import sys
+from pathlib import Path
+
+address = os.environ["HC_TERMINAL_ID"]
+program = {shutil.which("codex")!r}
+if address in {[address for address, _, _, _, listener in seats if listener]!r}:
+    program = str(Path.home() / "codex-worker")
+os.execv(program, [program, *sys.argv[1:]])
+""")
+    host.chmod(0o700)
+    run("berth", "stop", os.environ["BERTH_YARD"])
+    with subprocess.Popen(["berth", "serve", os.environ["BERTH_YARD"]],
+                          stderr=subprocess.PIPE, text=True) as core:
+        try:
+            time.sleep(1)
+            for address, thread, actor, parent, listener in seats:
+                deadline = time.monotonic() + 25
+                while True:
+                    assert core.poll() is None
+                    terminal = hc("get", address)
+                    if (terminal.get("status") or {}).get("app") == "codex":
+                        break
+                    assert time.monotonic() < deadline, (address, terminal.get("labels"))
+                    time.sleep(0.2)
+                pid = Path(f"/proc/{terminal['pid']}/stat").read_text().split()[7]
+                ui = (Path.home() / address).read_text() if listener else pid
+                proc = Path("/proc") / ui
+                args = (proc / "cmdline").read_bytes().split(b"\0")
+                assert b"resume" in args and thread.encode() in args
+                environment = (proc / "environ").read_bytes().split(b"\0")
+                assert actor.encode() in environment
+                role = "worker" if parent else "steward"
+                assert f"BOATYARD_SEAT_ROLE={role}".encode() in environment
+                followup = f"Continue in {address}"
+                run("berth", "send-text", address, followup)
+                run("berth", "send-key", address, "Enter")
+                messages, resumed = turns.get(timeout=15)
+                assert resumed == thread, (resumed, thread)
+                prompts = [part.get("text") for item in messages if item.get("role") == "user"
+                           for part in item["content"]]
+                assert prompts.count(initial_prompts[thread]) == 1 and prompts[-1] == followup, prompts
+                run("hc", "label", address, f"codex.pid={pid}", f"codex.session={resumed}")
+                [row] = [row for row in listed() if row["id"] == address]
+                assert row["parent"] == parent and row["agent_session"] == thread, row
+                assert actor not in run("berth", "read", address)
+                print(address, "resumed", thread)
+            assert turns.empty(), "a prompt was replayed"
+            outcome = hc("get", unidentified)["labels"].get("berth.restore", "")
+            assert "not resumed" in outcome, outcome
+        finally:
+            core.terminate()
+        assert f"the berth {unidentified} is not resumed" in core.communicate(timeout=10)[1]
+
+
 def untrusted(opener):
     empty = Path.home() / "untrusted"
     empty.mkdir()
@@ -196,6 +257,7 @@ def untrusted(opener):
     screen = run("berth", "read", row["id"])
     assert any(text in screen for text in ("Trust these hooks", "Trust this hook", "Hooks need review"))
     print(row["id"], "hook trust remains unanswered")
+    return row["id"]
 
 
 os.environ["HC_SESSION"] = os.environ["BERTH_YARD"]
@@ -218,7 +280,7 @@ wire_api = "responses"
     prompt = "Count the stars"
     caller = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
                 "--", "bash", "-mc", 'codex --no-daemon "$1"; wait', "bash", prompt)["address"]
-    untrusted(caller)
+    unidentified = untrusted(caller)
     first, pid = report(caller, prompt, "--all")
     another = "Name a planet"
     neighbour = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
@@ -226,7 +288,7 @@ wire_api = "responses"
     neighbour_thread, neighbour_pid = report(neighbour, another, "--all")
     check_session(caller, first, "--all")
     direct, direct_thread, _, direct_actor = launch(caller, "independent", "steward", "Find Mars")
-    _, direct_child, _, worker_actor = launch(direct, "worker", "worker", "Find Venus")
+    direct_worker, direct_child, _, worker_actor = launch(direct, "worker", "worker", "Find Venus")
     assert direct_actor != worker_actor
     listener = "codex-worker" if Path("/proc/self").exists() else None
     seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars",
@@ -237,7 +299,7 @@ wire_api = "responses"
             address = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
                          "--", "bash", "-mc", '"$1" --no-daemon "$2"; wait', "bash",
                          group_launcher(listener), question)["address"]
-            thread, process = report(address, question, "--all", leader=listener)
+            thread, _ = report(address, question, "--all", leader=listener)
             manual.append((address, thread))
             assert address not in {row["id"] for row in listed()}
         assert manual[0][1] != manual[1][1]
@@ -275,3 +337,6 @@ wire_api = "responses"
     print("missing, invalid and stale labels rejected")
     if listener:
         launch(seat, "worker", "worker", "Find a comet", leader="other-worker")
+        restore([(direct, direct_thread, direct_actor, None, False),
+                 (direct_worker, direct_child, worker_actor, direct, False),
+                 (seat, second, actor, None, True), (worker, third, child, seat, True)], unidentified)

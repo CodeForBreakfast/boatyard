@@ -197,12 +197,17 @@ codex_unused() { # <Codex home>
 }
 
 relaunch_codex() { # <session> <Codex home>
-  local session=$1 home=$2 model at files=() flags=()
+  local session=$1 home=$2 model at file files=() flags=() global=()
   local effort='^model_reasoning_effort="(none|minimal|low|medium|high|xhigh)"$'
   command[program]=${SIGN_ON_CODEX:-codex}
   # Only replay options sign-on can write. Codex restores extra directories
   # with its saved workspace and refuses --add-dir before it has resumed.
-  for ((at = program + 1; at < ${#command[@]}; at += 2)); do
+  at=$((program + 1))
+  if [ "${command[at]:-}" = --no-daemon ]; then
+    global+=(--no-daemon)
+    at=$((at + 1))
+  fi
+  for ((; at < ${#command[@]}; at += 2)); do
     [ -n "${command[at+1]:-}" ] || die "incomplete Codex launch option."
     case ${command[at]} in
       --) [ $((at + 2)) = "${#command[@]}" ] || die "more than one Codex prompt."; break ;;
@@ -224,9 +229,9 @@ relaunch_codex() { # <session> <Codex home>
 
   # A session name can select a different conversation. Accept only an id
   # and the matching rollout, even when several seats share the folder.
-  [[ $session =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-    die "herdr did not report a Codex session id."
-  files=("$home"/sessions/*/*/*/rollout-*-"$session".jsonl)
+  for file in "$home"/sessions/*/*/*/rollout-*.jsonl; do
+    [[ ${file##*/} = rollout-*-"$session".jsonl ]] && files+=("$file")
+  done
   [[ ${#files[@]} = 1 && -f ${files[0]} ]] ||
     die "cannot identify a single rollout for this Codex conversation."
   model=$(jq -ner --arg id "$session" '
@@ -237,7 +242,7 @@ relaunch_codex() { # <session> <Codex home>
     | strings | select(length > 0 and (startswith("-") | not))
   ' 2>/dev/null <"${files[0]}") || die "cannot read the model of this Codex conversation."
 
-  printf '%s\0' "${command[@]:0:program+1}" resume --model "$model" "${flags[@]}" "$session"
+  printf '%s\0' "${command[@]:0:program+1}" "${global[@]}" resume --model "$model" "${flags[@]}" "$session"
 }
 
 # The command holds the seat's environment, secrets included, so no message
