@@ -321,11 +321,11 @@ In Claude Code the plugin's mod tells it:
 - **On a resume of a marked session, the mod submits one message.** It tells the seat to run the wake ritual's reachable half, then its reconstruct half. A worker, a person's session, a fresh start and a compaction get nothing.
 - **The message waits until the session's interface has mounted.** Claude Code runs its start hooks before that, and refuses a prompt until it has. A resumed session with no interface, such as a `-p` run, gets nothing.
 
-In Codex `sign-on --relaunch` tells it, because a Codex hook can add to a turn but cannot start one:
+In Codex `sign-on --relaunch` tells it:
 
-- **The message is the prompt of the `codex resume` command,** so Codex holds it behind any trust dialog until a person has answered. It names `$boatyard-steward`, which loads the steward's instructions again.
+- **The message is the prompt of the `codex resume` command.** It names `$boatyard-steward`, which loads the steward's instructions again.
 - **The role in the kept launch command marks a steward.** A seat launched as anything else gets nothing. That includes a person's seat that took an effort over in place, so the person there tells it to run the ritual.
-- **A seat that starts afresh gets its launch prompt alone.** A compaction never runs `--relaunch`.
+- **A seat that starts afresh gets its launch prompt alone.**
 
 ## A compacted seat
 
