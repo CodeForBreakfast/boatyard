@@ -260,6 +260,12 @@ bd update t-1 --unset-metadata effort_hold
 
 A steward that is already running carries on, so ask it to park.
 
+An effort's steward runs on Claude Code unless `effort_agent` on the top bead names `codex`. `tally`'s restart line follows the key. To move an effort, park its steward and set the key again:
+
+```sh
+bd update t-1 --set-metadata effort_agent=codex
+```
+
 When herdr restores its session, each seat that `sign-on` started comes back as it was launched, on your current Claude Code and the latest version of its model, and past its startup prompt. herdr needs `berth`, `berth-herdr` and `sign-on` on the `PATH` of its panes for that. A Claude Code that a person started by hand stops at the startup prompt. To get it past, have your shell run this in the background in a pane that herdr restores, before Claude Code starts:
 
 ```sh

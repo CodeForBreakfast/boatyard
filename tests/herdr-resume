@@ -179,8 +179,10 @@ check "in a folder only its user can enter" 700 "$(stat -c %a "$(dirname "$kept"
 thread=11111111-aaaa-4aaa-bbbb-111111111111
 other=harbour.β
 rollouts=$HOME/.codex/sessions/2031/04/01
+helm=22222222-aaaa-4aaa-bbbb-222222222222
+deckhand=44444444-aaaa-4aaa-bbbb-444444444444
 mkdir -p "$rollouts" "$work/unused"
-for session in "$thread" "$other"; do
+for session in "$thread" "$other" "$helm" "$deckhand"; do
   cat >"$rollouts/rollout-morning-$session.jsonl" <<ROLL
 {"type":"session_meta","payload":{"id":"$session"}}
 {"type":"turn_context","payload":{"model":"first-model"}}
@@ -204,7 +206,9 @@ mv "$rollouts/rollout-evening-$thread.jsonl" "$work/copy"
 
 one=$(seat one "$thread" --agent codex --model first-model --effort high --add-dir "$work/extra" --env "PRIVATE_VALUE=$value" "ask once")
 two=$(seat two "$other" --agent codex)
-fresh=$(seat fresh "" --agent codex --env "CODEX_HOME=$work/unused" "first turn")
+codex_steward=$(seat codex_steward "$helm" --agent codex --role steward '$boatyard-steward t-1')
+codex_worker=$(seat codex_worker "$deckhand" --agent codex --role worker '$boatyard-worker #forge/paint-t-2')
+fresh=$(seat fresh "" --agent codex --role steward --env "CODEX_HOME=$work/unused" "first turn")
 lost=$(seat lost "" --agent codex "do not repeat")
 touch "$HOME/.codex/history.jsonl"
 touch "$work/two/untrusted"
@@ -248,6 +252,13 @@ check "Codex runs the current host command" new "$(cat "$work/one/version.2")"
 check "Codex keeps its environment" "" "$(names "$work/one/env.1" "$work/one/env.2")"
 check "the other seat resumes its own conversation" "resume --model last-model $other" "$(args two 2)"
 check "the seat with no turn gets its prompt" "-- first turn" "$(args fresh 2)"
+eventually started codex_steward 2
+eventually started codex_worker 2
+wake=$(args codex_steward 2)
+check "a Codex steward resumes its own conversation" "resume --model last-model $helm" "${wake%% \$*}"
+check "and is told to run the whole wake ritual, with its skill" true \
+  "$([[ $wake == *" $helm \$boatyard-steward "*"Reachable, then Reconstruct"* ]] && echo true || echo false)"
+check "a Codex worker is told nothing" "resume --model last-model $deckhand" "$(args codex_worker 2)"
 # herdr can already list a pane while its terminal still waits to start.
 refused() { berth read "$lost" 2>/dev/null | grep -q 'cannot name'; }
 check "the berth explains why" true "$(eventually refused && echo true)"
@@ -271,7 +282,11 @@ check "with the same environment" "" "$(names "$work/steward/env.1" "$work/stewa
 
 eventually started one 3
 check "Codex resumes again on a second restart" "$(args one 2)" "$(args one 3)"
+eventually started codex_steward 3
+check "a Codex steward is told again on a second restart" "$wake" "$(args codex_steward 3)"
 berth close "$one"
+berth close "$codex_steward"
+berth close "$codex_worker"
 
 echo "# a berth that closes"
 

@@ -59,8 +59,9 @@ the tag sign-on.
 command that brings the seat back on <session>, each word ending in a null.
 It uses the current host command for a sign-on seat. Claude Code runs the
 latest version of its model family. Codex resumes the named conversation on
-its last model. A fresh start keeps the prompt. Where a Codex conversation
-cannot be identified safely, the seat stays stopped.
+its last model, and tells a steward to run its wake ritual. A fresh start
+keeps the prompt. Where a Codex conversation cannot be identified safely, the
+seat stays stopped.
 EOF
   exit 2
 }
@@ -196,8 +197,12 @@ codex_unused() { # <Codex home>
   done
 }
 
-relaunch_codex() { # <session> <Codex home>
-  local session=$1 home=$2 model at file files=() flags=() global=()
+# A restored conversation is idle until something prompts it, and a steward's
+# wake ritual cannot tell a restore from a notification by itself.
+codex_steward_wake='$boatyard-steward Your multiplexer restored this session, so treat this as a multiplexer restore, not as a notification or a compaction. Read all of waking.md beside the steward skill before you act, then run its whole wake ritual on the top bead you already steward: Reachable, then Reconstruct.'
+
+relaunch_codex() { # <session> <Codex home> <role>
+  local session=$1 home=$2 role=$3 wake=() model at file files=() flags=() global=()
   local effort='^model_reasoning_effort="(none|minimal|low|medium|high|xhigh)"$'
   command[program]=${SIGN_ON_CODEX:-codex}
   # Only replay options sign-on can write. Codex restores extra directories
@@ -242,14 +247,15 @@ relaunch_codex() { # <session> <Codex home>
     | strings | select(length > 0 and (startswith("-") | not))
   ' 2>/dev/null <"${files[0]}") || die "cannot read the model of this Codex conversation."
 
-  printf '%s\0' "${command[@]:0:program+1}" "${global[@]}" resume --model "$model" "${flags[@]}" "$session"
+  [ "$role" != steward ] || wake=("$codex_steward_wake")
+  printf '%s\0' "${command[@]:0:program+1}" "${global[@]}" resume --model "$model" "${flags[@]}" "$session" "${wake[@]}"
 }
 
 # The command holds the seat's environment, secrets included, so no message
 # here repeats any of it.
 relaunch() { # <session>
   local session=$1 command=() program=0 launched_here="" config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-  local home=$HOME codex_home=${CODEX_HOME:-}
+  local home=$HOME codex_home=${CODEX_HOME:-} role=""
   local word prompt_at model_at="" at transcript model="" resumed_model=""
   mapfile -d '' -t command
   word=${command[0]:-}
@@ -262,12 +268,13 @@ relaunch() { # <session>
         CODEX_HOME=*) codex_home=${word#*=} ;;
         CLAUDE_CONFIG_DIR=*) config=${word#*=} ;;
         BOATYARD_COMPACT_THRESHOLD=*) launched_here=1 ;;
+        BOATYARD_SEAT_ROLE=*) role=${word#*=} ;;
       esac
     done
   fi
   [ "$program" -lt "${#command[@]}" ] || die "the launch command to bring back names no program."
   if [ "${command[1]:-}" = BOATYARD_AGENT=codex ] && [ "$program" -gt 1 ]; then
-    relaunch_codex "$session" "${codex_home:-$home/.codex}"
+    relaunch_codex "$session" "${codex_home:-$home/.codex}" "$role"
     return
   fi
   # Only sign-on's own launches are known to run the host's Claude Code.

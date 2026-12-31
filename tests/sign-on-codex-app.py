@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 turns = Queue()
 initial_prompts = {}
+early_turns = {}
 
 
 class Turn(BaseHTTPRequestHandler):
@@ -28,6 +29,20 @@ class Turn(BaseHTTPRequestHandler):
             return
         turns.put((body["input"], self.headers["thread-id"]))
         threading.Event().wait(90)
+
+
+def turn_of(thread):
+    # Restored stewards start their turns by themselves, in any order.
+    while thread not in early_turns:
+        messages, other = turns.get(timeout=15)
+        assert other not in early_turns, other
+        early_turns[other] = messages
+    return early_turns.pop(thread)
+
+
+def last_prompt(messages):
+    return [part.get("text") for item in messages if item.get("role") == "user"
+            for part in item["content"]][-1]
 
 
 def run(*args):
@@ -257,20 +272,23 @@ os.execv(program, [program, *sys.argv[1:]])
                 assert actor.encode() in environment
                 role = "worker" if parent else "steward"
                 assert f"BOATYARD_SEAT_ROLE={role}".encode() in environment
+                if role == "steward":
+                    wake = last_prompt(turn_of(thread))
+                    assert "Reachable, then Reconstruct" in wake, wake
+                    run("berth", "send-key", address, "Escape")
                 followup = f"Continue in {address}"
                 run("berth", "send-text", address, followup)
                 run("berth", "send-key", address, "Enter")
-                messages, resumed = turns.get(timeout=15)
-                assert resumed == thread, (resumed, thread)
+                messages = turn_of(thread)
                 prompts = [part.get("text") for item in messages if item.get("role") == "user"
                            for part in item["content"]]
                 assert prompts.count(initial_prompts[thread]) == 1 and prompts[-1] == followup, prompts
-                run("hc", "label", address, f"codex.pid={pid}", f"codex.session={resumed}")
+                run("hc", "label", address, f"codex.pid={pid}", f"codex.session={thread}")
                 [row] = [row for row in listed() if row["id"] == address]
                 assert row["parent"] == parent and row["agent_session"] == thread, row
                 assert actor not in run("berth", "read", address)
                 print(address, "resumed", thread)
-            assert turns.empty(), "a prompt was replayed"
+            assert turns.empty() and not early_turns, "a prompt was replayed"
             outcome = hc("get", unidentified)["labels"].get("berth.restore", "")
             assert "not resumed" in outcome, outcome
         finally:

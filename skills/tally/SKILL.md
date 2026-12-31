@@ -27,12 +27,12 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    | `asks` | The open beads labelled `human` in the effort, each with its id and title. Each is a question, or an action only the human can take. |
    | `seats` | Each bead in the effort that names a berth in its `agent_pane`, with that berth's id. |
    | `hold` | The host's reason for holding the effort, or `null` where it is not held. An empty reason still means held. |
-   | `restart` | The `sign-on` line that starts a steward on the top bead in its project's checkout, or `null` where there is no line to run, as for a held effort. |
+   | `restart` | The `sign-on` line that starts a steward on the top bead in its project's checkout, on the agent that the top bead's `effort_agent` metadata records: `codex` or `claude`. With no record it starts Claude Code. It is `null` where there is no line to run, as for a held effort or a record that names any other agent. |
 
-   A project `bdi` could not read is named on stderr, so say its efforts are missing from the tally. The parked efforts that are ready to resume are the lines with no steward, no hold and some ready work:
+   A project `bdi` could not read is named on stderr, so say its efforts are missing from the tally. An effort whose `effort_agent` names any other agent is named there too. The parked efforts that are ready to resume are the lines with no steward, a restart line and some ready work:
 
    ```bash
-   <base directory>/efforts | jq -c 'select(.steward == null and .hold == null and .ready > 0)'
+   <base directory>/efforts | jq -c 'select(.steward == null and .restart != null and .ready > 0)'
    ```
 2. **Find the seats waiting in their berths.** A seat whose berth reads `blocked` is waiting on the human there, at a permission or at a startup gate its steward could not pass. Only the human can clear it, in that berth. A berth is still its bead's seat only while a yard holds its id with the right label. A worker's berth is labelled with the bead it sits on, and a steward's with the effort's slug:
 
@@ -47,7 +47,7 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
 
    Only this machine's yards answer, so say that a seat blocked on any other machine is missing.
 3. **Roll up, the efforts that need the human first.** A held effort is only ever 🔴 or 🟣, and its line says that it is held, and why, whichever it is. Where it has a steward, the line also says that the steward is still running. Give no line to start it. Give one line per effort:
-   - ⚫ **Parked with ready work.** No steward, and `ready` above zero. Give its `restart` line.
+   - ⚫ **Parked with ready work.** No steward, and `ready` above zero. Give its `restart` line, or what stderr said where it has none.
    - 🔴 **Waiting on you.** It has an open question or action, a move of yours on a gate, or a seat blocked in its berth.
    - 🟣 **Held by its host.** `hold` is not `null`, and nothing in the effort waits on the human.
    - 🟡 **Waiting on a merge.** No ready work, and open gates. These gates wait on someone other than the human, such as a seat's merge or a check.
