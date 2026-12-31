@@ -199,6 +199,7 @@ codex_unused() { # <Codex home>
 
 # A restored conversation is idle until something prompts it, and a steward's
 # wake ritual cannot tell a restore from a notification by itself.
+# shellcheck disable=SC2016 # Codex reads the skill's name
 codex_steward_wake='$boatyard-steward Your multiplexer restored this session, so treat this as a multiplexer restore, not as a notification or a compaction. Read all of waking.md beside the steward skill before you act, then run its whole wake ritual on the top bead you already steward: Reachable, then Reconstruct.'
 
 relaunch_codex() { # <session> <Codex home> <role>

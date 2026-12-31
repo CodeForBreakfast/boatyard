@@ -218,6 +218,7 @@ restarts_with() { # <top>
   bash -c "$(jq -r --arg top "$1" 'select(.top == $top) | .restart' <<<"$output")"
 }
 
+# shellcheck disable=SC2016 # Codex reads the skill's name
 check "an effort recorded for Codex restarts a Codex steward, its dollar sign whole" \
   '--agent|codex|--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|oar-lock|$boatyard-steward ex-30|' \
   "$(restarts_with ex-30)"
@@ -231,6 +232,7 @@ record_agent ex-31 codex
 output=$(bash "$efforts")
 check "an effort moved to Claude Code restarts there" \
   '--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|oar-lock|/boatyard:steward ex-30|' "$(restarts_with ex-30)"
+# shellcheck disable=SC2016 # Codex reads the skill's name
 check "an effort moved to Codex restarts there" \
   '--agent|codex|--as|independent|--role|steward|--cwd|/srv/yard/shipwright|--label|bow-thruster|$boatyard-steward ex-31|' \
   "$(restarts_with ex-31)"

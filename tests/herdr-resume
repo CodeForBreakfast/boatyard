@@ -206,7 +206,9 @@ mv "$rollouts/rollout-evening-$thread.jsonl" "$work/copy"
 
 one=$(seat one "$thread" --agent codex --model first-model --effort high --add-dir "$work/extra" --env "PRIVATE_VALUE=$value" "ask once")
 two=$(seat two "$other" --agent codex)
+# shellcheck disable=SC2016 # Codex reads the skill's name
 codex_steward=$(seat codex_steward "$helm" --agent codex --role steward '$boatyard-steward t-1')
+# shellcheck disable=SC2016 # Codex reads the skill's name
 codex_worker=$(seat codex_worker "$deckhand" --agent codex --role worker '$boatyard-worker #forge/paint-t-2')
 fresh=$(seat fresh "" --agent codex --role steward --env "CODEX_HOME=$work/unused" "first turn")
 lost=$(seat lost "" --agent codex "do not repeat")
