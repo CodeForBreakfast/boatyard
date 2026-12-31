@@ -177,7 +177,7 @@ check "in a folder only its user can enter" 700 "$(stat -c %a "$(dirname "$kept"
 
 # Two seats share a folder and Codex home. One switched model after launch.
 thread=11111111-aaaa-4aaa-bbbb-111111111111
-other=22222222-aaaa-4aaa-bbbb-222222222222
+other=harbour.β
 rollouts=$HOME/.codex/sessions/2031/04/01
 mkdir -p "$rollouts" "$work/unused"
 for session in "$thread" "$other"; do
