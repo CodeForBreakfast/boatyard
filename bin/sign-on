@@ -353,7 +353,12 @@ if [ "${1:-}" = --pass-gate ]; then
   elif [ -z "${BERTH_BACKEND:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then
     export BERTH_BACKEND=herdr-app
   fi
-  id=${2:-$(berth id)}
+  if [ -n "${2:-}" ]; then
+    id=$2
+  else
+    id=$(berth id && printf .)
+    id=${id%$'\n.'}
+  fi
   stuck() {
     die "the berth $id $1, so a person has to get it past its startup gate."
   }
@@ -362,7 +367,8 @@ if [ "${1:-}" = --pass-gate ]; then
   yard=$(berth yard)
   gates=${XDG_STATE_HOME:-$HOME/.local/state}/berth/sign-on
   mkdir -p "$gates"
-  exec {passing}>"$gates/${BERTH_BACKEND:-}.$yard.$id.lock"
+  gate_key=$(printf '%s\0' "${BERTH_BACKEND:-}" "$yard" "$id" | sha256sum)
+  exec {passing}>"$gates/${gate_key%% *}.lock"
   flock -n "$passing" || exit 0
   # A shell can start this watcher too, before the agent has even drawn.
   # Consult the saved launch before considering a Claude Code gate.
@@ -561,7 +567,9 @@ else
   program=${SIGN_ON_CODEX:-codex}
 fi
 command+=("BOATYARD_SEAT_ROLE=$role" "BEADS_ACTOR=$actor" "${env[@]}" "$program" "${flags[@]}" "${prompt[@]}")
-id=$(berth open --as "$as" ${place:+"$place"} ${focus:+--focus} --cwd "$cwd" ${label:+--label "$label"} -- "${command[@]}")
+# Keep newlines that belong to the berth id.
+id=$(berth open --as "$as" ${place:+"$place"} ${focus:+--focus} --cwd "$cwd" ${label:+--label "$label"} -- "${command[@]}" && printf .)
+id=${id%$'\n.'}
 
 stuck() {
   die "the berth $id $1. It is left open to read: berth read $id, then berth close $id."

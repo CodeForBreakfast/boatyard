@@ -92,6 +92,28 @@ def report(address, prompt, *scope, idle=False, leader=None):
     return thread, pid
 
 
+def opaque_addresses(terminal, thread):
+    state = Path(os.environ["XDG_STATE_HOME"]) / "berth/herdr-app" / os.environ["BERTH_YARD"]
+    paths = set()
+    for address in ["port", "Port", "port\n", "port.1", "port%2E1", "t8qx", "../deck/port",
+                    "--flag", "a * [b]", "Σ\tline\nend", "007", "/" * 100]:
+        row = dict(terminal, address=address)
+        result = run("bash", "-c", r"""
+            source "$BERTH_APP_ADAPTER" yard >/dev/null
+            list_rows berths "[$1]"
+            kept_command "$1"
+            held_text "$2"
+        """, "bash", json.dumps(row), address)
+        listing, command, held = result.rsplit("\n", 2)
+        [listed_row] = json.loads(listing)
+        assert listed_row["id"] == address and listed_row["agent_session"] == thread, listing
+        for path in [command, held]:
+            assert Path(path).parent == state and path.casefold() not in paths, path
+            Path(path).touch(exist_ok=False)
+            paths.add(path.casefold())
+    print("opaque addresses retain the managed session")
+
+
 def group_launcher(name):
     # Run the real UI as a child of a Python foreground group leader.
     path = Path.home() / name
@@ -209,6 +231,12 @@ wire_api = "responses"
     listener = "codex-worker" if Path("/proc/self").exists() else None
     seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars",
                                         leader=listener)
+    if listener:
+        opaque_addresses(hc("get", seat), second)
+        run("hc", "label", seat, f"codex.pid={pid}")
+        check_session(seat, None)
+        run("hc", "label", seat, f"codex.pid={other}")
+        check_session(seat, second)
     worker, third, _, child = launch(seat, "worker", "worker", "Find the moon", idle=True, leader=listener)
     expected = {first, neighbour_thread, direct_thread, direct_child, second, third}
     assert actor != child and len(expected) == 6

@@ -231,6 +231,8 @@ window_keeps "$(pairs 0.5 0.5)"
 check "a tender lies as the window placed it later" no "$(berth rearranged "$view")"
 window_keeps "$(document 'tab("tb1"; [lead(0.5), view(0.25), notes(0.25)])')"
 check "a pane that shows no terminal may open beside it" no "$(berth rearranged "$view")"
+window_keeps "$(jq -c --arg id "$view" '.spaces[0].tabs[0].root.children[2].id = $id' <<<"$(kept value)")"
+check "a pane can have the same id as a terminal" no "$(berth rearranged "$view")"
 berth layout "$view" --beside --share 40 >/dev/null
 check "a layout of berth's own is no change of a person's" no "$(berth rearranged "$view")"
 window_keeps "$(jq -c '.spaces[0].tabs[0].root.children[0].type = "grid"' <<<"$(kept value)")"
