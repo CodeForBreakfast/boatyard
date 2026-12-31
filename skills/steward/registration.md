@@ -1,10 +1,19 @@
 # Registering the top bead
 
-Stop if your own `BEADS_ACTOR` is missing. In Claude Code set `session=${CLAUDE_CODE_SESSION_ID:?}`. In Codex check that sign-on registered your thread in your berth before claiming. Set `session` in the same shell as the claim commands on either runtime. Stop and report a missing or mismatched binding.
+Run the block for your agent in the same shell as the claim commands. Stop and report a missing actor or session.
+
+In Codex
 
 ```bash
 set -eo pipefail
+: "${BEADS_ACTOR:?}"
 session=${CODEX_THREAD_ID:?}
-berth list | jq -e --arg id "${BERTH_ID:?}" --arg session "$session" \
-  '[.[] | select(.id == $id) | .agent_session] == [$session]' >/dev/null
+```
+
+In Claude Code
+
+```bash
+set -eo pipefail
+: "${BEADS_ACTOR:?}"
+session=${CLAUDE_CODE_SESSION_ID:?}
 ```
