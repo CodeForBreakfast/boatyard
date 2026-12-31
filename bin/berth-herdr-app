@@ -1065,9 +1065,9 @@ codex_groups() {
     printf '%s:%s\n' "$root" "$pid"
   done < <(jq -r 'arrays // [.] | .[] | select(.status.app == "codex")
     | if .foreground == null then [.pid, "direct"]
-      elif .foreground.name == "codex-worker" and .labels["berth.relationship"] != null
-        and .argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
-        and (.argv[8] | IN("BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=worker"))
+      elif .foreground.name == "codex-worker" and (.labels["berth.relationship"] == null
+        or (.argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
+          and (.argv[8] | IN("BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=worker"))))
       then [.pid, .foreground.pid] else empty end | @tsv' <<<"$1")
 }
 
@@ -1080,7 +1080,7 @@ codex_session='def codex_pid:
 def codex_session:
   .labels["codex.pid"] as $pid |
   if (($pid // "") | test("^[1-9][0-9]*\\z")) and $pid == codex_pid
-    and ((.labels["codex.session"] // "") | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z"))
+    and (.labels["codex.session"] // "") != ""
   then .labels["codex.session"] else null end;'
 
 codex_ready() { # <id> <launch>

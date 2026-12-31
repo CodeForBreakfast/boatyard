@@ -232,6 +232,20 @@ wire_api = "responses"
     seat, second, other, actor = launch(caller, "independent", "steward", "Look at the stars",
                                         leader=listener)
     if listener:
+        manual = []
+        for question in ["Name a star", "Name a moon"]:
+            address = hc("run", "--bg", "--no-parent", "--no-notify", "--cwd", project,
+                         "--", "bash", "-mc", '"$1" --no-daemon "$2"; wait', "bash",
+                         group_launcher(listener), question)["address"]
+            thread, process = report(address, question, "--all", leader=listener)
+            manual.append((address, thread))
+            assert address not in {row["id"] for row in listed()}
+        assert manual[0][1] != manual[1][1]
+        for address, thread in manual:
+            check_session(address, thread, "--all")
+        run("hc", "label", seat, "codex.session=river / Σ")
+        check_session(seat, "river / Σ")
+        run("hc", "label", seat, f"codex.session={second}")
         opaque_addresses(hc("get", seat), second)
         run("hc", "label", seat, f"codex.pid={pid}")
         check_session(seat, None)
@@ -249,7 +263,9 @@ wire_api = "responses"
     assert sessions >= expected
     for address, thread in [(seat, second), (worker, third)]:
         check_session(address, thread)
-    for session, process in [("", ""), ("", pid), ("invalid", pid), (first, ""),
+    run("hc", "label", caller, "codex.session=invalid", f"codex.pid={pid}")
+    check_session(caller, "invalid", "--all")
+    for session, process in [("", ""), ("", pid), (first, ""),
                              (first, "invalid"), (first, other), (second, other),
                              (neighbour_thread, neighbour_pid)]:
         run("hc", "label", caller, f"codex.session={session}", f"codex.pid={process}",
