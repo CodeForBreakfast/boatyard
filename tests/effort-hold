@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The command a seat reads an effort's hold with, taken from its page and run
+# against the pinned bd. Only the words "not held" may let a start go ahead, so
+# they must never come out of a tracker or a bead that could not be read. See
+# references/effort-hold.md.
+#
+# Run it as: effort-hold <path to references/effort-hold.md>, with bd on the
+# path. It makes its own throwaway tracker.
+#
+# Needs: bash, coreutils, gawk, gnugrep, jq, bd.
+set -uo pipefail
+
+page=${1:?usage: effort-hold <path to references/effort-hold.md>}
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+block_with() { # <text>
+  awk -v text="$1" '
+    /^ *```bash$/ { inside = 1; block = ""; next }
+    /^ *```$/ { if (inside && index(block, text)) { printf "%s", block; exit } inside = 0; next }
+    inside { block = block $0 "\n" }
+  ' "$page"
+}
+
+run_block() { # <text> <bead>
+  local block
+  block=$(block_with "$1")
+  [ -n "$block" ] || { echo "the page has no command with $1"; return; }
+  bash -c "${block//<top-bead>/$2}" 2>/dev/null
+}
+
+read_hold() { # <bead>
+  run_block "bd show" "$1"
+}
+
+# bd warns on stderr about settings this throwaway tracker does not need.
+quiet_bd() {
+  bd "$@" 2>/dev/null
+}
+
+export HOME="$work/home" BEADS_DIR="$work/.beads" BD_NON_INTERACTIVE=1
+mkdir -p "$HOME"
+cd "$work" || exit 1
+bd init --prefix t --skip-agents --non-interactive >/dev/null 2>&1 \
+  || { echo "FAIL: bd init"; exit 1; }
+
+plain=$(quiet_bd create --silent --title "an effort with no metadata")
+check "an effort with no metadata is not held" "not held" "$(read_hold "$plain")"
+
+top=$(quiet_bd create --silent --title "an effort")
+quiet_bd update "$top" --set-metadata effort_slug=kiln >/dev/null
+check "an effort with a slug alone is not held" "not held" "$(read_hold "$top")"
+
+for reason in "the kiln is booked until Friday" "not held" false 0 ""; do
+  quiet_bd update "$top" --set-metadata "effort_hold=$reason" >/dev/null
+  check "the value '$reason' holds the effort, and is given as the reason" "held: $reason" "$(read_hold "$top")"
+done
+
+run_block "--unset-metadata effort_hold" "$top" >/dev/null
+check "an effort is not held once the hold is removed" "not held" "$(read_hold "$top")"
+check "removing the hold keeps the slug" kiln \
+  "$(quiet_bd show "$top" --json | jq -r '.[0].metadata.effort_slug')"
+
+check "a bead that is not there prints nothing" "" "$(read_hold t-missing)"
+check "a tracker that is not there prints nothing" "" "$(BEADS_DIR="$work/nowhere" read_hold "$top")"
+
+rm -rf "$work"
+[ "$failures" = 0 ]

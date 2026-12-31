@@ -102,7 +102,7 @@ Where delegation is unavailable or forbidden, apply the self-check in `file-bead
 
 ## What waits on the human
 
-Each wait on the human needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed. The go-ahead your host may require is a wait too, and *Wait for the go-ahead* says who watches it.
+Each wait on the human needs an agent watching it. A steward you start, or become, watches them from its first wake. Where no steward starts, because you handed the start back, the effort is held or `sign-on` failed, watch each one and the top bead with beady-eye, and `unwatch` them once the top bead is claimed. The go-ahead your host may require is a wait too, and *Wait for the go-ahead* says who watches it.
 
 ## The readiness gate
 
@@ -131,6 +131,8 @@ Once the review's findings are fixed, confirm that the graph can be driven. All 
 
 **Where your host requires the human's go-ahead before work starts, check that you have it.** Where the host accepts direct consent, a person who asked this seat to muster in its own berth, or who says yes there, has given it, so carry on as below. Otherwise wait for the go-ahead as *Wait for the go-ahead* says, and start no steward until it comes. Where your host has no such rule, carry on as below.
 
+**Then read the effort's hold, right before you start the steward, hand its start back or take the effort over.** A host can hold an effort at any time, even after the go-ahead. `references/effort-hold.md` under the plugin's root gives the command, and says what to do where it prints anything but `not held`. On a held effort, start no steward and hand back no line to start one. If your seat claimed the top bead, let it go as *If you stop before you take the effort over* says. Then sign off.
+
 Your current role determines who becomes the steward. Decide it from that role, and don't ask the person.
 
 - **A seat a person works in takes the effort over itself,** in the berth where the person talked it through. If the host requires another runtime or this seat already stewards an effort, start a separate steward instead.
@@ -150,9 +152,9 @@ Ask once, after the readiness gate. The human's yes covers the whole effort.
    q=$(bd create --silent --labels human,go-ahead --title "<the question>")
    bd dep add <top-bead> "$q"
    ```
-2. **Start no steward, and hand back no line to run now.** Where another seat asked you to muster, reply where it asked with the top bead, the project it lives in and the question bead. Give it the line from *Hand the start back* to run once the question closes with a yes.
+2. **Start no steward, and hand back no line to run now.** Where another seat asked you to muster, reply where it asked with the top bead, the project it lives in and the question bead. Give it the line and the hold command from *Hand the start back*, to run once the question closes with a yes.
 3. **Watch the question with beady-eye while your seat runs.** Where your seat stops before the question closes, hand the watch to whoever your host names.
-4. **The seat that asked for the work starts the steward** when the question closes with a yes. It learns of the yes through its own watch on the question bead, and it starts the steward on its own host. Where you asked for the work yourself, that seat is yours, and you start a separate steward as *Start a separate steward* says. A question that closes without a yes starts no steward.
+4. **The seat that asked for the work starts the steward** when the question closes with a yes. It learns of the yes through its own watch on the question bead, and it starts the steward on its own host, unless the hold it reads right before says otherwise. Where you asked for the work yourself, that seat is yours, and you start a separate steward as *Start a separate steward* says. A question that closes without a yes starts no steward.
 
 ### Take the effort over
 
@@ -162,7 +164,7 @@ Treat the handover as a fresh start in the steward's wake ritual.
 
 ### Hand the start back
 
-Reply where the seat asked with the top bead, its project and the matching command from *Start a separate steward*. The asking seat supplies its own checkout path. Leave the launch to that seat.
+Reply where the seat asked with the top bead, its project and the matching command from *Start a separate steward*. The asking seat supplies its own checkout path. Give it the command that reads the hold too, from `references/effort-hold.md`, and ask it to run that right before the launch and to start nothing unless it prints `not held`. Leave the launch to that seat.
 
 ### Start a separate steward
 
@@ -193,7 +195,7 @@ If `sign-on` fails, report its message and keep the same runtime. Where the mess
 Handing the effort to a steward ends the preparation. A seat that started a separate steward, or handed its start back, does not stay to watch it or to rework the graph, because the steward owns the effort from the moment it runs.
 
 1. **Record the preparation** as your host asks of finished work, such as a journal entry: the effort, the top bead, the beads including foreign ones, the splits and edges you made, and the steward's berth or the seat you handed its start to.
-2. **Say plainly that preparation is finished.** Name the top bead and the steward's berth, the seat you handed the start to, or the go-ahead question the start waits on. A seat that takes the effort over then loads the steward skill. A seat that already stewards an effort goes back to it. Any other seat stops.
+2. **Say plainly that preparation is finished.** Name the top bead and the steward's berth, the seat you handed the start to, the go-ahead question the start waits on, or the hold and its reason. A seat that takes the effort over then loads the steward skill. A seat that already stewards an effort goes back to it. Any other seat stops.
 
 If you could not start the steward and handed the human its line instead, still record and sign off. The graph is the preparation's deliverable, and only the start is left to the human.
 

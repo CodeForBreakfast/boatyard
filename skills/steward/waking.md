@@ -10,6 +10,14 @@ If `current_identity` reports a bound actor, check it against your own seat. Sto
 
 ## Reachable, on a fresh start only
 
+**First read the effort's hold, before you post, register or claim anything.** Read `references/effort-hold.md` under the plugin's root, which is two directories above this skill's base directory, and run its command on the top bead. Go on to step 1 only when it prints `not held`. Where you can't read the hold, say so in your berth with what the command printed, and stop there. **On a held effort, start no worker and keep no claim:**
+
+- **Where a multiplexer restore brought you back and the top bead still names your session,** park the effort as `parking.md` says. Your workers may have come back with you, so first list the seats as step 6 below says, and stand down each one that is still its bead's seat. Wake none of them to carry on.
+- **Where you mustered the effort in this seat,** let the top bead go as *If you stop before you take the effort over* in `skills/muster/SKILL.md` says, and keep its slug.
+- **Otherwise you have claimed nothing,** so leave the top bead as it is.
+
+Unless you parked, end your turn with your berth open, saying there that the effort is held, and why, because you can't tell who asked for this start. If a person there still wants it started, remove the hold as that page says, and carry on from step 1. Any other wake is still a fresh start, so begin it with this check again.
+
 1. **Bind and announce.** Post to the effort's coordination topic: "picking up `<top-bead>`". This binds a seat that is still unbound. Then:
 
    - **Register the effort in the project's index**, as `boatyard-index.md` says.
