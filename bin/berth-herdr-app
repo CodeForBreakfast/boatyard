@@ -1083,7 +1083,9 @@ codex_groups() {
         or (.labels["berth.agent"] == "codex"
           and .labels["berth.restore"] == ((.pid | tostring) + " resumed"))
         or (.argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
-          and (.argv[8] | IN("BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=worker"))))
+          and (.argv[8] | IN("BOATYARD_SEAT_ROLE=person", "BOATYARD_SEAT_ROLE=worker",
+                             "BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=desk",
+                             "BOATYARD_SEAT_ROLE=scheduled"))))
       then [.pid, .foreground.pid] else empty end | @tsv' <<<"$1")
 }
 
