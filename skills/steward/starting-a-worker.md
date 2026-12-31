@@ -63,7 +63,7 @@ For each bead that is ready, or each set of beads you brief together where every
    ```
 3. **Start the seat, with no prompt, once the host has the memory for it.** *Pacing to the host* says how to read it.
 
-   For Codex in herdr, with the default model and medium effort, run
+   For Codex with the default model and medium effort, run
 
    ```bash
    sign-on --agent codex --as worker --role worker --cwd <project-checkout> --label <bead> --effort medium

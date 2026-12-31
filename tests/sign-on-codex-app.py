@@ -182,7 +182,7 @@ def launch(opener, relationship, role, prompt, idle=False, leader=None):
     if relationship == "worker":
         env["BERTH_ID"] = opener
     with subprocess.Popen(
-        ["sign-on", "--agent", "codex", "--as", relationship, "--role", role,
+        ["sign-on", "--agent", "codex", "--as", relationship, *(["--role", role] if role else []),
          "--cwd", project, *([] if idle else [prompt])], env=env, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
     ) as proc:
@@ -214,7 +214,7 @@ def launch(opener, relationship, role, prompt, idle=False, leader=None):
         run("berth", "send-key", address, "Enter")
         thread, pid = report(address, prompt, idle=True, leader=leader)
     entries = hc("get", address)["argv"]
-    assert f"BOATYARD_SEAT_ROLE={role}" in entries
+    assert f"BOATYARD_SEAT_ROLE={role or 'person'}" in entries
     [actor] = [entry for entry in entries if entry.startswith("BEADS_ACTOR=")]
     assert actor.startswith(f"BEADS_ACTOR={relationship}-")
     return address, thread, pid, actor
@@ -364,6 +364,13 @@ wire_api = "responses"
         if record["type"] == "session_meta":
             sessions.add(record["payload"]["id"])
     assert sessions >= expected
+    if listener:
+        for role in ["scheduled", "desk", "person", None]:
+            address, thread, _, _ = launch(caller, "independent", role, f"Describe {role}",
+                                           leader=listener)
+            assert thread not in expected
+            expected.add(thread)
+            run("berth", "close", address)
     for address, thread in [(seat, second), (worker, third)]:
         check_session(address, thread)
     run("hc", "label", caller, "codex.session=invalid", f"codex.pid={pid}")

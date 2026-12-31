@@ -23,6 +23,30 @@ for role in roles:
     entry = root / f"codex/boatyard-{role}"
     assert str(root / f"skills/{role}/SKILL.md") in (entry / "SKILL.md").read_text()
     assert "allow_implicit_invocation: false" in (entry / "agents/openai.yaml").read_text()
+    if role != "worker":
+        instructions = (entry / "SKILL.md").read_text()
+        for stop in ("missing capability", "sign-on gave you", "muster handed you"):
+            assert stop not in instructions, stop
+
+assert "report a missing berth" not in muster.read_text()
+registration = (steward.parent / "registration.md").read_text()
+for requirement in ("BERTH_ID", "berth list", "sign-on", "herdr"):
+    assert requirement not in registration, requirement
+assert "berth list" in worker.read_text() and "BERTH_ID" in worker.read_text()
+
+for variable in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"):
+    [block] = [part.split("```")[0] for part in registration.split("```bash\n")[1:]
+               if variable in part.split("```")[0]]
+    for missing in ("BEADS_ACTOR", variable, None):
+        env = {"PATH": os.environ["PATH"], "BEADS_ACTOR": "reader", variable: "conversation"}
+        if missing:
+            del env[missing]
+        result = subprocess.run(["bash", "-c", block + '\nprintf "%s" "$session"'],
+                                env=env, text=True, capture_output=True)
+        if missing:
+            assert result.returncode and missing in result.stderr and not result.stdout, result
+        else:
+            assert (result.returncode, result.stdout, result.stderr) == (0, "conversation", "")
 
 
 def read_files(paths):

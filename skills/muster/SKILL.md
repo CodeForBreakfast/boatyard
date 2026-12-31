@@ -36,7 +36,7 @@ The top bead is the effort's cold-restart record, as the bar describes. It lives
 
 ## Open the viewer, where your seat will be the steward
 
-**Decide who will steward the effort before you file anything,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too. In Codex report a missing berth before any in-place takeover.
+**Decide who will steward the effort before you file anything,** as *Start the steward* says. Only a seat that will take the effort over itself follows this section. Any other seat claims nothing and opens no viewer, because the viewer belongs beside the steward, and a separate steward opens its own. A seat in no berth, where `berth id` prints no id, skips this section too.
 
 **Until you have read the top bead in the viewer, the top bead is the only bead you touch.** The human watches the graph grow from its first bead, and a script that files the graph and then opens the viewer shows them only the finished one. Knowing every bead you will file changes nothing. So file or adopt the top bead in a Bash call of its own, and give each step below a call of its own, after the one before has returned. Put no command that files, wires or reviews another bead in any of them, or in a call sent alongside them. A title and a first description are enough for the top bead, because you finish it later.
 
