@@ -26,12 +26,13 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    | `moves` | The open gates labelled `human-move` in the effort, whose next move is the human's, such as their merge of a pull request. Each comes with its id and title. |
    | `asks` | The open beads labelled `human` in the effort, each with its id and title. Each is a question, or an action only the human can take. |
    | `seats` | Each bead in the effort that names a berth in its `agent_pane`, with that berth's id. |
-   | `restart` | The `sign-on` line that starts a steward on the top bead in its project's checkout. |
+   | `hold` | The host's reason for holding the effort, or `null` where it is not held. An empty reason still means held. |
+   | `restart` | The `sign-on` line that starts a steward on the top bead in its project's checkout, or `null` where there is no line to run, as for a held effort. |
 
-   A project `bdi` could not read is named on stderr, so say its efforts are missing from the tally. The parked efforts that are ready to resume are the lines with no steward and some ready work:
+   A project `bdi` could not read is named on stderr, so say its efforts are missing from the tally. The parked efforts that are ready to resume are the lines with no steward, no hold and some ready work:
 
    ```bash
-   <base directory>/efforts | jq -c 'select(.steward == null and .ready > 0)'
+   <base directory>/efforts | jq -c 'select(.steward == null and .hold == null and .ready > 0)'
    ```
 2. **Find the seats waiting in their berths.** A seat whose berth reads `blocked` is waiting on the human there, at a permission or at a startup gate its steward could not pass. Only the human can clear it, in that berth. A berth is still its bead's seat only while a yard holds its id with the right label. A worker's berth is labelled with the bead it sits on, and a steward's with the effort's slug:
 
@@ -45,9 +46,10 @@ An effort is open while its top bead is unfinished. Its steward is whoever holds
    ```
 
    Only this machine's yards answer, so say that a seat blocked on any other machine is missing.
-3. **Roll up, the efforts that need the human first.** Give one line per effort:
+3. **Roll up, the efforts that need the human first.** A held effort is only ever 🔴 or 🟣, and its line says that it is held, and why, whichever it is. Where it has a steward, the line also says that the steward is still running. Give no line to start it. Give one line per effort:
    - ⚫ **Parked with ready work.** No steward, and `ready` above zero. Give its `restart` line.
    - 🔴 **Waiting on you.** It has an open question or action, a move of yours on a gate, or a seat blocked in its berth.
+   - 🟣 **Held by its host.** `hold` is not `null`, and nothing in the effort waits on the human.
    - 🟡 **Waiting on a merge.** No ready work, and open gates. These gates wait on someone other than the human, such as a seat's merge or a check.
    - 🟢 **Running clean.** A steward, and none of the above.
    - ⚪ **Parked with nothing ready.** No steward, and nothing to start one for yet. It waits on a date, a status of `blocked`, or work in another effort.
@@ -62,6 +64,9 @@ A compact list, most urgent first:
 🔴 ex-9q7 · chandlery/stock-sync     · waiting on you: ex-9q7.4, which supplier feed to trust
 🔴 ex-5h8 · shipwright/sail-loft     · waiting on you: berth b7 is blocked, the seat on ex-5h8.3
 🔴 ex-6p2 · shipwright/deck-plan     · waiting on you: ex-6p2.2, merge the pull request for the deck plan
+🔴 ex-1t4 · shipwright/keel-bolts    · waiting on you: ex-1t4.1, which bolt grade. Held: the slipway is booked until Friday
+🟣 ex-8f6 · chandlery/rope-order     · held: the budget opens in March
+🟣 ex-2n9 · shipwright/tiller-fit    · held: the slipway is booked until Friday, steward still running
 🟡 ex-3m1 · shipwright/rigging-rules · waiting on 2 merges
 🟢 ex-7d5 · chandlery/price-feed     · running clean
 ⚪ ex-2c6 · chandlery/winter-refit   · parked, nothing ready

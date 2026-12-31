@@ -109,6 +109,12 @@
           touch $out
         '';
 
+        effortHoldTest = pkgs.runCommand "effort-hold-test"
+          { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.gawk pkgs.jq ]; } ''
+          bash ${./tests/effort-hold} ${./references/effort-hold.md}
+          touch $out
+        '';
+
         beadReviewedTest = pkgs.runCommand "bead-reviewed-test"
           { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.jq pkgs.perl ]; } ''
           install -D ${./bin/bead-reviewed} "$TMPDIR/bin/bead-reviewed"
@@ -447,6 +453,7 @@ and a second line"
           worker-handoff-test = workerHandoffTest;
           muster-go-ahead-test = musterGoAheadTest;
           muster-claim-test = musterClaimTest;
+          effort-hold-test = effortHoldTest;
           bead-reviewed-test = beadReviewedTest;
           maintainer-shell-test = maintainerShellTest;
         };

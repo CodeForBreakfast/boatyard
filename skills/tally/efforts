@@ -2,8 +2,8 @@
 # Prints one JSON line per boatyard effort that bdi finds across every
 # configured project: its top bead, its steward, the ready work, gates, the
 # human's moves on gates, the beads labelled human and the berths seated on
-# beads among everything it depends on, and the sign-on line that restarts its
-# steward.
+# beads among everything it depends on, its host's hold, and the sign-on line
+# that restarts its steward unless it is held.
 #
 # Needs: bash, jq, awk, bdi.
 set -euo pipefail
@@ -42,16 +42,17 @@ jq -c --argjson checkouts "$checkouts" '
   | map(min_by(.id | length) as $top
       | {project: $top.project, top: $top.id, also: (map(.id) - [$top.id]),
          slug: $top.metadata.effort_slug, status: $top.status,
+         hold: ($top.metadata | if has("effort_hold") then "\(.effort_hold)" else null end),
          steward: (if $top.lease_expires_at > (now | todate) then $top.assignee else null end),
          closure: (map(.id) | closure)})
   | . as $efforts
   | .[] | . as $effort
   | select(any($efforts[]; .top != $effort.top and any(.closure[]; .id == $effort.top)) | not)
-  | {project, top, also, slug, status, steward,
+  | {project, top, also, slug, status, steward, hold,
      ready: [.closure[] | select(.id != $effort.top and .ready and .issue_type != "gate" and (.labels | index("human") | not))] | length,
      gates: [.closure[] | select(.issue_type == "gate" and (.labels | index("human-move") | not)) | .id],
      moves: [.closure[] | select(.issue_type == "gate" and (.labels | index("human-move"))) | {id, title}],
      asks: [.closure[] | select(.labels | index("human")) | {id, title}],
      seats: [.closure[] | select(.agent.pane.id) | {id, berth: .agent.pane.id}],
-     restart: "sign-on --as independent --role steward --cwd \($checkouts[.project] | @sh) --label \(.slug | @sh) \("/boatyard:steward \(.top)" | @sh)"}
+     restart: (if .hold != null then null else "sign-on --as independent --role steward --cwd \($checkouts[.project] | @sh) --label \(.slug | @sh) \("/boatyard:steward \(.top)" | @sh)" end)}
 ' <<<"$beads"

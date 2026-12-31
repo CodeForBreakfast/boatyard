@@ -251,6 +251,15 @@ sign-on --as independent --cwd ~/src/example-app --label "example-app" --focus
 
 To start an effort, type `/boatyard:muster` and describe the work. Once the work is ready to drive, the seat becomes the effort's steward.
 
+To make an effort wait, set `effort_hold` on its top bead, with your reason as the value. Until you remove the key, no steward starts or restarts the effort, and `tally` shows it as held with your reason:
+
+```sh
+bd update t-1 --set-metadata effort_hold="the kiln is booked until Friday"
+bd update t-1 --unset-metadata effort_hold
+```
+
+A steward that is already running carries on, so ask it to park.
+
 When herdr restores its session, each seat that `sign-on` started comes back as it was launched, on your current Claude Code and the latest version of its model, and past its startup prompt. herdr needs `berth`, `berth-herdr` and `sign-on` on the `PATH` of its panes for that. A Claude Code that a person started by hand stops at the startup prompt. To get it past, have your shell run this in the background in a pane that herdr restores, before Claude Code starts:
 
 ```sh

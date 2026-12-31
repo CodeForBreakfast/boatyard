@@ -90,7 +90,28 @@ cat > "$work/beads.json" <<'EOF'
    "metadata": {"effort_slug": "rigging-rules"}},
   {"project": "shipwright", "id": "ex-9", "status": "open", "issue_type": "gate", "ready": true,
    "blocked_by": [], "agent": null, "labels": ["outcome", "human-move"],
-   "title": "Merge the pull request for the rigging rules", "metadata": {}}
+   "title": "Merge the pull request for the rigging rules", "metadata": {}},
+
+  {"project": "shipwright", "id": "ex-20", "status": "open", "issue_type": "feature", "ready": false,
+   "blocked_by": ["ex-21"], "agent": null, "labels": [],
+   "metadata": {"effort_slug": "deck-plan", "effort_hold": "the slipway is booked until Friday"}},
+  {"project": "shipwright", "id": "ex-21", "status": "open", "issue_type": "task", "ready": true,
+   "blocked_by": [], "agent": null, "labels": [], "metadata": {}},
+
+  {"project": "shipwright", "id": "ex-22", "status": "open", "issue_type": "feature", "ready": false,
+   "blocked_by": ["ex-23", "ex-24"], "agent": null, "labels": [],
+   "metadata": {"effort_slug": "anchor-chain", "effort_hold": ""}},
+  {"project": "shipwright", "id": "ex-23", "status": "open", "issue_type": "task", "ready": true,
+   "blocked_by": [], "agent": null, "labels": ["human"], "title": "Which chain gauge?", "metadata": {}},
+  {"project": "shipwright", "id": "ex-24", "status": "open", "issue_type": "gate", "ready": true,
+   "blocked_by": [], "agent": null, "labels": ["human-move"], "title": "Merge the chain drawings", "metadata": {}},
+
+  {"project": "shipwright", "id": "ex-25", "status": "in_progress", "issue_type": "feature", "ready": false,
+   "blocked_by": ["ex-26"], "agent": null, "labels": [],
+   "assignee": "tiller-steward", "lease_expires_at": "2099-01-01T00:00:00Z",
+   "metadata": {"effort_slug": "tiller-fit", "effort_hold": "the slipway is booked until Friday"}},
+  {"project": "shipwright", "id": "ex-26", "status": "open", "issue_type": "task", "ready": true,
+   "blocked_by": [], "agent": null, "labels": [], "metadata": {}}
 ]}
 EOF
 
@@ -110,10 +131,10 @@ effort() { # <top> <jq filter>
 }
 
 check "one line per effort, folding the effort another depends on and the shared slug" \
-  '["ch-2","ch-3","ex-1","ex-3","ex-7","ex-8"]' "$(jq -sc 'map(.top) | sort' <<<"$output")"
+  '["ch-2","ch-3","ex-1","ex-20","ex-22","ex-25","ex-3","ex-7","ex-8"]' "$(jq -sc 'map(.top) | sort' <<<"$output")"
 
 check "every line holds the fields outside products rely on" '[]' \
-  "$(jq -sc 'map(["project","top","slug","steward","ready","restart"] - keys | select(length > 0)) | unique' <<<"$output")"
+  "$(jq -sc 'map(["project","top","slug","steward","ready","restart","hold"] - keys | select(length > 0)) | unique' <<<"$output")"
 check "an effort names its project and slug" '["shipwright","mast-step"]' "$(effort ex-1 '[.project, .slug]')"
 
 check "an effort with no steward says so" 'null' "$(effort ex-1 .steward)"
@@ -148,6 +169,22 @@ check "a shared slug takes the parent as top" '["ch-2.1"]' "$(effort ch-2 .also)
 check "a checkout under ~ is expanded" \
   "\"sign-on --as independent --role steward --cwd '$HOME/chandlery' --label 'stock-sync' '/boatyard:steward ch-2'\"" \
   "$(effort ch-2 .restart)"
+
+check "an effort its host does not hold has no hold" 'null' "$(effort ex-1 .hold)"
+check "a held effort gives the host's reason" '"the slipway is booked until Friday"' "$(effort ex-20 .hold)"
+check "a held effort with ready work has no line to run" '[1,null]' "$(effort ex-20 '[.ready, .restart]')"
+check "a hold with no reason still holds, and leaves no line to run" '["",null]' "$(effort ex-22 '[.hold, .restart]')"
+check "a held effort still lists its questions and the human's moves" '[["ex-23"],["ex-24"]]' \
+  "$(effort ex-22 '[(.asks | map(.id)), (.moves | map(.id))]')"
+check "a held effort whose steward still runs shows both" \
+  '["tiller-steward","the slipway is booked until Friday",null]' "$(effort ex-25 '[.steward, .hold, .restart]')"
+
+jq '(.beads[] | select(.id == "ex-20") | .metadata) |= del(.effort_hold)' "$work/beads.json" > "$work/released.json"
+mv "$work/released.json" "$work/beads.json"
+output=$(bash "$efforts")
+check "an effort gets its line back once the hold is removed" \
+  "[null,\"sign-on --as independent --role steward --cwd '/srv/yard/shipwright' --label 'deck-plan' '/boatyard:steward ex-20'\"]" \
+  "$(effort ex-20 '[.hold, .restart]')"
 
 jq '.failed_projects = ["chandlery"]' "$work/beads.json" > "$work/failed.json"
 mv "$work/failed.json" "$work/beads.json"
