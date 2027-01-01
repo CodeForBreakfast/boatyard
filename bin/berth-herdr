@@ -423,6 +423,19 @@ run_tender() { # <id> <label> <command>...
   exit 1
 }
 
+# Only sign-on puts the marker first, before any caller's --env.
+launch_agent() { # <id>
+  local file program marker
+  file=$(kept_command "$1")
+  if [ -f "$file" ] && {
+    IFS= read -r -d '' program && IFS= read -r -d '' marker
+  } <"$file" && [[ $program = env && $marker = BOATYARD_AGENT=codex ]]; then
+    echo codex
+  else
+    echo claude
+  fi
+}
+
 # How long herdr may take to see an agent that has started.
 agent_wait_seconds=10
 
@@ -433,30 +446,38 @@ agent_wait_seconds=10
 # berth. It reads the berth's own command back rather than hold it, because
 # herdr would show it on the screen.
 resumable() {
-  local id pane deadline=$((SECONDS + agent_wait_seconds)) resume
+  local id pane deadline=$((SECONDS + agent_wait_seconds)) resume agent
   id=$(berth_id "$1")
   [ -f "$(kept_command "$id")" ] || return 0
+  agent=$(launch_agent "$id")
   while pane=$(existing_pane "$id" "herdr cannot resume it"); do
-    [ "$(jq -r .agent <<<"$pane")" != claude ] || break
+    [ "$(jq -r .agent <<<"$pane")" != "$agent" ] || break
     [ "$SECONDS" -lt "$deadline" ] ||
-      die "herdr sees no Claude Code in the berth $id, so it will not resume it with the command it was opened with."
+      die "herdr sees no $agent in the berth $id, so it will not resume it with the command it was opened with."
     sleep 0.25
   done
   [ -n "$pane" ] || exit 1
   # shellcheck disable=SC2016 # the restored pane's shell expands it
   printf -v resume 'eval "$(BERTH_YARD=%q berth-herdr resume-command %q)"' "$yard" "$id"
-  herdr_result pane report-agent-session "$id" --source berth --agent claude -- sh -c "$resume" >/dev/null
+  herdr_result pane report-agent-session "$id" --source berth --agent "$agent" -- sh -c "$resume" >/dev/null
 }
 
 # Prints, for the restored pane's shell to run, the command that sign-on makes
 # of the one the berth was opened with, to bring its agent back. The shell runs
 # it rather than this script, whose environment is not the pane's.
 resume_command() { # <id>
-  local id=$1 file session command word quote="'\\''"
+  local id=$1 file pane session command word quote="'\\''"
   [ ! -t 1 ] || die "resume-command prints the environment of the berth $id, so it does not print to a terminal."
   file=$(kept_command "$id")
   [ -f "$file" ] || die "the berth $id is not resumed, because its command was not kept."
-  session=$(existing_pane "$id" "it cannot be resumed" | jq -r '.agent_session.value? // empty')
+  pane=$(existing_pane "$id" "it cannot be resumed")
+  if [ "$(launch_agent "$id")" = codex ]; then
+    session=$(jq -er '.agent_session | if . == null then ""
+      elif .agent == "codex" and .kind == "id" then .value | strings | select(length > 0)
+      else empty end' <<<"$pane") || die "herdr cannot name the Codex conversation in berth $id."
+  else
+    session=$(jq -r '.agent_session.value? // empty' <<<"$pane")
+  fi
   mapfile -d '' -t command < <(sign-on --relaunch "$session" <"$file")
   [ ${#command[@]} -gt 0 ] || die "the berth $id is not resumed, because sign-on could not make its command again."
   printf 'exec'
@@ -728,6 +749,7 @@ verb=$1
 shift
 case "$verb" in
   serve | stop | open | layout | size | rearranged | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
+  launch-agent) launch_agent "$@" ;;
   resume-command) resume_command "$@" ;;
   server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;

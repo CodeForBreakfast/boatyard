@@ -134,7 +134,7 @@ on_berth() { # <id> <what the verb could not do> <call>...
 # A finished terminal is gone, as one that hc has removed is.
 terminal_get() { # <id>
   local +x terminal
-  terminal=$(hc_call get "$1") || return
+  terminal=$(hc_call get -- "$1") || return
   jq -e '.state == "live"' <<<"$terminal" >/dev/null || return 3
   printf '%s\n' "$terminal"
 }
@@ -159,6 +159,14 @@ terminals() {
   out=$(core_call terminal.list <<<'{}')
   jq -ce '.result.terminals' <<<"$out" 2>/dev/null ||
     die "hc's terminal list failed in yard $yard: $out"
+}
+
+# Command substitution strips every trailing newline. Only the last is a delimiter.
+capture_id() { # <variable> <command>...
+  local value
+  value=$("${@:2}" && printf .) || return
+  value=${value%.}
+  printf -v "$1" '%s' "${value%$'\n'}"
 }
 
 # The given berth, or the calling terminal. A terminal id is unique only within
@@ -205,11 +213,26 @@ berth_command() {
   berth=("$BASH" -c 'unset "${!HERDR_@}" CLAUDE_CODE_CHILD_SESSION OSC7577_TOKEN
     export BERTH_BACKEND=herdr-app BERTH_YARD=$1 BERTH_ID=$HC_TERMINAL_ID
     [ -z "$2" ] || export HERDR_APP_HOME=$2
-    shift 2; "$@"; exec "${SHELL:-sh}"' berth "$yard" "$window_home")
+    shift 2
+    # hc reports the foreground process group leader. Give Codex its own group.
+    if [[ $1 = env && ${2:-} = BOATYARD_AGENT=codex ]]; then set -m; fi
+    "$@"; exec "${SHELL:-sh}"' berth "$yard" "$window_home")
 }
 
 state_dir() {
   echo "${XDG_STATE_HOME:-$HOME/.local/state}/berth/herdr-app/$yard"
+}
+
+# Keep the dot separator and case distinctions on case-insensitive filesystems.
+# Reserve room for the creation time and the temporary arrangement suffix.
+terminal_path() {
+  local key
+  key=$(jq -nr --arg id "$1" '$id | @uri | gsub("(?<c>[A-Z_.])"; "_\(.c | explode[0])_")')
+  if [ "${#key}" -gt 200 ]; then
+    key=$(printf '%s' "$1" | sha256sum)
+    key="!${key%% *}"
+  fi
+  printf '%s/%s\n' "$(state_dir)" "$key"
 }
 
 # A berth's command is kept where only its user can read it, because sign-on
@@ -217,15 +240,17 @@ state_dir() {
 # is named for the terminal's creation as well as its id, so a command never
 # reaches a terminal it was not opened in.
 kept_command() { # <terminal>
-  jq -r --arg dir "$(state_dir)" '"\($dir)/\(.address).\(.created_ms).command"' <<<"$1"
+  local id
+  capture_id id jq -r .address <<<"$1"
+  printf '%s.%s.command\n' "$(terminal_path "$id")" "$(jq -r .created_ms <<<"$1")"
 }
 
 # A record is named for its terminal as a command is, and goes with it.
 arrangement() { # <opened|laid|kept|look> <terminal> [<argument>...]
   local id
-  id=$(jq -r .address <<<"$2")
+  capture_id id jq -r .address <<<"$2"
   "$here/berth-arrangement" "$1" \
-    "$(jq -r --arg dir "$(state_dir)" '"\($dir)/\(.address).\(.created_ms).arrangement"' <<<"$2")" "$id" "${@:3}"
+    "$(terminal_path "$id").$(jq -r .created_ms <<<"$2").arrangement" "$id" "${@:3}"
 }
 
 keep_command() { # <id> <command>...
@@ -233,6 +258,18 @@ keep_command() { # <id> <command>...
   file=$(kept_command "$(existing_terminal "$1" "its command cannot be kept")")
   shift
   (umask 077 && mkdir -p "${file%/*}" && printf '%s\0' "$@" >"$file")
+}
+
+launch_agent() { # <id>
+  local file program marker
+  file=$(kept_command "$(existing_terminal "$1" "its command cannot be read")")
+  if [ -f "$file" ] && {
+    IFS= read -r -d '' program && IFS= read -r -d '' marker
+  } <"$file" && [[ $program = env && $marker = BOATYARD_AGENT=codex ]]; then
+    echo codex
+  else
+    echo claude
+  fi
 }
 
 # herdr-core restarts a kept terminal with its shell as the program, in place
@@ -243,7 +280,8 @@ restored='.pid != null and (.argv[1] != "-c" or .argv[3] != "berth")
 # A berth's command has ended once its shell has taken the command's place.
 at_a_shell='.pid != null and .foreground.pid == .pid
   and (.foreground.argv[1] != "-c" or .foreground.argv[3] != "berth")'
-seat='(.labels["berth.relationship"] and .labels["claude.session"])'
+seat='(.labels["berth.relationship"] and
+  (.labels["claude.session"] or .labels["codex.session"] or .labels["berth.agent"] == "codex"))'
 
 # Two berth calls at once would each type into the same restored shell, and
 # the second line would land in the agent the first one started. So one call
@@ -299,22 +337,29 @@ from_core='core=("${@:2:$1}"); shift "$(($1 + 1))"
 # command is, and says on the terminal what was done with its shell. hc types
 # nothing into a program that reports itself blocked.
 type_command() { # <terminal> <outcome> <command>...
-  local id pid line berth core
-  id=$(jq -r .address <<<"$1")
+  local id pid line berth core launch
+  capture_id id jq -r .address <<<"$1"
   pid=$(jq -r .pid <<<"$1")
   berth_command
   core_environment
-  printf -v line '%q ' exec "$BASH" -c "$from_core" berth "${#core[@]}" "${core[@]}" "${berth[@]}" "${@:3}"
+  # Only the file name may appear in the shell's history or on screen.
+  launch=$(mktemp "$(state_dir)/launch.XXXXXXXX")
+  {
+    printf '%q ' "$(command -v rm)" -- "$launch"
+    printf '\n'
+    printf '%q ' exec "$BASH" -c "$from_core" berth "${#core[@]}" "${core[@]}" "${berth[@]}" "${@:3}"
+  } >"$launch"
+  printf -v line '%q ' exec "$BASH" "$launch"
   hc_call send -- "$id" "$line" >/dev/null
-  hc_call label "$id" "berth.restore=$pid $2" >/dev/null
+  hc_call label -- "$id" "berth.restore=$pid $2" >/dev/null
 }
 
 not_resumed() { # <terminal> <why>
   local id pid
-  id=$(jq -r .address <<<"$1")
+  capture_id id jq -r .address <<<"$1"
   pid=$(jq -r .pid <<<"$1")
   echo "berth (herdr-app): the berth $id is not resumed, because $2. Its shell is left bare." >&2
-  hc_call label "$id" "berth.restore=$pid not resumed: $2" >/dev/null
+  hc_call label -- "$id" "berth.restore=$pid not resumed: $2" >/dev/null
 }
 
 # sign-on knows how to bring back a seat it launched, on the Claude Code the
@@ -339,7 +384,7 @@ host_has_sign_on() {
 # starts afresh. sign-on then gets the seat past its startup gate. A restored
 # seat waits while the host has no sign-on, and a later call resumes it.
 resume_seats() {
-  local seats terminal id file command session_id restoring
+  local seats terminal id file command session_id restoring agent
   restore_lock
   mapfile -t seats < <(terminals | jq -c ".[] | select($seat and $restored)")
   if [ ${#seats[@]} -gt 0 ] && ! host_has_sign_on; then
@@ -348,14 +393,18 @@ resume_seats() {
     return
   fi
   for terminal in "${seats[@]}"; do
-    id=$(jq -r .address <<<"$terminal")
+    capture_id id jq -r .address <<<"$terminal"
     shell_settled "$id" || continue
     file=$(kept_command "$terminal")
     [ -f "$file" ] || { not_resumed "$terminal" "its command was not kept"; continue; }
-    session_id=$(jq -r '.labels["claude.session"]' <<<"$terminal")
+    agent=$(launch_agent "$id")
+    # shellcheck disable=SC2016 # jq binds the variable.
+    capture_id session_id jq -r --arg agent "$agent" '.labels[$agent + ".session"] // ""' <<<"$terminal"
+    [ -n "$session_id" ] || { not_resumed "$terminal" "its session is missing"; continue; }
     mapfile -d '' -t command < <(host_sign_on --relaunch "$session_id" <"$file")
     [ ${#command[@]} -gt 0 ] || { not_resumed "$terminal" "sign-on could not make its command again"; continue; }
-    if [ "${command[-1]}" = "$session_id" ]; then
+    # Codex never starts afresh when it is given a session.
+    if [ "$agent" = codex ] || [ "${command[-1]}" = "$session_id" ]; then
       type_command "$terminal" resumed "${command[@]}"
     else
       echo "berth (herdr-app): the berth $id is started fresh, because its session $session_id has no transcript." >&2
@@ -380,10 +429,13 @@ workers_per_tab=4
 # workers' tabs that has room.
 worker_tab() { # <opener> <space>
   local tab
-  tab=$(terminals | jq -r --arg opener "$1" --arg space "$2" --argjson most "$workers_per_tab" '
+  local +x all
+  all=$(terminals) || return
+  # shellcheck disable=SC2016 # jq binds the variables.
+  capture_id tab jq -r --arg opener "$1" --arg space "$2" --argjson most "$workers_per_tab" '
     [.[] | select(.labels["berth.parent"] == $opener and .labels["berth.relationship"] == "worker"
       and .labels["herdr.space"] == $space)] | sort_by(.created_ms) | map(.labels["herdr.tab"]) as $tabs
-    | first($tabs[] as $tab | select([$tabs[] | select(. == $tab)] | length < $most) | $tab) // empty')
+    | first($tabs[] as $tab | select([$tabs[] | select(. == $tab)] | length < $most) | $tab) // empty' <<<"$all"
   [ -n "$tab" ] || tab=$(new_place_id tb)
   printf '%s\n' "$tab"
 }
@@ -440,13 +492,13 @@ window_place() { # <terminal>
   [ ${#homes[@]} -gt 0 ] || return 1
   while :; do
     for home in "${homes[@]}"; do
-      place=$(HERDR_APP_HOME=$home herdr-app ls 2>/dev/null | jq -r --argjson berth "$1" '
+      place=$(HERDR_APP_HOME=$home herdr-app ls 2>/dev/null | jq -c --argjson berth "$1" '
         first(.spaces[] | (if .machine then .machine + "/" else "" end) as $machine
           | select(.id == $machine + $berth.labels["herdr.space"]) as $space
           | .tabs[] | select(.id == $machine + $berth.labels["herdr.tab"]) as $tab
           | .terminals[] | select(.terminal == $machine + $berth.address)
-          | [$space.id, $tab.id, .pane] | @tsv) // empty') || place=""
-      [ -z "$place" ] || { printf '%s\t%s\n' "$home" "$place"; return 0; }
+          | [$space.id, $tab.id, .pane, $machine]) // empty') || place=""
+      [ -z "$place" ] || { printf '%s\0' "$home"; jq --raw-output0 '.[]' <<<"$place"; return 0; }
     done
     if [ "$SECONDS" -ge "$deadline" ]; then
       echo "berth (herdr-app): no window shows the berth $(jq -r .address <<<"$1")" >&2
@@ -484,8 +536,8 @@ name_place() { # <terminal> <label>
 shown() { # <terminal>
   shown_at=()
   jq -e '.labels["herdr.space"] and .labels["herdr.tab"]' <<<"$1" >/dev/null || return 1
-  IFS=$'\t' read -r -a shown_at < <(window_place "$1") || true
-  [ ${#shown_at[@]} = 4 ]
+  mapfile -d '' -t shown_at < <(window_place "$1") || true
+  [ ${#shown_at[@]} = 5 ]
 }
 
 # The app has no command that turns a split. The window keeps its spaces, tabs
@@ -499,6 +551,7 @@ known_tree='
   def known: type == "object" and (.size == null or (.size.weight | type) == "number")
     and ((.type == "block" and (.content | type) == "object")
       or (container and (.children | type) == "array" and all(.children[]; known)));
+  def pane_id: .content.terminal // {pane_id: .id};
   def shows($id): .type == "block" and .content.terminal == $id;
   def panes: recurse(.children[]?) | select(.type == "block");
   def weight: .size.weight // 1;'
@@ -560,7 +613,7 @@ arranged_tab() { # <tender's id> <the yard's terminals>
   jq -c --arg tender "$1" --slurpfile terminals <(printf '%s' "$2") "$known_tree"'
     def drawn: if container then {direction: (if .type == "row" then "right" else "down" end), weight: weight,
         children: (.children | map(drawn))}
-      else {pane: (.content.terminal // .id), weight: weight} end;
+      else {pane: (pane_id), weight: weight} end;
     [.spaces[]?.tabs[]? | select(any(.root | panes; shows($tender)))]
     | if length == 1 and (.[0].root | known) and ([.[0].root | panes | select(shows($tender))] | length) == 1
       then {tab: .[0].id, tree: (.[0].root | drawn),
@@ -576,21 +629,21 @@ arrange_tenders() { # <document> <verb for the others> <verb for the tender laid
   local others=$2 own=$3 laid=$4 terminal id ids
   shift 4
   all=$(terminals)
-  ids=$(jq -r "$known_tree"'
-    .spaces[]?.tabs[]? | [.root | panes | .content.terminal // empty]
-    | select(any(.[]; IN($ARGS.positional[]))) | .[]' --args "$@" <<<"$document" 2>/dev/null) || return 0
+  ids=$(jq -c "$known_tree"'
+    [.spaces[]?.tabs[]? | [.root | panes | .content.terminal // empty]
+    | select(any(.[]; IN($ARGS.positional[]))) | .[]]' --args -- "$@" <<<"$document" 2>/dev/null) || return 0
   while IFS= read -r terminal; do
-    id=$(jq -r .address <<<"$terminal")
+    capture_id id jq -r .address <<<"$terminal"
     arranged_tab "$id" "$all" <<<"$document" |
       arrangement "$([ "$id" = "$laid" ] && echo "$own" || echo "$others")" "$terminal" >/dev/null
-  done < <(jq -c --arg ids "$ids" '($ids | split("\n")) as $ids | .[]
+  done < <(jq -c --argjson ids "$ids" '.[]
     | select(.labels["berth.relationship"] == "tender" and (.address | IN($ids[])))' <<<"$all")
 }
 
 rearranged() { # <id>
   local +x document all
   local id terminal
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   resume_seats
   terminal=$(existing_terminal "$id" "nobody can say who arranged it")
   [ "$(jq -r '.labels["berth.relationship"]' <<<"$terminal")" = tender ] ||
@@ -606,7 +659,7 @@ arrange_opening() { # <the tender's terminal> <tab> <the document before it open
   local +x all placed panes
   all=$(terminals)
   placed=$(jq -c --arg tab "$2" "$known_tree"'
-    [.spaces[]?.tabs[]? | select(.id == $tab) | .root | panes | .content.terminal // .id]' <<<"$3" 2>/dev/null) || placed='[]'
+    [.spaces[]?.tabs[]? | select(.id == $tab) | .root | panes | pane_id]' <<<"$3" 2>/dev/null) || placed='[]'
   panes=$(jq -c --arg tab "$2" --argjson placed "$placed" --argjson tender "$1" '
     [.[] | select(.labels["herdr.tab"] == $tab and .created_ms <= $tender.created_ms) | .address]
     + $placed - [$tender.address] | unique' <<<"$all")
@@ -659,20 +712,22 @@ lay_out() { # <tender> <opener> <beside|below> <share>
 }
 
 layout() { # <id> <beside|below> <share>
-  local id terminal opener opener_terminal why_not="" label labels=()
-  id=$(berth_id "$1")
+  local id terminal opener opener_terminal why_not="" label place_id labels=()
+  capture_id id berth_id "$1"
   resume_seats
   terminal=$(existing_terminal "$id" "it cannot be laid out")
   [ "$(jq -r '.labels["berth.relationship"]' <<<"$terminal")" = tender ] ||
     die "the berth $id is not a tender, so it has no layout against an opener."
-  opener=$(jq -r '.labels["berth.parent"]' <<<"$terminal")
+  capture_id opener jq -r '.labels["berth.parent"]' <<<"$terminal"
   opener_terminal=$(existing_terminal "$opener" "there is nothing to lay the berth $id out against")
   lay_out "$id" "$opener" "$2" "$3" || die "the layout was not applied to the berth $id, because $why_not."
   # A tender taken over from another tab is now in its opener's.
   for label in herdr.space herdr.tab; do
-    labels+=("$label=$(jq -r --arg label "$label" '.labels[$label]' <<<"$opener_terminal")")
+    # shellcheck disable=SC2016 # jq binds the variables.
+    capture_id place_id jq -r --arg label "$label" '.labels[$label]' <<<"$opener_terminal"
+    labels+=("$label=$place_id")
   done
-  hc_call label "$id" "${labels[@]}" >/dev/null
+  hc_call label -- "$id" "${labels[@]}" >/dev/null
   printf '%s\n' "$id"
 }
 
@@ -698,10 +753,10 @@ settled_size() { # <id>
 # borders are left out, so it can be a few cells off. A zoomed pane has more
 # than its share, so the least room that any pane gives is the one.
 # shellcheck disable=SC2016 # jq expands it
-size_once_shown() { # <id> <the tab on show>
+size_once_shown() { # <id> <the tab on show> <machine prefix>
   local +x all
   all=$(terminals)
-  read_document | jq -r --arg id "$1" --arg on_show "$2" --slurpfile terminals <(printf '%s' "$all") "$known_tree"'
+  read_document | jq -r --arg id "$1" --arg on_show "$2" --arg prefix "$3" --slurpfile terminals <(printf '%s' "$all") "$known_tree"'
     def shares($width; $height):
       if container then .type as $type | (.children | map(weight) | add) as $whole
         | .children[] | (weight / $whole) as $share
@@ -709,7 +764,7 @@ size_once_shown() { # <id> <the tab on show>
       else {terminal: .content.terminal, $width, $height} end;
     def panes_of(f): first(.result.value.spaces[].tabs[] | select(f) | .root | select(known)) | [shares(1; 1)];
     ($terminals[0] | map({key: .address, value: .}) | from_entries) as $sizes
-    | [panes_of(.id == $on_show)[] | ($sizes[.terminal // ""] // empty) as $size
+    | [panes_of($prefix + .id == $on_show)[] | ($sizes[.terminal // ""] // empty) as $size
         | {cols: ($size.cols / .width), rows: ($size.rows / .height)}] as $room
     | select($room != [])
     | first(panes_of(any(.root | panes; shows($id)))[] | select(.terminal == $id)) as $own
@@ -721,15 +776,15 @@ size_once_shown() { # <id> <the tab on show>
 # the last one it had, or one that herdr-core made up.
 size() {
   local id terminal shown_at on_show size=""
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   terminal=$(existing_terminal "$id" "it has no size")
   if window_wait_seconds=0 shown "$terminal"; then
-    on_show=$(HERDR_APP_HOME=${shown_at[0]} herdr-app status | jq -r .tab)
+    capture_id on_show jq -r .tab <<<"$(HERDR_APP_HOME=${shown_at[0]} herdr-app status)"
     if [ "$on_show" = "${shown_at[2]}" ]; then
       size=$(settled_size "$id")
     else
       # The window prefixes the ids of a yard it shows as a machine.
-      size=$(size_once_shown "$id" "${on_show##*/}")
+      size=$(size_once_shown "$id" "$on_show" "${shown_at[4]}")
     fi
   fi
   printf '%s\n' "${size:-unknown}"
@@ -746,7 +801,7 @@ stays_up() { # <id> <label> <record>
   how=$("$here/berth-tender" watch "$3")
   [ -n "$how" ] || return 0
   wait_text "$id" "$how" 5 || true
-  hc_call read "$id" --lines "$recent_lines" | jq -r .text |
+  hc_call read --lines "$recent_lines" -- "$id" | jq -r .text |
     "$here/berth-tender" explain herdr-app "$id" "$label" "$how" >&2
   exit 1
 }
@@ -764,21 +819,22 @@ open() {
     space=$(new_place_id sp)
     tab=$(new_place_id tb)
   else
-    opener=$(berth_id "$opener" "there is nothing to open a berth beside")
+    capture_id opener berth_id "$opener" "there is nothing to open a berth beside"
     opener_terminal=$(existing_terminal "$opener" "there is nothing to open a berth beside")
-    line=$(jq -r --arg id "$opener" '.labels["berth.line"] // $id' <<<"$opener_terminal")
+    # shellcheck disable=SC2016 # jq binds the variables.
+    capture_id line jq -r --arg id "$opener" '.labels["berth.line"] // $id' <<<"$opener_terminal"
     labels+=(--label "berth.line=$line")
     # A berth beside a terminal that the window does not show stays hidden too.
-    space=$(jq -r '.labels["herdr.space"] // empty' <<<"$opener_terminal")
+    capture_id space jq -r '.labels["herdr.space"] // empty' <<<"$opener_terminal"
     if [ -n "$space" ]; then
       case $as/$place in
         independent/tab) tab=$(new_place_id tb) ;;
         worker/*)
-          tab=$(worker_tab "$opener" "$space")
+          capture_id tab worker_tab "$opener" "$space"
           terminals | jq -e --arg tab "$tab" 'any(.[]; .labels["herdr.tab"] == $tab)' >/dev/null ||
             workers_tab=$tab
           ;;
-        *) tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$opener_terminal") ;;
+        *) capture_id tab jq -r '.labels["herdr.tab"] // empty' <<<"$opener_terminal" ;;
       esac
     fi
   fi
@@ -792,8 +848,8 @@ open() {
       first(.[] | select(.labels["berth.relationship"] == "tender" and .labels["berth.line"] == $line
         and .labels["berth.label"] == $label)) // empty')
     if [ -n "$tender" ]; then
-      id=$(jq -r .address <<<"$tender")
-      hc_call label "$id" "berth.parent=$opener" >/dev/null
+      capture_id id jq -r .address <<<"$tender"
+      hc_call label -- "$id" "berth.parent=$opener" >/dev/null
       if jq -e "$at_a_shell" <<<"$(existing_terminal "$id" "it cannot be opened again")" >/dev/null && shell_settled "$id"; then
         record=$(launch_record)
         type_command "$tender" "ran again" "$here/berth-tender" run "$record" "$@"
@@ -813,19 +869,23 @@ open() {
   # parent. A kept terminal comes back as a bare shell when herdr-core
   # restarts, where a terminal not kept would come back finished.
   [ "$as" = independent ] || labels+=(--label "berth.parent=$opener")
+  if [[ ${1:-} = env && ${2:-} = BOATYARD_AGENT=codex ]]; then
+    labels+=(--label berth.agent=codex)
+  fi
   [ "$as" != tender ] || document=$(read_document | jq -c .result.value)
   if [ "$as" = tender ]; then
     record=$(launch_record)
     launcher=("$here/berth-tender" run "$record")
   fi
   berth_command
-  id=$(hc_call run --bg --keep --no-parent --no-notify --cwd "$cwd" \
+  terminal=$(hc_call run --bg --keep --no-parent --no-notify --cwd "$cwd" \
     --label "berth.relationship=$as" --label "berth.place=$place" \
     ${label:+--label "berth.label=$label"} "${labels[@]}" \
-    -- "${berth[@]}" "${launcher[@]}" "$@" | jq -r .address)
+    -- "${berth[@]}" "${launcher[@]}" "$@")
+  capture_id id jq -r .address <<<"$terminal"
   keep_command "$id" "$@"
-  [ -n "$line" ] || hc_call label "$id" "berth.line=$id" >/dev/null
-  terminal=$(hc_call get "$id")
+  [ -n "$line" ] || hc_call label -- "$id" "berth.line=$id" >/dev/null
+  terminal=$(hc_call get -- "$id")
   [ "$as" != tender ] || arrange_opening "$terminal" "$tab" "$document"
   if [ -n "$label$workers_tab" ] || [ "$focus" = focus ] || [ "$as" = tender ]; then
     if shown "$terminal"; then
@@ -847,10 +907,10 @@ open() {
 
 name() {
   local id terminal shown_at
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   resume_seats
   terminal=$(existing_terminal "$id" "it cannot be named")
-  hc_call label "$id" "berth.label=$2" >/dev/null
+  hc_call label -- "$id" "berth.label=$2" >/dev/null
   ! shown "$terminal" || name_place "$terminal" "$2"
 }
 
@@ -930,12 +990,12 @@ yards() {
 # hc can only type text and press Enter in one go, so text sent without a key
 # waits in the adapter's state until Enter submits it.
 held_text() { # <id>
-  echo "$(state_dir)/$1.text"
+  printf '%s.text\n' "$(terminal_path "$1")"
 }
 
 send_text() {
   local id held
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   existing_terminal "$id" "it cannot take text" >/dev/null
   held=$(held_text "$id")
   mkdir -p "${held%/*}"
@@ -945,7 +1005,7 @@ send_text() {
 # berth names keys as herdr does, and hc names them in lower case.
 send_key() {
   local id key held
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   key=$(tr '[:upper:]' '[:lower:]' <<<"$2")
   [ "$key" != escape ] || key=esc
   existing_terminal "$id" "it cannot take a key" >/dev/null
@@ -956,7 +1016,7 @@ send_key() {
     on_berth "$id" "it cannot take text" hc_call send --force -- "$id" "$(cat "$held")" >/dev/null
     rm -f "$held"
   else
-    on_berth "$id" "it cannot take a key" hc_call keys "$id" "$key" >/dev/null
+    on_berth "$id" "it cannot take a key" hc_call keys -- "$id" "$key" >/dev/null
   fi
 }
 
@@ -966,10 +1026,10 @@ recent_lines=1000
 
 wait_text() {
   local id deadline text
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   deadline=$(($(date +%s%N) + $3 * 1000000000))
   while :; do
-    text=$(on_berth "$id" "there is nothing to wait on" hc_call read "$id" --lines "$recent_lines" | jq -r .text)
+    text=$(on_berth "$id" "there is nothing to wait on" hc_call read --lines "$recent_lines" -- "$id" | jq -r .text)
     ! grep -qF -- "$2" <<<"$text" || return 0
     [ "$(date +%s%N)" -lt "$deadline" ] || return 1
     sleep 0.2
@@ -978,8 +1038,78 @@ wait_text() {
 
 read_screen() {
   local id
-  id=$(berth_id "$1")
-  on_berth "$id" "it cannot be read" hc_call read "$id" --lines 0 | jq -r .text
+  capture_id id berth_id "$1"
+  on_berth "$id" "it cannot be read" hc_call read --lines 0 -- "$id" | jq -r .text
+}
+
+foreground_member() { # <pid> <name> <terminal session> <foreground group>
+  local name state group sid tty foreground
+  read -r _ name state _ group sid tty foreground _ 2>/dev/null <"/proc/$1/stat" || return 1
+  [[ $name = "($2)" && $state != Z && $sid = "$3" && $tty != 0 &&
+     $group = "$4" && $foreground = "$4" ]]
+}
+
+# Any of the listener's threads can start the UI.
+listener_has_ui() { # <terminal session> <foreground group>
+  local children file child
+  for file in /proc/"$2"/task/*/children; do
+    children=()
+    read -r -a children 2>/dev/null <"$file" || true
+    for child in "${children[@]}"; do
+      foreground_member "$child" codex "$1" "$2" && return 0
+    done
+  done
+  return 1
+}
+
+# hc can omit foreground when it cannot read a working Codex's cwd.
+codex_groups() {
+  local root leader pid
+  [ -d /proc/self ] || return 0
+  while read -r root leader; do
+    [[ $root =~ ^[1-9][0-9]*$ ]] || continue
+    read -r _ _ _ _ _ _ _ pid _ 2>/dev/null <"/proc/$root/stat" || continue
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || continue
+    if [ "$leader" = direct ]; then
+      foreground_member "$pid" codex "$root" "$pid" || continue
+    else
+      [ "$leader" = "$pid" ] || continue
+      foreground_member "$pid" codex-worker "$root" "$pid" || continue
+      listener_has_ui "$root" "$pid" || continue
+    fi
+    printf '%s:%s\n' "$root" "$pid"
+  done < <(jq -r 'arrays // [.] | .[] | select(.status.app == "codex")
+    | if .foreground == null then [.pid, "direct"]
+      elif .foreground.name == "codex-worker" and (.labels["berth.relationship"] == null
+        or (.labels["berth.agent"] == "codex"
+          and .labels["berth.restore"] == ((.pid | tostring) + " resumed"))
+        or (.argv[6:8] == ["env", "BOATYARD_AGENT=codex"]
+          and (.argv[8] | IN("BOATYARD_SEAT_ROLE=person", "BOATYARD_SEAT_ROLE=worker",
+                             "BOATYARD_SEAT_ROLE=steward", "BOATYARD_SEAT_ROLE=desk",
+                             "BOATYARD_SEAT_ROLE=scheduled"))))
+      then [.pid, .foreground.pid] else empty end | @tsv' <<<"$1")
+}
+
+# shellcheck disable=SC2016 # jq binds the variables.
+codex_session='def codex_pid:
+  if .status.app != "codex" then null
+  elif .foreground.name == "codex" and .foreground.pid > 0 then .foreground.pid | tostring
+  else (.pid | tostring) as $root |
+    first($groups | split("\n")[] | split(":") | select(.[0] == $root) | .[1]) // null end;
+def codex_session:
+  .labels["codex.pid"] as $pid |
+  if (($pid // "") | test("^[1-9][0-9]*\\z")) and $pid == codex_pid
+    and (.labels["codex.session"] // "") != ""
+  then .labels["codex.session"] else null end;'
+
+codex_ready() { # <id> <launch>
+  local terminal
+  terminal=$(terminal_get "$1") || return 1
+  jq -e --arg launch "$2" --arg groups "$(codex_groups "$terminal")" "$agent_state_of $codex_session"'
+    (agent_state == "active" or agent_state == "at-rest") and
+    (codex_session != null or ($launch == "idle" and .status.state == "idle"
+      and .labels["codex.pid"] == null and .labels["codex.session"] == null
+      and codex_pid != null))' <<<"$terminal" >/dev/null
 }
 
 # With all, a terminal that berth did not open is listed while it runs an
@@ -988,7 +1118,14 @@ read_screen() {
 list() { # <yard> <berths|all>
   yard=${1:-$yard}
   resume_seats
-  terminals | jq --arg scope "$2" "$agent_state_of"'
+  local +x all
+  all=$(terminals)
+  list_rows "$2" "$all"
+}
+
+list_rows() { # <berths|all> <terminals>
+  local +x all=$2
+  jq --arg scope "$1" --arg groups "$(codex_groups "$all")" "$agent_state_of $codex_session"'
     [.[] | agent_state as $agent
       | (.labels["berth.relationship"] // null) as $relationship
       | select($relationship != null or ($scope == "all" and $agent != null)) | {
@@ -998,13 +1135,15 @@ list() { # <yard> <berths|all>
       parent: (.labels["berth.parent"] // null),
       state: "open",
       agent_state: $agent,
-      agent_session: (if $agent == null then null else .labels["claude.session"] // null end)
-    }]'
+      agent_session: (if $agent == null then null
+        elif .status.app == "codex" then codex_session
+        else .labels["claude.session"] // null end)
+    }]' <<<"$all"
 }
 
 state() {
   local id status=0
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   terminal_get "$id" >/dev/null || status=$?
   case $status in
     0) echo open ;;
@@ -1015,7 +1154,7 @@ state() {
 
 agent_state() {
   local id terminal status=0
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   terminal=$(terminal_get "$id") || status=$?
   case $status in
     0) terminal_agent_state "$terminal" ;;
@@ -1026,8 +1165,8 @@ agent_state() {
 
 # Closing a berth closes the berths it opened first.
 close() {
-  local id child status=0
-  id=$(berth_id "$1")
+  local id child path status=0 children
+  capture_id id berth_id "$1"
   resume_seats
   terminal_get "$id" >/dev/null || status=$?
   case $status in
@@ -1035,21 +1174,23 @@ close() {
     3) return 0 ;;
     *) exit "$status" ;;
   esac
-  for child in $(terminals | jq -r --arg id "$id" '.[] | select(.labels["berth.parent"] == $id) | .address'); do
+  children=$(terminals | jq -c --arg id "$id" '[.[] | select(.labels["berth.parent"] == $id) | .address]')
+  while IFS= read -r -d '' child; do
     close "$child"
-  done
-  hc_call kill "$id" >/dev/null || [ $? = 3 ]
-  hc_call rm "$id" >/dev/null || [ $? = 3 ]
-  rm -f "$(held_text "$id")" "$(state_dir)/$id".*.command "$(state_dir)/$id".*.arrangement
+  done < <(jq --raw-output0 '.[]' <<<"$children")
+  hc_call kill -- "$id" >/dev/null || [ $? = 3 ]
+  hc_call rm -- "$id" >/dev/null || [ $? = 3 ]
+  path=$(terminal_path "$id")
+  rm -f "$path.text" "$path".*.command "$path".*.arrangement
 }
 
 # The berth-pane mod shows the berth.status label beside the pane's name. An
 # empty text removes the label.
 status() {
   local id
-  id=$(berth_id "$1")
+  capture_id id berth_id "$1"
   existing_terminal "$id" "it cannot take a status text" >/dev/null
-  hc_call label "$id" "berth.status=$2" >/dev/null
+  hc_call label -- "$id" "berth.status=$2" >/dev/null
 }
 
 verb=$1
@@ -1058,9 +1199,19 @@ case "$verb" in
   serve | stop | open | layout | size | rearranged | name | status | list | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
+  launch-agent) launch_agent "$1" ;;
+  codex-ready) codex_ready "$1" "$2" ;;
   server-pid) server_pid "$1" ;;
   yard) echo "$yard" ;;
-  id) berth_id "$1" ;;
+  id)
+    if [ -n "${HC_TERMINAL_ID:-}" ]; then
+      [ -z "$1" ] || [ "$1" = "$HC_TERMINAL_ID" ] ||
+        die "the caller's terminal $HC_TERMINAL_ID does not match berth $1."
+      berth_id ""
+    else
+      berth_id "$1"
+    fi
+    ;;
   send-text) send_text "$@" ;;
   send-key) send_key "$@" ;;
   wait-text) wait_text "$@" ;;

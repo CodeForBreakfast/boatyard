@@ -59,31 +59,53 @@ herdr pane report-agent-session "\$HERDR_PANE_ID" --source herdr:claude --agent 
 while :; do read -r -t 600 _; done
 STAND_IN
 
-# A host's Claude Code command, which logs each start, numbered in turn, and
-# becomes the stand-in.
-claude_command() { # <version>
-  cat >"$work/claude-$1" <<COMMAND
+# Each host command logs its starts and becomes the stand-in.
+host_command() { # <version> <agent> <screen>
+  cat >"$work/$2-$1" <<COMMAND
 #!$BASH
 n=\$((\$(cat "\$SEAT_LOG/starts" 2>/dev/null || echo 0) + 1))
 printf '%s\n' "\$@" >"\$SEAT_LOG/args.\$n"
 env -u _ | sort >"\$SEAT_LOG/env.\$n"
 echo $1 >"\$SEAT_LOG/version.\$n"
 echo \$n >"\$SEAT_LOG/starts"
-exec "$work/claude" --norc --noprofile "$work/stand-in"
+exec "$work/$2" --norc --noprofile "$work/$3"
 COMMAND
-  chmod +x "$work/claude-$1"
+  chmod +x "$work/$2-$1"
 }
-claude_command old
-claude_command new
+
+# The Codex hook names the thread on its first turn. A trust screen
+# deliberately includes the host's Claude gate text.
+cp "$(command -v bash)" "$work/codex"
+cat >"$work/codex-screen" <<'SCREEN'
+if [ -f "$SEAT_LOG/untrusted" ]; then
+  printf 'Hooks need review\n› Press Enter to go on\n'
+else
+  if [ -n "$SEAT_SESSION" ]; then
+    herdr pane report-agent-session "$HERDR_PANE_ID" --source herdr:codex --agent codex \
+      --agent-session-id "$SEAT_SESSION" --seq "$(date +%s%N)" >/dev/null
+  fi
+  printf '────────\n› Write a test\n────────\n'
+fi
+while read -r _; do echo key >>"$SEAT_LOG/keys"; done
+SCREEN
+for version in old new; do
+  host_command "$version" claude stand-in
+  host_command "$version" codex codex-screen
+done
 
 # The host's sign-on holds the host's own configuration, as a packaged one
 # does, and every pane finds it on its path.
 mkdir -p "$work/bin"
+cat >"$work/bin/logger" <<LOGGER
+#!$BASH
+cat >>"$work/log"
+LOGGER
+chmod +x "$work/bin/logger"
 sign_on=$(command -v sign-on)
 host_launches() { # <version>
   cat >"$work/bin/sign-on" <<SIGN_ON
 #!$BASH
-exec env SIGN_ON_CLAUDE="$work/claude-$1" SIGN_ON_GATE="$gate" SIGN_ON_START_TIMEOUT=30 \\
+exec env SIGN_ON_CODEX="$work/codex-$1" SIGN_ON_CLAUDE="$work/claude-$1" SIGN_ON_GATE="$gate" SIGN_ON_START_TIMEOUT=30 \\
   SIGN_ON_MIN_MEMORY=0 "$sign_on" "\$@"
 SIGN_ON
   chmod +x "$work/bin/sign-on"
@@ -153,6 +175,46 @@ check "a seat's environment is kept in one file" 1 "$(grep -c . <<<"$kept")"
 check "that only its user can read" 600 "$(stat -c %a "$kept")"
 check "in a folder only its user can enter" 700 "$(stat -c %a "$(dirname "$kept")")"
 
+# Two seats share a folder and Codex home. One switched model after launch.
+thread=11111111-aaaa-4aaa-bbbb-111111111111
+other=harbour.β
+rollouts=$HOME/.codex/sessions/2031/04/01
+helm=22222222-aaaa-4aaa-bbbb-222222222222
+deckhand=44444444-aaaa-4aaa-bbbb-444444444444
+mkdir -p "$rollouts" "$work/unused"
+for session in "$thread" "$other" "$helm" "$deckhand"; do
+  cat >"$rollouts/rollout-morning-$session.jsonl" <<ROLL
+{"type":"session_meta","payload":{"id":"$session"}}
+{"type":"turn_context","payload":{"model":"first-model"}}
+{"type":"turn_context","payload":{"model":"last-model"}}
+ROLL
+done
+# A name, a missing record or a second match can never select a thread.
+reject_thread() {
+  local err status
+  err=$(printf '%s\0' env BOATYARD_AGENT=codex NOTE=hidden codex -- "ask once" |
+    sign-on --relaunch "$2" 2>&1 >"$work/result") && status=0 || status=$?
+  check "$1 stops the restore" 1 "$status"
+  check "no command is returned" false "$([ -s "$work/result" ] && echo true || echo false)"
+  check "the diagnostic keeps the environment private" false "$(grep -q hidden <<<"$err" && echo true || echo false)"
+}
+reject_thread "a name" morning
+reject_thread "a missing rollout" 33333333-aaaa-4aaa-bbbb-333333333333
+cp "$rollouts/rollout-morning-$thread.jsonl" "$rollouts/rollout-evening-$thread.jsonl"
+reject_thread "two rollouts" "$thread"
+mv "$rollouts/rollout-evening-$thread.jsonl" "$work/copy"
+
+one=$(seat one "$thread" --agent codex --model first-model --effort high --add-dir "$work/extra" --env "PRIVATE_VALUE=$value" "ask once")
+two=$(seat two "$other" --agent codex)
+# shellcheck disable=SC2016 # Codex reads the skill's name
+codex_steward=$(seat codex_steward "$helm" --agent codex --role steward '$boatyard-steward t-1')
+# shellcheck disable=SC2016 # Codex reads the skill's name
+codex_worker=$(seat codex_worker "$deckhand" --agent codex --role worker '$boatyard-worker #forge/paint-t-2')
+fresh=$(seat fresh "" --agent codex --role steward --env "CODEX_HOME=$work/unused" "first turn")
+lost=$(seat lost "" --agent codex "do not repeat")
+touch "$HOME/.codex/history.jsonl"
+touch "$work/two/untrusted"
+
 echo "# herdr restarts and resumes its seats"
 
 # herdr saves its session a moment after a change.
@@ -183,6 +245,33 @@ check "a seat launched with no model names the latest version of the one its ses
 check "a seat whose session has no transcript starts its command fresh" "--model opus" "$(args idle 2)"
 check "with the environment it was launched with" "" "$(names "$work/idle/env.1" "$work/idle/env.2")"
 
+eventually started one 2
+eventually started two 2
+eventually started fresh 2
+check "Codex follows the last model and keeps effort without repeating the prompt" \
+  "resume --model last-model -c model_reasoning_effort=\"high\" $thread" "$(args one 2)"
+check "Codex runs the current host command" new "$(cat "$work/one/version.2")"
+check "Codex keeps its environment" "" "$(names "$work/one/env.1" "$work/one/env.2")"
+check "the other seat resumes its own conversation" "resume --model last-model $other" "$(args two 2)"
+check "the seat with no turn gets its prompt" "-- first turn" "$(args fresh 2)"
+eventually started codex_steward 2
+eventually started codex_worker 2
+wake=$(args codex_steward 2)
+check "a Codex steward resumes its own conversation" "resume --model last-model $helm" "${wake%% \$*}"
+check "and is told to run the whole wake ritual, with its skill" true \
+  "$([[ $wake == *" $helm \$boatyard-steward "*"Reachable, then Reconstruct"* ]] && echo true || echo false)"
+check "a Codex worker is told nothing" "resume --model last-model $deckhand" "$(args codex_worker 2)"
+# herdr can already list a pane while its terminal still waits to start.
+refused() { berth read "$lost" 2>/dev/null | grep -q 'cannot name'; }
+check "the berth explains why" true "$(eventually refused && echo true)"
+check "a missing id after activity stops recovery" 1 "$(starts lost)"
+check "the environment stays off screen" 0 "$(herdr pane read "$one" --source recent-unwrapped --lines 1000 | grep -c PRIVATE_VALUE)"
+check "a Codex trust dialog is logged" true "$(eventually grep -q "hook trust dialog" "$work/log" && echo true)"
+check "no key answers a Codex trust dialog" false "$([ -f "$work/two/keys" ] && echo true || echo false)"
+berth close "$two"
+berth close "$fresh"
+berth close "$lost"
+
 echo "# herdr restarts again"
 
 eventually has_session "$steward" s-1
@@ -192,6 +281,14 @@ restart
 eventually started steward 3
 check "a resumed seat is resumed the same way again" "$(args steward 2)" "$(args steward 3)"
 check "with the same environment" "" "$(names "$work/steward/env.1" "$work/steward/env.3")"
+
+eventually started one 3
+check "Codex resumes again on a second restart" "$(args one 2)" "$(args one 3)"
+eventually started codex_steward 3
+check "a Codex steward is told again on a second restart" "$wake" "$(args codex_steward 3)"
+berth close "$one"
+berth close "$codex_steward"
+berth close "$codex_worker"
 
 echo "# a berth that closes"
 

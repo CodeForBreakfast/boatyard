@@ -1,37 +1,40 @@
 # The wake ritual
 
-A fresh start and a compaction both wipe your memory of the effort, so both need the **reconstruct** half, which rebuilds the state from beads and commy. They differ in connection state. Your commy identity and subscriptions live in the long-running commy server process, not in your context. A fresh start has a new process, unbound and subscribed to nothing beyond its defaults. A compaction leaves the same process running, still bound and still subscribed. So the **reachable** half is paid only on a fresh start. Repeating it after a compaction wastes calls, and a second "picking up" announcement signals a handover that never happened.
+Read the top bead first for its slug, scope and authority. Check the host's go-ahead rule and the answer to any go-ahead question, including closed questions. An open or dismissed question gives no authority. Stop and report missing authority before taking over or starting work.
 
-Tell the two apart with one passive read, `current_identity`:
+If `current_identity` reports a bound actor, check it against your own seat. Stop on a mismatch. A host can bind your commy actor at launch, so a bound actor alone cannot distinguish a fresh start from a compaction.
 
-- `{state: 'unbound'}` means a fresh start. Do *Reachable*, then *Reconstruct*.
-- `{state: 'bound'}` means a compaction. Go straight to *Reconstruct*.
-
-This holds because a steward acquires its commy identity lazily, on its first post. A seat configured with a fixed commy name binds at start-up instead, and would break the test. The test also breaks in these cases:
-
-- **A seat that muster has just handed the effort to** may have posted while it prepared the effort. It is starting fresh, whatever `current_identity` says, so it does *Reachable*, then *Reconstruct*.
-- **A steward that its multiplexer resumed** finds its commy server back bound. The boatyard plugin sends such a seat a message as it resumes, and the seat does *Reachable*, then *Reconstruct*.
-- **When commy's server restarts under a running session,** the new server reads `unbound` while your context still holds the effort. Nothing was handed over, so post no announcement. Subscribe to your topics again as *Reachable* step 2 says, then do *Reconstruct*.
+- On a fresh launch, a handover from muster or a multiplexer restore, do *Reachable* then *Reconstruct*, even when already bound.
+- On a notification or compaction in the same running seat, go straight to *Reconstruct*. Check the top bead's registration and your subscriptions if the wake reason is unclear. Resolve conflicting records before acting.
+- If commy restarted under you, restore subscriptions as step 2 says and reconstruct without announcing a handover.
 
 ## Reachable, on a fresh start only
 
-1. **Bind and announce.** Your first action is a post to the effort's coordination topic: "picking up `<top-bead>`". Reads do not acquire a commy identity, and a post does, so this binds you and records that a live steward holds the effort. Then:
+**First read the effort's hold, before you post, register or claim anything.** Read `references/effort-hold.md` under the plugin's root, which is two directories above this skill's base directory, and run its command on the top bead. Go on to step 1 only when it prints `not held`. Where you can't read the hold, say so in your berth with what the command printed, and stop there. **On a held effort, start no worker and keep no claim:**
+
+- **Where a multiplexer restore brought you back and the top bead still names your session,** park the effort as `parking.md` says. Your workers may have come back with you, so first list the seats as step 6 below says, and stand down each one that is still its bead's seat. Wake none of them to carry on.
+- **Where you mustered the effort in this seat,** let the top bead go as *If you stop before you take the effort over* in `skills/muster/SKILL.md` says, and keep its slug.
+- **Otherwise you have claimed nothing,** so leave the top bead as it is.
+
+Unless you parked, end your turn with your berth open, saying there that the effort is held, and why, because you can't tell who asked for this start. If a person there still wants it started, remove the hold as that page says, and carry on from step 1. Any other wake is still a fresh start, so begin it with this check again.
+
+1. **Bind and announce.** Post to the effort's coordination topic: "picking up `<top-bead>`". This binds a seat that is still unbound. Then:
 
    - **Register the effort in the project's index**, as `boatyard-index.md` says.
    - **Announce the effort in the host's topic**, as *Pacing to the host* in `starting-a-worker.md` says.
    - **Name your berth after the effort**, so the human can pick it out: `berth name "<effort>"`. On an independent berth the label also names whatever the backend groups under it.
-   - **Claim the top bead and name your berth on it.** The claim is how `tally` on any machine tells a running effort from a parked one, and the berth is how bead viewers draw the effort against you:
+   - **Claim the top bead and name your berth on it.** Follow `registration.md` beside this file first. If muster already registered this actor, session and berth on the top bead, keep that claim and skip the commands below. The claim is how `tally` on any machine tells a running effort from a parked one, and the berth is how bead viewers draw the effort against you:
 
      ```bash
      bd reclaim --id <top-bead> --older-than 0s
      bd update <top-bead> --claim
      bd update <top-bead> --set-metadata agent_pane="$(berth id)" \
-                          --set-metadata agent_session="$CLAUDE_CODE_SESSION_ID"
+                          --set-metadata agent_session="${session:?}"
      ```
 
-     A steward that closed or died leaves a claim whose lease has lapsed, and `bd reclaim` hands that claim back so yours can take it. Where this seat mustered the effort, the claim is already yours, and these commands keep it. If the claim still refuses, another seat holds the effort live. Say so in the coordination topic and close your berth. A replacement steward overwrites the berth and session when it binds. A `/clear` starts a new session, so a steward that keeps the effort after one writes its new `agent_session` on the top bead. **Release the claim and clear the berth and session when you finish.**
+     A steward that closed or died leaves a claim whose lease has lapsed, and `bd reclaim` hands that claim back so yours can take it. If the claim still refuses, another seat holds the effort live. Say so in the coordination topic and close your berth. A replacement steward overwrites the berth and session when it binds. A `/clear` starts a new session, so a steward that keeps the effort after one writes its new `agent_session` on the top bead. **Release the claim and clear the berth and session when you finish.**
    - **Keep one bead viewer for the effort beside you**, focused on the top bead and labelled with the effort. Open it at every start-up, as `viewer.md` says. Where one from the muster or an earlier steward lies in your line of work, that hands it to you instead of opening another. Leave alone any viewer you find elsewhere.
-2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to the host's topic `general/host-<host>`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You subscribe to each later working topic as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
+2. **Subscribe to your effort's own topics, never the whole channel.** Other efforts share the project channel, and their traffic would drown yours. Subscribe to the coordination topic, the host's topic `general/host-<host>`, and to each working topic that already exists. Mentions of you always arrive without a subscription. You subscribe to each later working topic as you create it. **A replacement steward must not guess their names.** Each live worker records its topic as `working_topic` on the bead it sits on, which is the only reliable source once rework seats have moved topics:
 
    ```bash
    bd list --has-metadata-key working_topic --limit 0 --json
@@ -46,7 +49,7 @@ This holds because a steward acquires its commy identity lazily, on its first po
 
    ```bash
    bdi --beads --brief <project>:<top-bead> | jq -r '
-     (.unread_trees[], .failed_projects[] | "unread \(tojson)"),
+     (.unread_trees[], .failed_projects[], .behind_the_journal[] | "unread \(tojson)"),
      (.ready[] | "ready \(.project):\(.id) \(.labels | join(",")) \(.title)"),
      (.ready_gates[] | "gate \(.project):\(.id) \(.title)"),
      (.delivered[] | "delivered \(.project):\(.id) \(.title)"),
@@ -59,7 +62,7 @@ This holds because a steward acquires its commy identity lazily, on its first po
    - **`delivered`** beads have landed: their own pull request's gate has closed, or the outcome step of their molecule has. Close each one rather than start it.
    - **`delivery`** beads are in delivery, push-gate state 4, behind the open gate of their own pull request or the open outcome step of their molecule. Under a delivery formula, the line names the work bead that waits on its molecule's outcome step.
    - **`waiting`** lines are every other bead, with its status and the dependencies it still waits on. An `in_progress` bead has a seat, or had one. A bead parked by status, `blocked` or `deferred`, appears here too.
-   - **`unread`** names a tracker bdi could not read. A bead whose blocker sits there is reported as `held-by-unread`, never as ready. Read again next wake, as step 5 says.
+   - **`unread`** names missing or stale data. Verify affected records at source before acting. A bead whose blocker sits there is reported as `held-by-unread`, never as ready. Read again next wake, as step 5 says.
 
    **A ready bead belongs to a live seat when a bead that names that seat depends on it.** A seat briefed on an outcome that depends on several small beads sits on that outcome and works the small beads one at a time, so start no worker on any of them. A seat briefed on several beads that reach no outcome takes the first as its bead and holds the others out of `ready`. Under a delivery formula each of them waits on the outcome step. Without one the seat claims each of them and sets its working topic on it, and a bead that carries a live seat's topic is that seat's. Such a bead names no berth, so judge its seat live by the berth check on the brief's first bead, where the seat sits, as `berths.md` says.
 5. **Review the graph for errors.** bdi reports every edge in the effort's tree that leads nowhere. Read the top bead's tree from your project's directory. bdi also reads each blocker in another project, where bdi's config states that project's prefix:

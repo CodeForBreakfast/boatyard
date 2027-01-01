@@ -86,6 +86,17 @@
           touch $out
         '';
 
+        workerHandoffTest = pkgs.runCommand "worker-handoff-test"
+          {
+            nativeBuildInputs = [
+              beads.packages.${system}.bd pkgs.bash pkgs.git pkgs.gnused pkgs.jq
+              (componentOutputs "packages").sign-on
+            ];
+          } ''
+          bash ${./tests/worker-handoff} ${./skills}
+          touch $out
+        '';
+
         musterGoAheadTest = pkgs.runCommand "muster-go-ahead-test"
           { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq ]; } ''
           bash ${./tests/muster-go-ahead} ${./skills/muster/SKILL.md}
@@ -95,6 +106,12 @@
         musterClaimTest = pkgs.runCommand "muster-claim-test"
           { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.jq ]; } ''
           bash ${./tests/muster-claim}
+          touch $out
+        '';
+
+        effortHoldTest = pkgs.runCommand "effort-hold-test"
+          { nativeBuildInputs = [ beads.packages.${system}.bd pkgs.bash pkgs.coreutils pkgs.gawk pkgs.jq ]; } ''
+          bash ${./tests/effort-hold} ${./references/effort-hold.md}
           touch $out
         '';
 
@@ -433,8 +450,10 @@ and a second line"
           check-before-push-test = checkBeforePushTest;
           conventional-subject-test = conventionalSubjectTest;
           worker-claim-test = workerClaimTest;
+          worker-handoff-test = workerHandoffTest;
           muster-go-ahead-test = musterGoAheadTest;
           muster-claim-test = musterClaimTest;
+          effort-hold-test = effortHoldTest;
           bead-reviewed-test = beadReviewedTest;
           maintainer-shell-test = maintainerShellTest;
         };

@@ -1,15 +1,15 @@
 # boatyard
 
-boatyard runs several Claude Code agents through one backlog. Each agent works in a terminal multiplexer pane of its own, called a berth. A steward agent drives an effort from its top bead, starts a worker agent for each piece of work that is ready, and keeps track of them until the work lands. The work and its state live in a [beads](https://github.com/gastownhall/beads) tracker, so a seat that dies can be replaced without losing anything.
+boatyard runs Claude Code and Codex agents through one backlog. Each agent works in a terminal multiplexer pane of its own, called a berth. A steward agent drives an effort from its top bead, starts a worker agent for each piece of work that is ready, and keeps track of them until the work lands. The work and its state live in a [beads](https://github.com/gastownhall/beads) tracker, so a seat that dies can be replaced without losing anything.
 
-It also compacts an agent's context when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
+The Claude Code plugin also compacts a session when the agent is at rest, before it runs low, so the next message lands on a lean session instead of one about to auto-compact mid-turn.
 
-boatyard is one developer's daily setup, published as it is. It supports one multiplexer, [herdr](https://github.com/herdrdev/herdr), and one agent, Claude Code. It has no other users yet, so expect rough edges.
+boatyard is one developer's daily setup, published as it is. It runs Claude Code in [herdr](https://github.com/herdrdev/herdr) or the herdr app. The launcher can also start Codex in either frontend. It has no other users yet, so expect rough edges.
 
 ## What is in it
 
 - **`berth`** is a small command for opening, naming, reading and closing terminal panes, for asking whether one is still open, and for asking whether the agent in one is busy, at rest or waiting on a person. The skills only ever talk to the multiplexer through it, and herdr is its first backend.
-- **`sign-on`** launches Claude Code in a new berth and gets it past Claude Code's startup prompt.
+- **`sign-on`** starts Claude Code or Codex in a new berth and waits for the seat to be ready.
 - **`bead-reviewed`** says whether a bead's current text has passed the review that `file-beads` gives it. It comes with the plugin, not as a package.
 - **`heavy-slot`** runs a build, a full test suite or a flake check in one of the few slots that every seat on a host shares, so that seats don't all start one at once.
 - **`heavy-job`** runs such a job on whichever of your machines has room. It asks `heavy-slot` on each one, and on another machine it runs the job in a sandbox.
@@ -26,7 +26,7 @@ boatyard is one developer's daily setup, published as it is. It supports one mul
 ## What a host needs
 
 - **herdr**, with the agents running inside it.
-- **Claude Code.**
+- **Claude Code** for the plugin, or **Codex** for the packaged muster, steward and worker skills.
 - **A beads tracker** for each project an effort touches, and the `bd` client.
 - **[commy](https://github.com/CodeForBreakfast/commy)**, which carries the messages between the steward and its workers. It needs a Zulip realm.
 - **[beady-eye](https://github.com/CodeForBreakfast/beady-eye)**, which wakes an agent when a bead it waits on changes, and whose `bdi` reads readiness across trackers.
@@ -49,6 +49,18 @@ Without Nix, put the scripts in `bin/` on your path.
 Install the packages even though the plugin carries the same scripts. A service manager does not see the plugin's `bin/`, so anything started outside Claude Code needs them on the path.
 
 Under the herdr app, a berth's status text shows only through the flake's `berth-pane` mod. Put the package's folder at `~/.config/herdr-app/mods/berth-pane`, and name `berth-pane` as the pane header in a layout of your own: `"header": { "content": { "mod": "berth-pane" } }`.
+
+### Running an effort in Codex
+
+Build `nix build .#codex-skills`. Under `result/share/boatyard/codex`, link `boatyard-muster`, `boatyard-steward` and `boatyard-worker` into the Codex home's `skills/`. Include the contents of `worker-instructions.md` in that home's `AGENTS.md` so each seat can recover after compaction. Keep the package installed. The entry points refer to its shared rules by absolute path.
+
+The host supplies `bin/bead-reviewed` on the path, herdr's Codex session reporting, separate seat identities and the commy and beady-eye tools with wake delivery to the original conversation. A person settles trust and sign-in first.
+
+In an attended Codex berth, invoke `$boatyard-muster` with the work to prepare. To start a separate Codex steward for an authorised effort, run the following command from the project. The steward chooses workers as work becomes ready and the host has room.
+
+```sh
+sign-on --agent codex --as independent --role steward --cwd "$PWD" --label paint '$boatyard-steward t-1'
+```
 
 ### The plugin
 
@@ -85,9 +97,23 @@ boatyard.packages.${system}.sign-on.override {
 
 `berth` takes `herdr` as an argument in the same way, so a host can supply its own build.
 
-Compaction is off unless a session opts in. `sign-on` opts in every seat it launches. To opt in every session, turn on the plugin's `compactAtRest` setting.
+Compaction is off unless a session opts in. `sign-on` opts in every Claude Code seat it launches. To opt in every session, turn on the plugin's `compactAtRest` setting.
 
-`sign-on` launches a seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
+`sign-on` launches a Claude Code seat only in a folder that Claude Code already trusts. Each git repository needs trust of its own, even inside a trusted folder. Before a seat's first launch in a new folder, open that folder in Claude Code yourself and answer its trust dialog. `sign-on` never grants that trust, because a folder's hooks, MCP servers and permissions may come from someone else.
+
+### Launching Codex
+
+Choose Codex for one seat at a time. The default is still Claude Code.
+
+```sh
+sign-on --agent codex --as independent --cwd "$HOME/src/skiff" "Summarise the build instructions"
+```
+
+Omit the prompt for an idle seat. The host supplies `codex` on the path or sets `SIGN_ON_CODEX` (the Nix argument `codexCommand`) to one executable. Use a wrapper for extra flags. Codex applies its own folder and hook trust. If it asks for a decision, `sign-on` leaves the berth open for a person and exits with a diagnostic. The plugin and automatic resume in the app still require Claude Code.
+
+In the herdr app, run the command from an app terminal. The host must supply a [Codex session hook](docs/design.md#the-herdr-app-adapter). The launcher passes `--no-daemon`. A launch with a prompt waits for the hook to identify the conversation. An idle seat can return its berth id before the first turn. Check the session after that turn starts. Use `berth list --all` to include ordinary app terminals.
+
+### Seat permissions and resources
 
 Each seat needs permission to run `berth`, `sign-on` and `bead-reviewed`, and on a Mac `mac-has-room`. Don't allow every `heavy-slot` or `heavy-job` command the same way, because each runs whatever command it is given.
 
@@ -224,6 +250,21 @@ sign-on --as independent --cwd ~/src/example-app --label "example-app" --focus
 ```
 
 To start an effort, type `/boatyard:muster` and describe the work. Once the work is ready to drive, the seat becomes the effort's steward.
+
+To make an effort wait, set `effort_hold` on its top bead, with your reason as the value. Until you remove the key, no steward starts or restarts the effort, and `tally` shows it as held with your reason:
+
+```sh
+bd update t-1 --set-metadata effort_hold="the kiln is booked until Friday"
+bd update t-1 --unset-metadata effort_hold
+```
+
+A steward that is already running carries on, so ask it to park.
+
+An effort's steward runs on Claude Code unless `effort_agent` on the top bead names `codex`. `tally`'s restart line follows the key. To move an effort, park its steward and set the key again:
+
+```sh
+bd update t-1 --set-metadata effort_agent=codex
+```
 
 When herdr restores its session, each seat that `sign-on` started comes back as it was launched, on your current Claude Code and the latest version of its model, and past its startup prompt. herdr needs `berth`, `berth-herdr` and `sign-on` on the `PATH` of its panes for that. A Claude Code that a person started by hand stops at the startup prompt. To get it past, have your shell run this in the background in a pane that herdr restores, before Claude Code starts:
 

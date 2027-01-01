@@ -4,7 +4,7 @@ Work you discover mid-effort, such as a follow-up a worker raises or a dependenc
 
 ## Track discovered work
 
-1. **File it with the `file-beads` skill before any seat takes it.** Load the skill with the Skill tool, naming `boatyard:file-beads`. Where a compaction has dropped it, read it again at `skills/file-beads/SKILL.md` under the plugin's root, two directories above this skill's base directory. It says how to file the work, wire it into the effort and have it reviewed. A bead you split or rewrite goes through it too.
+1. **File it with the `file-beads` skill before any seat takes it.** In Claude Code load `boatyard:file-beads` with the Skill tool. In Codex or after compaction read `skills/file-beads/SKILL.md` under the plugin's root, two directories above this skill's base directory. It says how to file the work, wire it into the effort and have it reviewed. A bead you split or rewrite goes through it too.
 2. **Wire work that lands elsewhere or later as `delivery.md` says.** That is a bead that needs a pull request from outside the effort, or one that merely has to land later.
 3. **Push the bead onto a seat** born in the bead's home project.
 
