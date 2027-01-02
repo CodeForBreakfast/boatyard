@@ -8,7 +8,7 @@
 #
 # Run it under with-herdr-yard.
 #
-# Needs: bash, coreutils, herdr, jq, berth.
+# Needs: bash, coreutils, findutils, herdr, jq, berth.
 set -uo pipefail
 
 work=$(mktemp -d)
@@ -34,6 +34,15 @@ berths() {
 # The port does not list a berth's place, so it is read from herdr.
 places() {
   herdr_yard pane list | jq -c '[.result.panes[] | {id: .pane_id, place: .tokens.berth_place}] | sort_by(.id)'
+}
+
+# How many panes hold a berth's relationship in herdr itself.
+tokens_held() {
+  herdr_yard pane list | jq '[.result.panes[] | select(.tokens.berth_relationship)] | length'
+}
+
+saved_records() {
+  find "$HOME/.local/state/berth" -type f -exec sha256sum {} + | sort
 }
 
 # The viewer counts its starts, so a start shows whatever the screen holds.
@@ -66,6 +75,7 @@ runs_settle "an adopted viewer whose command runs is not started again" 1
 before=$(berths)
 places_before=$(places)
 check "the yard holds three berths before the restore" 3 "$(jq length <<<"$before")"
+closed_by_hand=$(berth open --as independent --cwd "$work" --label "closed by hand" -- sleep 600)
 
 echo "# herdr restores the yard"
 
@@ -86,7 +96,17 @@ until herdr status server --json | jq -e .running >/dev/null; do
   sleep 0.1
 done
 
+herdr_yard pane close "$closed_by_hand" >/dev/null
+saved=$(saved_records)
+check "herdr restored the berths without their tokens" "0 true" \
+  "$(tokens_held) $(grep -qF "/$closed_by_hand" <<<"$saved" && echo true || echo false)"
+check "berth list --no-agent-state lists every berth" "$before" \
+  "$(berth list --no-agent-state | jq -c 'sort_by(.id)')"
+check "it leaves the tokens missing" 0 "$(tokens_held)"
+check "it leaves the saved records as they were" "$saved" "$(saved_records)"
+
 check "berth lists every berth with its id, label, relationship and parent" "$before" "$(berths)"
+check "berth list puts the tokens back" 3 "$(tokens_held)"
 check "every berth keeps its place" "$places_before" "$(places)"
 
 check "a restored viewer is adopted by its label" "$viewer" "$(open_viewer "$line")"

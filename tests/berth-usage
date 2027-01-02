@@ -69,6 +69,8 @@ prints_usage "berth name --help with no backend named" env -u BERTH_BACKEND "${b
 
 refuses "yards takes no argument" "${berth[@]}" yards some-yard
 refuses "list refuses an option it does not know" "${berth[@]}" list --every
+refuses "list refuses --no-agent-state with --all" "${berth[@]}" list --no-agent-state --all
+refuses "list refuses --all with --no-agent-state" "${berth[@]}" list --all --no-agent-state
 
 passes() { # <what> <want> <command>...
   local what=$1 want=$2
@@ -81,6 +83,9 @@ passes() { # <what> <want> <command>...
 passes "list passes the caller's yard and berths only" "list  berths" "${berth[@]}" list
 passes "list --all before a yard passes both" "list some-yard all" "${berth[@]}" list --all some-yard
 passes "list --all after a yard passes both" "list some-yard all" "${berth[@]}" list some-yard --all
+passes "list --no-agent-state passes the caller's yard" "roster " "${berth[@]}" list --no-agent-state
+passes "list --no-agent-state before a yard passes the yard" "roster some-yard" "${berth[@]}" list --no-agent-state some-yard
+passes "list --no-agent-state after a yard passes the yard" "roster some-yard" "${berth[@]}" list some-yard --no-agent-state
 passes "yards reaches the adapter" "yards" "${berth[@]}" yards
 
 passes "resumable with no id names the calling berth" "resumable any-berth" "${berth[@]}" resumable

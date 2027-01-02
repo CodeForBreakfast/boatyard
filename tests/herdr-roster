@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# berth list --no-agent-state asks herdr once however many berths a yard has,
+# and fails where it cannot read the answer. See docs/design.md, "The port:
+# berth".
+#
+# Run it under with-herdr-yard.
+#
+# Needs: bash, coreutils, herdr, jq, berth.
+set -uo pipefail
+
+: "${BERTH_BACKEND:?}"
+work=$(mktemp -d)
+failures=0
+
+check() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: wanted '$2', got '$3'"
+    failures=$((failures + 1))
+  fi
+}
+
+line=$(berth open --as independent --cwd "$work" -- sleep 600)
+worker=$(BERTH_ID=$line berth open --as worker --cwd "$work" -- sleep 600)
+
+counting=$work/counting-herdr
+cat >"$counting" <<STAND_IN
+#!$BASH
+echo "\$*" >>"$work/calls"
+exec $(printf '%q' "$(command -v herdr)") "\$@"
+STAND_IN
+answering=$work/answering-herdr
+cat >"$answering" <<STAND_IN
+#!$BASH
+cat "$work/answer"
+STAND_IN
+chmod +x "$counting" "$answering"
+
+check "it lists both berths" "$(printf '%s\n' "$line" "$worker" | sort | paste -sd ' ')" \
+  "$(BERTH_HERDR=$counting berth list --no-agent-state | jq -r '[.[].id] | sort | join(" ")')"
+check "it asks herdr once for the two of them" "--session $BERTH_YARD pane list" "$(cat "$work/calls")"
+
+unreadable() { # <what> <herdr's answer>
+  local out status
+  printf '%s' "$2" >"$work/answer"
+  out=$(BERTH_HERDR=$answering berth list --no-agent-state 2>"$work/err") && status=0 || status=$?
+  check "$1 fails and prints no berths" "1 " "$status $out"
+  check "$1 is given as the reason" true "$(grep -qF -- "pane list in yard $BERTH_YARD: $2" "$work/err" && echo true || echo false)"
+}
+unreadable "an empty answer" ""
+unreadable "an answer with no result" '{"id":"1"}'
+unreadable "an answer with no panes" '{"result":{}}'
+unreadable "an answer that is not JSON" "no such thing"
+
+berth close "$line"
+
+echo
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed."
+  exit 1
+fi
+echo "berth list --no-agent-state asks herdr once, and fails on an answer it cannot read."

@@ -19,6 +19,7 @@
 #   name <id> <label>
 #   status <id> <text>
 #   list <yard> <berths|all>
+#   roster <yard>
 #   send-text <id> <text>
 #   send-key <id> <key>
 #   wait-text <id> <text> <seconds>
@@ -32,7 +33,9 @@
 # a yard that is down, and fails where it cannot tell. wait-text matches its text as a literal within one line of recent
 # output, and read prints the visible screen as plain text. yards prints
 # each running yard on a line of its own. list with all also lists each pane
-# berth did not open that runs an agent. status with an empty text clears the
+# berth did not open that runs an agent. roster answers list --no-agent-state.
+# It asks the backend once, and changes nothing in the yard or in the adapter's
+# own records. status with an empty text clears the
 # berth's status text.
 #
 # <opener> is BERTH_ID, and so is <id> when the caller gave none. Either is
@@ -66,7 +69,7 @@ usage: berth serve <yard>
        berth resumable [<id>]
        berth name [<id>] <label>
        berth status [<id>] <text> | --clear
-       berth list [<yard>] [--all]
+       berth list [<yard>] [--all | --no-agent-state]
        berth send-text [<id>] <text>
        berth send-key [<id>] <key>
        berth wait-text [<id>] <text> --timeout <seconds>
@@ -273,10 +276,13 @@ case "$verb" in
     exec "$adapter" id "${BERTH_ID:-}"
     ;;
   list)
-    yard="" scope=berths
+    yard="" scope=""
     for arg in "$@"; do
       case "$arg" in
-        --all) scope=all ;;
+        --all | --no-agent-state)
+          [ -z "$scope" ] || [ "$scope" = "$arg" ] || usage
+          scope=$arg
+          ;;
         -*) usage ;;
         *)
           [ -z "$yard" ] || usage
@@ -284,7 +290,11 @@ case "$verb" in
           ;;
       esac
     done
-    exec "$adapter" list "$yard" "$scope"
+    case $scope in
+      --no-agent-state) exec "$adapter" roster "$yard" ;;
+      --all) exec "$adapter" list "$yard" all ;;
+      *) exec "$adapter" list "$yard" berths ;;
+    esac
     ;;
   resumable | read | size | rearranged | state | agent-state | close)
     case $# in
