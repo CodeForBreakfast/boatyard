@@ -658,6 +658,35 @@ yards() {
   jq -r '.sessions[] | select(.running) | .name' <<<"$out"
 }
 
+# What a pane says of its berth apart from the agent in it.
+placement='def placement: {
+  id: .pane_id,
+  label: (.label // null),
+  relationship: (.tokens.berth_relationship // null),
+  parent: (.tokens.berth_parent // null)
+};'
+
+# A restored pane that has lost its tokens is listed from the saved ones,
+# which are left for restore_berths to put back.
+roster() { # <yard>
+  local panes file tokens saved=()
+  yard=${1:-$yard}
+  panes=$(herdr_call pane list)
+  for file in "$saved_tokens/$yard"/*; do
+    [ -f "$file" ] || continue
+    # A berth may close, and its file go, while this reads.
+    read -r tokens 2>/dev/null <"$file" || continue
+    saved+=("${file##*/}" "$tokens")
+  done
+  jq -n "$placement"'
+    ($ARGS.positional | [range(0; length; 2) as $i | {(.[$i]): (.[$i + 1] | fromjson)}] | add) as $saved
+    | input.result.panes
+    | map(if .tokens.berth_relationship then . else .tokens += $saved[.pane_id] end
+      | placement | select(.relationship))' \
+    --args "${saved[@]}" <<<"$panes" 2>/dev/null ||
+    die "no list of panes could be read from what herdr answered to pane list in yard $yard: $panes"
+}
+
 # With all, a pane that berth did not open is listed while it runs an agent.
 list() { # <yard> <berths|all>
   local panes listed id states='{}' state
@@ -671,14 +700,10 @@ list() { # <yard> <berths|all>
     states=$(jq -c --arg id "$id" --arg state "$state" '.[$id] = $state' <<<"$states")
   done
   # herdr keeps an agent's session once the agent has left.
-  jq --argjson states "$states" '
+  jq --argjson states "$states" "$placement"'
     [.[] | ($states[.pane_id] | if . == "none" then null else . end) as $agent
-      | (.tokens.berth_relationship // null) as $relationship
-      | select($relationship != null or $agent != null) | {
-      id: .pane_id,
-      label: (.label // null),
-      relationship: $relationship,
-      parent: (.tokens.berth_parent // null),
+      | select(.tokens.berth_relationship or $agent != null)
+      | placement + {
       state: "open",
       agent_state: $agent,
       agent_session: (if $agent == null then null else .agent_session.value? // null end)
@@ -748,7 +773,7 @@ close() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | layout | size | rearranged | resumable | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | rearranged | resumable | name | status | list | roster | state | close | yards) "$verb" "$@" ;;
   launch-agent) launch_agent "$@" ;;
   resume-command) resume_command "$@" ;;
   server-pid) server_pid "$1" ;;

@@ -70,6 +70,7 @@ in
     berth-herdr-binary = herdrSuite "herdr-binary";
     berth-herdr-restore = herdrSuite "herdr-restore";
     berth-herdr-resume = herdrSuite "herdr-resume";
+    berth-herdr-roster = herdrSuite "herdr-roster";
     berth-herdr-status = herdrSuite "herdr-status";
 
     berth-herdr-state = pkgs.runCommand "berth-herdr-state"
@@ -105,7 +106,7 @@ in
         ${../../tests/berth-layout-contract} ${../../tests/herdr-layout} \
         ${../../tests/herdr-state} ${../../tests/herdr-lost-agent} ${../../tests/herdr-caller} \
         ${../../tests/herdr-shell-start} ${../../tests/herdr-binary} ${../../tests/herdr-session} ${../../tests/herdr-restore} \
-        ${../../tests/herdr-resume} ${../../tests/herdr-status} ${../../tests/herdr-app-status} \
+        ${../../tests/herdr-roster} ${../../tests/herdr-resume} ${../../tests/herdr-status} ${../../tests/herdr-app-status} \
         ${../../tests/berth-usage} ${../../tests/herdr-open-by-hand} \
         ${../../bin/berth-herdr-app} ${../../tests/with-herdr-app-yard} ${../../tests/herdr-app-open-by-hand} \
         ${../../tests/herdr-app-caller} ${../../tests/herdr-app-layout} ${../../tests/herdr-app-restore} \

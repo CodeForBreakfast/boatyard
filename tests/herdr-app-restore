@@ -8,7 +8,7 @@
 #
 # Run it under with-herdr-app-yard.
 #
-# Needs: bash, coreutils, flock, herdr-core, jq, berth, sign-on.
+# Needs: bash, coreutils, findutils, flock, herdr-core, jq, berth, sign-on.
 set -uo pipefail
 
 : "${BERTH_BACKEND:?}"
@@ -314,9 +314,29 @@ eventually yard_up
 check "a berth call says that the seats wait for sign-on" true \
   "$(berth list 2>&1 >/dev/null | grep "restored seats wait" >/dev/null && echo true || echo false)"
 check "and the seat is not started" 3 "$(starts "$work/seat.log")"
+
+# The suite holds the lock a restore takes, so the serve cannot resume the
+# seats once the host has sign-on again, and a listing that restored would
+# wait for the lock.
+yard_records() {
+  hc connect --session "$BERTH_YARD" <<<'{"jsonrpc":"2.0","id":1,"method":"terminal.list","params":{}}' |
+    jq -cS '[.result.terminals[] | {address, labels}] | sort_by(.address)'
+  find "$XDG_STATE_HOME/berth" -type f -exec sha256sum {} + | sort
+}
+exec {held}>"$XDG_STATE_HOME/berth/herdr-app/$BERTH_YARD/restore.lock"
+flock "$held"
 mv "$work/systemctl" "$HOME/seat/systemctl"
+records=$(yard_records)
+roster=$(timeout 20 berth list --no-agent-state 2>"$work/roster.err")
+check "berth list --no-agent-state lists the yard while its seats wait to be resumed" "0 9" "$? $(jq length <<<"$roster")"
+check "it says nothing on stderr" "" "$(cat "$work/roster.err")"
+check "it leaves the yard and its saved records as they were" "$records" "$(yard_records)"
+check "the seat is still waiting" 3 "$(starts "$work/seat.log")"
+exec {held}>&-
 eventually test "$(passed "$work/seat.log")" = 4
 check "the seat starts once the host has sign-on again" 4 "$(starts "$work/seat.log")"
+check "berth list gives the berths the same values" "$(jq -cS 'sort_by(.id)' <<<"$roster")" \
+  "$(berth list | jq -cS 'map({id, label, relationship, parent}) | sort_by(.id)')"
 
 for id in "$flagged" "$unflagged" "$switched" "$unused" "$view" "$odd" "$elsewhere" "$fresh" "$seat"; do
   berth close "$id"

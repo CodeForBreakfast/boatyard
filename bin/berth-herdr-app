@@ -1112,6 +1112,22 @@ codex_ready() { # <id> <launch>
       and codex_pid != null))' <<<"$terminal" >/dev/null
 }
 
+# What a terminal says of its berth apart from the agent in it.
+placement='def placement: {
+  id: .address,
+  label: (.labels["berth.label"] // null),
+  relationship: (.labels["berth.relationship"] // null),
+  parent: (.labels["berth.parent"] // null)
+};'
+
+# It leaves a restored seat for the next verb that resumes seats.
+roster() { # <yard>
+  yard=${1:-$yard}
+  local +x all
+  all=$(terminals)
+  jq "$placement"'map(placement | select(.relationship))' <<<"$all"
+}
+
 # With all, a terminal that berth did not open is listed while it runs an
 # agent. Like herdr, the app keeps a terminal's session once its agent has
 # left, so a berth with no agent state lists none.
@@ -1125,14 +1141,10 @@ list() { # <yard> <berths|all>
 
 list_rows() { # <berths|all> <terminals>
   local +x all=$2
-  jq --arg scope "$1" --arg groups "$(codex_groups "$all")" "$agent_state_of $codex_session"'
+  jq --arg scope "$1" --arg groups "$(codex_groups "$all")" "$agent_state_of $codex_session $placement"'
     [.[] | agent_state as $agent
-      | (.labels["berth.relationship"] // null) as $relationship
-      | select($relationship != null or ($scope == "all" and $agent != null)) | {
-      id: .address,
-      label: (.labels["berth.label"] // null),
-      relationship: $relationship,
-      parent: (.labels["berth.parent"] // null),
+      | select(.labels["berth.relationship"] or ($scope == "all" and $agent != null))
+      | placement + {
       state: "open",
       agent_state: $agent,
       agent_session: (if $agent == null then null
@@ -1196,7 +1208,7 @@ status() {
 verb=$1
 shift
 case "$verb" in
-  serve | stop | open | layout | size | rearranged | name | status | list | state | close | yards) "$verb" "$@" ;;
+  serve | stop | open | layout | size | rearranged | name | status | list | roster | state | close | yards) "$verb" "$@" ;;
   # The adapter resumes its own seats, from the command it kept at open.
   resumable) ;;
   launch-agent) launch_agent "$1" ;;

@@ -320,6 +320,17 @@ check "list takes --all before a yard" true "$(berth list --all "$BERTH_YARD" | 
 berth name "$by_hand" "my own seat"
 check "a pane opened by hand takes a label" "my own seat" "$(field "$by_hand" label --all)"
 
+echo "# list --no-agent-state"
+
+roster=$(berth list --no-agent-state)
+check "list --no-agent-state is JSON with its own fields" true \
+  "$(jq 'length > 0 and all(.[]; keys == ["id", "label", "parent", "relationship"])' <<<"$roster")"
+check "it lists the berths that list does, with the same values" \
+  "$(berth list | jq -cS 'map({id, label, relationship, parent}) | sort_by(.id)')" \
+  "$(jq -cS 'sort_by(.id)' <<<"$roster")"
+check "it takes a yard before it" "$roster" "$(berth list "$BERTH_YARD" --no-agent-state)"
+check "it takes a yard after it" "$roster" "$(berth list --no-agent-state "$BERTH_YARD")"
+
 shell_by_hand=$("$BERTH_OPEN_BY_HAND" sleep 600)
 check "BERTH_OPEN_BY_HAND opens a second pane" open "$(berth state "$shell_by_hand")"
 check "list --all leaves out a pane opened by hand that runs no agent" false "$(listed "$shell_by_hand" --all)"
@@ -357,6 +368,7 @@ for id in "$independent" "$another" "$tender"; do
   check "closing an independent berth closes $id" false "$(listed "$id")"
 done
 check "the yard holds no berths" 0 "$(berth list | jq length)"
+check "list --no-agent-state lists none either" "[]" "$(berth list --no-agent-state | jq -c .)"
 
 echo "# an independent berth beside its caller"
 
@@ -536,6 +548,8 @@ wait "$serving"
 check "serve exits 0 once its yard stops" 0 "$?"
 trap - EXIT
 refused "a stopped yard cannot list its berths" berth list "$served"
+refused "nor list them with --no-agent-state" berth list "$served" --no-agent-state
+check "asking for them leaves the yard down" false "$(in_yards "$served")"
 check "yards leaves out a yard once it stops" false "$(in_yards "$served")"
 berth stop "$served"
 check "stopping a stopped yard succeeds" 0 "$?"
